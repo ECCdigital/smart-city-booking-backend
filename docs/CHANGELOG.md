@@ -7,6 +7,10 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+### Changed
+
+- Short request log outside development ([ECCdigital/tickets#1412](https://github.com/ECCdigital/tickets/issues/1412)): unless `NODE_ENV` is `development` or `dev`, the API logs one line per request once it has finished - method, path without query, status and duration (`durationMs`) - without body, headers, IP, query and params; a map tile's path reads `/geo/tiles/:z/:x/:y`, `/healthz/live` and `/healthz/ready` are not logged. Before, a missing `NODE_ENV` logged every request in full. Every 15 minutes the component `Heartbeat` logs `heartbeat`, for the alert of the central log system
+
 ### Fixed
 
 - A release builds its Docker image again ([ECCdigital/tickets#1319](https://github.com/ECCdigital/tickets/issues/1319)): `docker-publish.yml` runs on GitHub's `ubuntu-latest` unless the self-hosted runner is chosen on a manual start. Before, a release left the runner empty and the workflow failed before it started, and a manual start preset the self-hosted runner, which is offline
