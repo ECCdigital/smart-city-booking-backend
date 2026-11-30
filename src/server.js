@@ -15,7 +15,7 @@ const {
 } = require("./commons/utilities/migration-state");
 const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
-const { requestLogger } = require("./middleware/logger.js");
+const { requestLogger, startHeartbeat } = require("./middleware/logger.js");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
 const { assertStorageConfig } = require("./commons/services/storage");
@@ -169,6 +169,7 @@ dbm.connect().then(() => {
   const port = process.env.PORT;
   server = app.listen(port, async () => {
     logger.info(`App listening at ${port}`);
+    startHeartbeat();
     app.emit("app_started");
     try {
       await seed(dbm.dbClient.connection);
