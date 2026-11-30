@@ -29,7 +29,7 @@ const TILE_PATH = /(\/geo\/tiles)(\/[^?]*)?/;
 
 /**
  * Whether `NODE_ENV` asks for the full request log of development. A missing
- * `NODE_ENV` counts as production (ECCdigital/tickets#1412).
+ * `NODE_ENV` counts as production.
  */
 function isDevelopment() {
   return (
