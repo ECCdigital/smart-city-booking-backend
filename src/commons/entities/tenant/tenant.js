@@ -1,6 +1,10 @@
 const tenantSchemaDefinition = require("../../schemas/tenantSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
 const { exportTenantMedia } = require("../../services/media/tenant-media");
+const {
+  absoluteMediaReferenceUrl,
+} = require("../../services/media/media-reference");
+const { LEGAL_DOCUMENT_TYPE } = require("../../utilities/legal-documents");
 /**
  * Represents a tenant in the system.
  * A tenant is an organization or entity that uses the platform.
@@ -40,7 +44,25 @@ class Tenant {
     }, {});
     exported.accessApps = this._exportPublicAccessApps();
     exported.usesDigitalKeys = this.usesDigitalKeys();
+    exported.rightOfWithdrawalUrl = this.rightOfWithdrawalUrl();
     return exported;
+  }
+
+  /**
+   * The absolute address of the tenant's right of withdrawal, the one
+   * legal document the public export carries: the storefront checkout links
+   * it for every customer, signed in or not. Absolute, since the link leaves
+   * the platform. Only the address goes out, nothing else of
+   * `legalDocuments`.
+   *
+   * @returns {string|null} The address, or null without such a document.
+   */
+  rightOfWithdrawalUrl() {
+    const document = (this.legalDocuments || []).find(
+      (legalDocument) =>
+        legalDocument?.type === LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL,
+    );
+    return absoluteMediaReferenceUrl(document?.reference, this.id);
   }
 
   /**

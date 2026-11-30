@@ -49,7 +49,8 @@ components:
         `GET /api/tenants`. Writing it needs tenant or instance ownership, like
         every other tenant field. The public tenant export does not carry it —
         the platform files and maintains these documents, it does not deliver
-        them.
+        them. The one exception is the right of withdrawal, whose absolute
+        address the public export carries as `rightOfWithdrawalUrl`.
       items:
         $ref: "#/components/schemas/TenantLegalDocument"
       example:
