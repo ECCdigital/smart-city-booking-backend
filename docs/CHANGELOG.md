@@ -7,6 +7,8 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+## [4.4.3] — 2026-11-30
+
 ### Changed
 
 - Short request log outside development ([ECCdigital/tickets#1412](https://github.com/ECCdigital/tickets/issues/1412)): unless `NODE_ENV` is `development` or `dev`, the API logs one line per request once it has finished - method, path without query, status and duration (`durationMs`) - without body, headers, IP, query and params; a map tile's path reads `/geo/tiles/:z/:x/:y`, `/healthz/live` and `/healthz/ready` are not logged. Before, a missing `NODE_ENV` logged every request in full. Every 15 minutes the component `Heartbeat` logs `heartbeat`, for the alert of the central log system
