@@ -10,6 +10,10 @@ const path = require("path");
 const formatters = require("./pdf-formatters");
 const { COUPON_TYPE } = require("../entities/coupon/coupon");
 const { buildSampleData } = require("./pdf-sample-data");
+const {
+  buildCancellationSettlement,
+  retainedLabelOf,
+} = require("./cancellation-settlement");
 const { resolveBookingLayout } = require("./pdf-booking-layout");
 const {
   resolveBookingTableMeta,
@@ -623,11 +627,16 @@ class PdfService {
       },
     );
 
-    const mainContent = PdfService._renderBookingItemsTable(tenant, {
-      tableClass: "booked-items",
-      items,
-      coupon,
-      totals,
+    const settlement = buildCancellationSettlement({
+      originalBruttoEur: booking.priceEur,
+      originalVatEur: booking.vatIncludedEur,
+      refundBruttoEur: calculation.refundAmountEur,
+      refundVatEur: documentOptions.targetVatEur,
+      alreadyPaid,
+      retainedLabel: PdfService._retainedLabel([calculation]),
+    });
+    const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
+      settlement,
       booking: bookingContext,
     });
 
@@ -641,6 +650,7 @@ class PdfService {
       cancellationDate: formatters.formatDateTime(calculation.cancelledAt),
       cancellationReason,
       alreadyPaid,
+      originalAmount: formatters.formatCurrency(booking.priceEur),
       refundAmount: formatters.formatCurrency(calculation.refundAmountEur),
       cancellationFee: formatters.formatCurrency(
         calculation.cancellationFeeEur,
@@ -657,6 +667,7 @@ class PdfService {
       items,
       coupon,
       totals,
+      settlement,
     };
 
     const template = PdfService._loadTemplate(
@@ -830,10 +841,27 @@ class PdfService {
     const isFullRefund = calculations.every(
       (calculation) => calculation.appliedRefundPercentage === 100,
     );
+    const hasNoRefund = calculations.every(
+      (calculation) => calculation.appliedRefundPercentage === 0,
+    );
 
-    const mainContent = PdfService._renderAggregatedBookingsTable(tenant, {
-      bookings: bookingRows,
-      totals,
+    const sum = (values) =>
+      values.reduce((total, value) => total + Math.round(value * 100), 0) / 100;
+    const originalBruttoEur = sum(
+      bookings.map((booking) => booking.priceEur || 0),
+    );
+    const settlement = buildCancellationSettlement({
+      originalBruttoEur,
+      originalVatEur: sum(
+        bookings.map((booking) => booking.vatIncludedEur || 0),
+      ),
+      refundBruttoEur: totals.bruttoEur,
+      refundVatEur: totals.vatEur,
+      alreadyPaid,
+      retainedLabel: PdfService._retainedLabel(calculations),
+    });
+    const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
+      settlement,
     });
 
     const data = {
@@ -848,10 +876,12 @@ class PdfService {
       ),
       cancellationReason,
       alreadyPaid,
+      originalAmount: formatters.formatCurrency(originalBruttoEur),
       refundAmount: formatters.formatCurrency(totals.bruttoEur),
       cancellationFee: formatters.formatCurrency(cancellationFeeEur),
       refundCalculations: formattedCalculations,
       isFullRefund,
+      hasNoRefund,
       hasCancellationFee: cancellationFeeEur > 0,
       customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
@@ -861,6 +891,7 @@ class PdfService {
       bookingId: groupBookingId,
       bookings: bookingRows,
       totals,
+      settlement,
     };
 
     const template = PdfService._loadTemplate(
@@ -1044,6 +1075,27 @@ class PdfService {
       layout,
       tableMeta,
     });
+  }
+
+  /** The settlement table of a cancellation receipt; see `buildCancellationSettlement`. */
+  static _renderCancellationSettlementTable(tenant, data) {
+    return PdfService._renderPartial("pdfCancellationSettlementTable", {
+      ...data,
+      tableMeta: resolveBookingTableMeta(tenant, data.tableMeta),
+    });
+  }
+
+  /**
+   * The label of the share a cancellation keeps: by the tenant's tier where
+   * every calculation followed one, without an override.
+   */
+  static _retainedLabel(calculations) {
+    const byTier = calculations.every(
+      (calculation) =>
+        !calculation.adminOverride &&
+        !!CancellationRefundService.describeAppliedTier(calculation).label,
+    );
+    return retainedLabelOf(calculations, byTier);
   }
 
   /**
@@ -1534,6 +1586,7 @@ class PdfService {
       calculationMode,
       adminOverride: calculation.adminOverride,
       isFullRefund: calculation.appliedRefundPercentage === 100,
+      hasNoRefund: calculation.appliedRefundPercentage === 0,
       hasCancellationFee: calculation.cancellationFeeEur > 0,
     };
   }

@@ -11,12 +11,15 @@ Tenant PDF templates use Handlebars. Cancellation templates receive the existing
 - `appliedTierHours` / `appliedTierDays` — deadline of the applied tier in hours, and in whole days of 24 hours
 - `suggestedRefundPercentage` — tenant-policy proposal
 - `refundPercentage` — applied percentage
+- `originalAmount` — formatted gross amount of the original invoice (for a series the sum of its members)
 - `refundAmount` — formatted refund amount
 - `cancellationFee` — formatted retained amount
 - `calculationMode` — policy/admin/system explanation
 - `adminOverride` — whether an administrator changed the proposal
-- `isFullRefund` / `hasCancellationFee` — template conditions
+- `isFullRefund` / `hasNoRefund` / `hasCancellationFee` — template conditions: 100 % refunded, 0 % refunded (for a series: every member), something kept
 - `refundCalculations` — per-booking values for group cancellations
+- `mainContent` — the settlement table (partial `pdfCancellationSettlementTable`): original invoice, its reversal, the share kept with its VAT, the amount paid and the rest, „Verbleibende Erstattung“ where negative, „Verbleibende Zahlung“ where positive
+- `settlement` — its rows: `rows[]` and `remaining`, each with `label`, `netto`, `vat`, `brutto` (formatted) and `nettoEur`, `vatEur`, `bruttoEur`
 
 Custom cancellation templates are not rewritten automatically. Tenants using a custom `cancellationTemplate` must update wording that promises a full refund or complete invoice reversal before enabling partial refunds.
 
