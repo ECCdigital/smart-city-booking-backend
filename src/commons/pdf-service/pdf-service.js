@@ -12,6 +12,7 @@ const { COUPON_TYPE } = require("../entities/coupon/coupon");
 const { buildSampleData } = require("./pdf-sample-data");
 const {
   buildCancellationSettlement,
+  buildWithdrawalSettlement,
   retainedLabelOf,
 } = require("./cancellation-settlement");
 const { resolveBookingLayout } = require("./pdf-booking-layout");
@@ -687,9 +688,10 @@ class PdfService {
   /**
    * The withdrawal receipt (glossary "Widerrufbeleg"): the confirmation of a
    * private customer's withdrawal the staff accepted. A withdrawal costs
-   * nothing, so the positions are credited in full - refunded where the
+   * nothing, so the original invoice is reversed in full - refunded where the
    * booking was paid, the invoiced amount lapsing otherwise - with no fee
-   * and no tier calculation. Rendered from the tenant's withdrawal template
+   * and no tier calculation. Its table is settled like the cancellation
+   * receipt's (`buildWithdrawalSettlement`). Rendered from the tenant's withdrawal template
    * where it has one, the default otherwise; its cancellation template does
    * not apply.
    *
@@ -742,11 +744,13 @@ class PdfService {
       { includePayment: false },
     );
 
-    const mainContent = PdfService._renderBookingItemsTable(tenant, {
-      tableClass: "booked-items",
-      items,
-      coupon,
-      totals,
+    const settlement = buildWithdrawalSettlement({
+      originalBruttoEur: booking.priceEur,
+      originalVatEur: booking.vatIncludedEur,
+      alreadyPaid,
+    });
+    const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
+      settlement,
       booking: bookingContext,
     });
 
@@ -760,6 +764,7 @@ class PdfService {
         : formatters.formatDate(new Date(booking.timeCreated)),
       withdrawalDate: formatters.formatDateTime(withdrawnAt),
       alreadyPaid,
+      originalAmount: formatters.formatCurrency(booking.priceEur),
       refundAmount: formatters.formatCurrency(amountEur),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
@@ -769,6 +774,7 @@ class PdfService {
       items,
       coupon,
       totals,
+      settlement,
     };
 
     const template = PdfService._loadTemplate(
