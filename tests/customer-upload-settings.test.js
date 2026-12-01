@@ -12,6 +12,7 @@ const {
   TenantController,
 } = require("../src/platform/api/controllers/tenant-controller");
 const InstanceController = require("../src/platform/api/controllers/instance-controller");
+const TenantCreationService = require("../src/commons/services/tenant/tenant-creation-service");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const InstanceManager = require("../src/commons/data-managers/instance-manager");
 const Tenant = require("../src/commons/entities/tenant/tenant");
@@ -110,6 +111,46 @@ describe("customer uploads: settings and upload fields", function () {
         res,
       ).then(() => ({ tenant, storeTenant, res }));
     }
+
+    it("checks them when a tenant is created as when it is changed", async function () {
+      const create = sinon.stub(TenantCreationService, "create").resolves({
+        id: "neu",
+      });
+      const res = fakeResponse();
+
+      await TenantController.createTenant(
+        {
+          user: { id: "admin-1" },
+          principal: { isInstanceOwner: true },
+          body: {
+            name: "Verein",
+            customerUploads: { enabled: true, formats: [] },
+          },
+        },
+        res,
+      );
+
+      expect(res.status.calledWith(400)).to.equal(true);
+      expect(create.called).to.equal(false);
+
+      const ok = fakeResponse();
+      await TenantController.createTenant(
+        {
+          user: { id: "admin-1" },
+          principal: { isInstanceOwner: true },
+          body: {
+            name: "Verein",
+            customerUploads: { enabled: true, formats: ["pdf"] },
+          },
+        },
+        ok,
+      );
+      expect(create.calledOnce).to.equal(true);
+      expect(create.firstCall.args[0].body.customerUploads).to.include({
+        enabled: true,
+        retentionDays: 30,
+      });
+    });
 
     it("stores an enabled tenant with a shorter retention", async function () {
       const { tenant, res } = await update({

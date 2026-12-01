@@ -389,6 +389,24 @@ class TenantController {
         return response.status(400).send(descriptionError);
       }
 
+      // The settings of customer uploads, checked as at a change: with the
+      // defaults for what the request leaves out.
+      if (
+        Object.prototype.hasOwnProperty.call(request.body, "customerUploads")
+      ) {
+        request.body.customerUploads = normalizeCustomerUploadSettings(
+          request.body.customerUploads,
+        );
+        const customerUploadsError = getCustomerUploadSettingsError(
+          request.body.customerUploads,
+        );
+        if (customerUploadsError) {
+          return response
+            .status(customerUploadsError.statusCode)
+            .send(customerUploadsError.toJSON());
+        }
+      }
+
       // A new tenant has no stored secret a marker could stand for.
       StoredSecretService.restore(null, request.body);
 
