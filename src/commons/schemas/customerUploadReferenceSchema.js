@@ -31,6 +31,10 @@ const customerUploadReferenceSchema = new Schema(
     mimeType: { type: String, default: "" },
     // Bytes as stored, after an image was encoded anew.
     size: { type: Number, default: 0 },
+    // Whether clamd found the file clean, or the scan was switched off
+    // (`CUSTOMER_UPLOAD_VIRUS_SCAN=off`). No default: a reference from
+    // before the switch was scanned.
+    virusScan: { type: String, enum: ["clean", "notScanned"] },
     uploadedAt: { type: Double, required: true },
     uploadedBy: { type: String, default: null },
     // An upload of a group handed in for several of its bookings:

@@ -17,12 +17,14 @@ const {
   effectiveCustomerUploadSettings,
   getInstanceCustomerUploadsError,
   normalizeInstanceCustomerUploads,
+  virusScanMode,
 } = require("../src/commons/services/customer-upload/customer-upload-rules");
 
 const ENV = [
   "CUSTOMER_UPLOAD_MAX_FILE_SIZE_MB",
   "CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING",
   "CUSTOMER_UPLOAD_MAX_TOTAL_SIZE_MB_PER_BOOKING",
+  "CUSTOMER_UPLOAD_VIRUS_SCAN",
 ];
 
 describe("the instance's settings of customer uploads", function () {
@@ -40,6 +42,22 @@ describe("the instance's settings of customer uploads", function () {
       if (env[name] === undefined) delete process.env[name];
       else process.env[name] = env[name];
     }
+  });
+
+  describe("the virus scan", function () {
+    it("is off only where the environment says so", function () {
+      expect(virusScanMode()).to.equal("required");
+      for (const [value, mode] of [
+        ["off", "off"],
+        [" OFF ", "off"],
+        ["required", "required"],
+        ["false", "required"],
+        ["", "required"],
+      ]) {
+        process.env.CUSTOMER_UPLOAD_VIRUS_SCAN = value;
+        expect(virusScanMode(), value).to.equal(mode);
+      }
+    });
   });
 
   describe("the limits", function () {

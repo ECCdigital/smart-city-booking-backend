@@ -270,6 +270,8 @@ function exportReference(
     mimeType: reference.mimeType,
     size: reference.size,
     uploadedAt: timeOf(reference.uploadedAt),
+    // False only where the scan was switched off at the upload.
+    virusScanned: reference.virusScan !== "notScanned",
     review,
   };
   const alsoFor = alsoForOf(reference, { bookingId, holders, times });

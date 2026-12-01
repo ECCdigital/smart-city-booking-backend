@@ -116,6 +116,7 @@ describe("customer uploads: handing in later", function () {
     "RATE_LIMIT_CUSTOMER_UPLOAD_PER_BOOKING",
     "CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING",
     "CUSTOMER_UPLOAD_MAX_FILE_SIZE_MB",
+    "CUSTOMER_UPLOAD_VIRUS_SCAN",
   ];
 
   beforeEach(async function () {
@@ -291,6 +292,46 @@ describe("customer uploads: handing in later", function () {
   const references = (id) => h.store.get(id).customerUploads || [];
   const fieldState = (body, fieldId = PROOF_FIELD.id) =>
     body.customerUploadState.fields.find((f) => f.fieldId === fieldId);
+
+  describe("the virus scan switched off", function () {
+    it("takes the file without asking clamd and marks it not scanned", async function () {
+      process.env.CUSTOMER_UPLOAD_VIRUS_SCAN = "off";
+      scanner.down = true;
+      const id = await booking();
+
+      const res = await upload(id, PDF, "ausweis.pdf");
+
+      expect(res.status, res.text).to.equal(201);
+      expect(scans).to.deep.equal([]);
+      const [reference] = references(id);
+      expect(reference.virusScan).to.equal("notScanned");
+      expect(fieldState(res.body).uploads[0].virusScanned).to.equal(false);
+    });
+
+    it("marks a file clamd found clean as scanned", async function () {
+      const id = await booking();
+
+      const res = await upload(id, PDF, "ausweis.pdf");
+
+      expect(res.status, res.text).to.equal(201);
+      expect(references(id)[0].virusScan).to.equal("clean");
+      expect(fieldState(res.body).uploads[0].virusScanned).to.equal(true);
+    });
+
+    it("counts a reference from before the switch as scanned", async function () {
+      const id = await booking();
+      await upload(id, PDF, "ausweis.pdf");
+      // Stored before the switch: no mark, as every file was scanned.
+      delete references(id)[0].virusScan;
+
+      const res = await upload(id, PDF, "satzung.pdf", {
+        field: OPTIONAL_PDF_FIELD.id,
+      });
+
+      expect(res.status, res.text).to.equal(201);
+      expect(fieldState(res.body).uploads[0].virusScanned).to.equal(true);
+    });
+  });
 
   describe("a file that is accepted", function () {
     it("is stored encrypted as a booking document and referenced at the booking", async function () {
@@ -542,6 +583,18 @@ describe("customer uploads: handing in later", function () {
 
     it("when clamd does not answer", async function () {
       scanner.down = true;
+      const id = await booking();
+
+      await refused(
+        await upload(id, PDF, "ausweis.pdf"),
+        503,
+        "customer_upload_scanner_unavailable",
+      );
+    });
+
+    it("when clamd does not answer, whatever the mode says but off", async function () {
+      scanner.down = true;
+      process.env.CUSTOMER_UPLOAD_VIRUS_SCAN = "sometimes";
       const id = await booking();
 
       await refused(

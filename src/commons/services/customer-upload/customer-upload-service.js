@@ -32,6 +32,8 @@ const {
   customerUploadLimits,
   effectiveCustomerUploadSettings,
   normalizeCustomerUploadSettings,
+  VIRUS_SCAN,
+  virusScanMode,
 } = require("./customer-upload-rules");
 const {
   countsAgainstBooking,
@@ -126,7 +128,13 @@ const categoryOf = (field) => field?.category ?? UPLOAD_FIELD_CATEGORIES.NORMAL;
  * The reference a booking holds of a stored customer upload. An upload of a
  * group handed in for several bookings names all of them in `sharedWith`.
  */
-const referenceOf = (media, field, uploadedBy, sharedWith = []) => ({
+const referenceOf = (
+  media,
+  field,
+  uploadedBy,
+  sharedWith = [],
+  virusScan = "clean",
+) => ({
   source: "media",
   mediaId: media.id,
   url: null,
@@ -136,6 +144,7 @@ const referenceOf = (media, field, uploadedBy, sharedWith = []) => ({
   originalFileName: media.originalFileName,
   mimeType: media.mimeType,
   size: media.size,
+  virusScan,
   uploadedAt: Date.now(),
   uploadedBy,
   sharedWith,
@@ -560,21 +569,22 @@ class CustomerUploadService {
     const targets = [{ booking, field }, ...others];
 
     // Only files still stored count, at every booking the file is for.
-    const { data: accepted, detected } = await CustomerUploadService._accept(
-      file,
-      {
-        tenantId,
-        bookingId: booking.id,
-        field,
-        instance,
-        ...countsOf(booking, field.id, { replacing }),
-        alsoFor: others.map((target) => ({
-          at: { bookingId: target.booking.id },
-          field: target.field,
-          ...countsOf(target.booking, target.field.id),
-        })),
-      },
-    );
+    const {
+      data: accepted,
+      detected,
+      virusScan,
+    } = await CustomerUploadService._accept(file, {
+      tenantId,
+      bookingId: booking.id,
+      field,
+      instance,
+      ...countsOf(booking, field.id, { replacing }),
+      alsoFor: others.map((target) => ({
+        at: { bookingId: target.booking.id },
+        field: target.field,
+        ...countsOf(target.booking, target.field.id),
+      })),
+    });
 
     const media = await MediaService.createCustomerUpload({
       tenantId,
@@ -591,7 +601,7 @@ class CustomerUploadService {
       const ok = await BookingManager.addCustomerUpload(
         tenantId,
         target.booking.id,
-        referenceOf(media, target.field, userId, sharedWith),
+        referenceOf(media, target.field, userId, sharedWith, virusScan),
       );
       if (!ok) {
         await CustomerUploadService._withdraw(tenantId, media, targets, added);
@@ -910,7 +920,7 @@ class CustomerUploadService {
     // Then stored; a failure takes back what was stored before it.
     const references = [];
     try {
-      for (const { field, file, data, detected } of accepted) {
+      for (const { field, file, data, detected, virusScan } of accepted) {
         const media = await MediaService.createCustomerUpload({
           tenantId: booking.tenantId,
           bookingIds: [booking.id],
@@ -919,7 +929,7 @@ class CustomerUploadService {
           fileName: file.name || "upload",
           uploadedBy,
         });
-        references.push(referenceOf(media, field, uploadedBy));
+        references.push(referenceOf(media, field, uploadedBy, [], virusScan));
       }
     } catch (error) {
       await CustomerUploadService.releaseAll(
@@ -1106,7 +1116,7 @@ class CustomerUploadService {
     const references = new Map();
     const written = [];
     try {
-      for (const { file, data, detected, targets } of accepted) {
+      for (const { file, data, detected, targets, virusScan } of accepted) {
         const ofFile = targets.map(({ attempt, field }) => ({
           booking: bookings[attempt],
           field,
@@ -1128,6 +1138,7 @@ class CustomerUploadService {
             target.field,
             uploadedBy,
             sharedWith,
+            virusScan,
           );
           if (
             !(await BookingManager.addCustomerUpload(
@@ -1753,12 +1764,17 @@ class CustomerUploadService {
     }
 
     // clamd; no answer is a refusal.
-    await CustomerUploadService._scan(data, { tenantId, bookingId, field });
+    const virusScan = await CustomerUploadService._scan(data, {
+      tenantId,
+      bookingId,
+      field,
+    });
 
     // An image anew, without its metadata.
     return {
       data: await CustomerUploadService._reencode(data, detected, field, at),
       detected,
+      virusScan,
     };
   }
 
@@ -1816,7 +1832,14 @@ class CustomerUploadService {
     return detected;
   }
 
+  /**
+   * clamd's answer on a file: `clean`, or `notScanned` where the operator
+   * switched the scan off. A virus and no answer refuse the file.
+   *
+   * @returns {Promise<"clean"|"notScanned">}
+   */
   static async _scan(data, { tenantId, bookingId, field }) {
+    if (virusScanMode() === VIRUS_SCAN.OFF) return "notScanned";
     let result;
     try {
       result = await virusScanner().scan(data);
@@ -1839,6 +1862,7 @@ class CustomerUploadService {
       );
       throw new BadRequestError(R.VIRUS_FOUND, { fieldId: field.id });
     }
+    return "clean";
   }
 
   /**

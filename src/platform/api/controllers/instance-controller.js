@@ -3,6 +3,7 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
 const {
   customerUploadCeilings,
+  virusScanMode,
   customerUploadLimits,
 } = require("../../../commons/services/customer-upload/customer-upload-rules");
 const {
@@ -48,6 +49,9 @@ class InstanceController {
         customerUploadLimits: customerUploadLimits(instance.customerUploads),
         // The ceilings themselves: how high the admin may set the limits.
         customerUploadCeilings: customerUploadCeilings(),
+        // Whether customer uploads are scanned for viruses, as the operator
+        // set it: `required` or `off`.
+        customerUploadVirusScan: virusScanMode(),
       });
     } catch (error) {
       response.status(500).send({ message: error.message });

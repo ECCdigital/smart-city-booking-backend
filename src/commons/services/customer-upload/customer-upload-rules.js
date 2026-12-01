@@ -83,6 +83,28 @@ const LIMIT_KEYS = Object.freeze([
   "maxTotalSizeMbPerBooking",
 ]);
 
+/** Whether customer uploads are scanned for viruses (glossary "Kunden-Upload"). */
+const VIRUS_SCAN = Object.freeze({
+  // Every file is scanned by clamd; without an answer it is refused.
+  REQUIRED: "required",
+  // No file is scanned; each is marked „nicht auf Viren geprüft“.
+  OFF: "off",
+});
+
+/**
+ * The virus scan of customer uploads as the operator sets it with
+ * `CUSTOMER_UPLOAD_VIRUS_SCAN`: `off` only where it says so, `required`
+ * otherwise - unset or misspelt, the scan stays on.
+ *
+ * @returns {"required"|"off"}
+ */
+function virusScanMode() {
+  const value = String(process.env.CUSTOMER_UPLOAD_VIRUS_SCAN ?? "")
+    .trim()
+    .toLowerCase();
+  return value === VIRUS_SCAN.OFF ? VIRUS_SCAN.OFF : VIRUS_SCAN.REQUIRED;
+}
+
 /**
  * The ceilings of customer uploads, set by environment variables and apart
  * from the limits of the media library. The instance may set its limits
@@ -426,6 +448,8 @@ module.exports = {
   MAX_RETENTION_DAYS,
   FILES_PER_FIELD,
   customerUploadCeilings,
+  VIRUS_SCAN,
+  virusScanMode,
   customerUploadLimits,
   defaultCustomerUploadSettings,
   defaultInstanceCustomerUploads,
