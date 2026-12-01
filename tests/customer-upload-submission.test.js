@@ -509,6 +509,27 @@ describe("customer uploads: handing in later", function () {
       });
     });
 
+    it("for an image that cannot be encoded anew", async function () {
+      const id = await booking();
+      // Its header reads, so its type is told; its data ends early.
+      const jpeg = await jpegWithGps();
+      const cut = jpeg.subarray(0, Math.floor(jpeg.length * 0.8));
+      const image = await png();
+      const cutPng = image.subarray(0, Math.floor(image.length * 0.8));
+
+      await refused(
+        await upload(id, cut, "kaputt.jpg"),
+        400,
+        "customer_upload_format_not_allowed",
+      );
+      await refused(
+        await upload(id, cutPng, "kaputt.png"),
+        400,
+        "customer_upload_format_not_allowed",
+      );
+      expect(references(id)).to.deep.equal([]);
+    });
+
     it("for a virus", async function () {
       const id = await booking();
 

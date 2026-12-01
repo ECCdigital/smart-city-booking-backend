@@ -1726,7 +1726,7 @@ class CustomerUploadService {
 
     // An image anew, without its metadata.
     return {
-      data: await CustomerUploadService._reencode(data, detected),
+      data: await CustomerUploadService._reencode(data, detected, field, at),
       detected,
     };
   }
@@ -1815,20 +1815,32 @@ class CustomerUploadService {
    * without any metadata (sharp keeps none unless asked), so EXIF and GPS
    * are gone. A PDF stays as it is.
    */
-  static async _reencode(data, detected) {
-    if (detected.mimeType === "image/jpeg") {
-      return await sharp(data, { limitInputPixels: imageMaxPixels() })
-        .rotate()
-        .jpeg({ quality: 90 })
-        .toBuffer();
+  /**
+   * An image encoded anew, without its metadata; any other file as it is.
+   * An image whose header reads but whose data does not - cut off, garbled -
+   * is refused as a format the field does not take, as the type check
+   * refuses one it cannot read.
+   */
+  static async _reencode(data, detected, field, at = {}) {
+    const encode = {
+      "image/jpeg": (image) => image.jpeg({ quality: 90 }),
+      "image/png": (image) => image.png(),
+    }[detected.mimeType];
+    if (!encode) return data;
+    try {
+      return await encode(
+        sharp(data, { limitInputPixels: imageMaxPixels() }).rotate(),
+      ).toBuffer();
+    } catch (error) {
+      logger.warn(
+        `customer upload for field ${field.id}: image not encoded anew: ${error.message}`,
+      );
+      throw new BadRequestError(R.FORMAT, {
+        fieldId: field.id,
+        formats: field.formats,
+        ...at,
+      });
     }
-    if (detected.mimeType === "image/png") {
-      return await sharp(data, { limitInputPixels: imageMaxPixels() })
-        .rotate()
-        .png()
-        .toBuffer();
-    }
-    return data;
   }
 }
 
