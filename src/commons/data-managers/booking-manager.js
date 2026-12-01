@@ -29,6 +29,48 @@ const condition = (scope) =>
   scope?.reach === REACH.PUBLIC ? {} : ownCondition("booking", scope);
 
 /**
+ * The fields of a booking that the customer upload service and its job
+ * write with atomic updates of their own (`addCustomerUpload`,
+ * `reviewCustomerUpload`, ...). A write of the whole booking never carries
+ * them: it holds them as read, and a customer upload or check in between
+ * would be undone. Only a new booking - the checkout with its files -
+ * gets them, on insert.
+ */
+const CUSTOMER_UPLOAD_FIELDS = Object.freeze([
+  "customerUploads",
+  "customerUploadRequests",
+  "customerUploadNotices",
+  "customerUploadEndedAt",
+]);
+
+/**
+ * A booking split for a write: `rest` to set, `onInsert` the fields of
+ * customer uploads it carries, for a new booking alone. Leaves the entity
+ * as it is.
+ *
+ * @param {Booking} bookingEntity
+ * @returns {{rest: Object, onInsert: Object}}
+ */
+function splitForWrite(bookingEntity) {
+  const rest = {};
+  const onInsert = {};
+  for (const [field, value] of Object.entries(bookingEntity)) {
+    if (!CUSTOMER_UPLOAD_FIELDS.includes(field)) {
+      rest[field] = value;
+    } else if (value !== undefined) {
+      onInsert[field] = value;
+    }
+  }
+  return { rest, onInsert };
+}
+
+/** The `$unset` of some fields, or nothing. */
+const unsetOf = (unsetFields) =>
+  unsetFields.length === 0
+    ? {}
+    : { $unset: Object.fromEntries(unsetFields.map((field) => [field, ""])) };
+
+/**
  * Data Manager for Booking objects.
  */
 class BookingManager {
@@ -370,23 +412,18 @@ class BookingManager {
     const unsetFields = Array.isArray(options.unset) ? options.unset : [];
     const filter = { id: bookingEntity.id, tenantId: bookingEntity.tenantId };
 
-    if (unsetFields.length === 0) {
-      await BookingModel.updateOne(filter, bookingEntity, { upsert });
-      return bookingEntity;
-    }
-
     for (const field of unsetFields) {
       delete bookingEntity[field];
     }
+    // The fields of customer uploads only for a new booking: an existing
+    // one keeps what their atomic writes stored.
+    const { rest, onInsert } = splitForWrite(bookingEntity);
+    const update = { $set: rest, ...unsetOf(unsetFields) };
+    if (upsert && Object.keys(onInsert).length > 0) {
+      update.$setOnInsert = onInsert;
+    }
 
-    await BookingModel.updateOne(
-      filter,
-      {
-        $set: bookingEntity,
-        $unset: Object.fromEntries(unsetFields.map((field) => [field, ""])),
-      },
-      { upsert },
-    );
+    await BookingModel.updateOne(filter, update, { upsert });
 
     return bookingEntity;
   }
@@ -414,13 +451,10 @@ class BookingManager {
     for (const field of unsetFields) {
       delete bookingEntity[field];
     }
-    const update =
-      unsetFields.length === 0
-        ? bookingEntity
-        : {
-            $set: bookingEntity,
-            $unset: Object.fromEntries(unsetFields.map((field) => [field, ""])),
-          };
+    // Never the fields of customer uploads: the booking exists, and they
+    // are their atomic writes'.
+    const { rest } = splitForWrite(bookingEntity);
+    const update = { $set: rest, ...unsetOf(unsetFields) };
 
     return await BookingModel.findOneAndUpdate(
       {
@@ -491,18 +525,37 @@ class BookingManager {
   /**
    * Puts a previous document back as a whole, as
    * {@link storeBookingIfStatus} answered it: what the document did not
-   * carry is gone again, unlike a `$set` of it.
+   * carry is gone again, unlike a `$set` of it. The fields of customer
+   * uploads stay as stored now, in the same write: an upload or check
+   * since the snapshot is not undone.
    *
    * @param {Object} document The document to put back
    * @returns {Promise<void>}
    */
   static async replaceBooking(document) {
-    const fields = { ...document };
+    const { rest: fields } = splitForWrite(document);
     delete fields._id;
     delete fields.__v;
-    await BookingModel.replaceOne(
+    // An update pipeline on the driver: the snapshot as a literal (no value
+    // of it read as an expression), `_id` and the fields of customer
+    // uploads from the stored document.
+    await BookingModel.collection.updateOne(
       { id: fields.id, tenantId: fields.tenantId },
-      fields,
+      [
+        {
+          $replaceWith: {
+            $mergeObjects: [
+              { $literal: fields },
+              Object.fromEntries(
+                ["_id", ...CUSTOMER_UPLOAD_FIELDS].map((field) => [
+                  field,
+                  `$${field}`,
+                ]),
+              ),
+            ],
+          },
+        },
+      ],
     );
   }
 

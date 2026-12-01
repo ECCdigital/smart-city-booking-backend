@@ -69,7 +69,10 @@ describe("booking lifecycle adapters", function () {
         tenantId: TENANT,
         status: "payment_due",
       });
-      expect(update).to.equal(entity);
+      // Everything but the customer uploads, which their atomic writes keep.
+      expect(Object.keys(update)).to.deep.equal(["$set"]);
+      expect(update.$set).to.include({ id: "B-1", status: "confirmed" });
+      expect(update.$set).to.not.have.property("customerUploads");
       expect(options).to.include({ upsert: false, new: false });
     });
 
@@ -88,7 +91,7 @@ describe("booking lifecycle adapters", function () {
       });
 
       const [, update] = findOneAndUpdate.firstCall.args;
-      expect(update.$set).to.equal(entity);
+      expect(update.$set).to.include({ id: "B-1", status: "confirmed" });
       expect(update.$set).to.not.have.property("cancellationRefund");
       expect(update.$unset).to.deep.equal({ cancellationRefund: "" });
     });
@@ -109,7 +112,9 @@ describe("booking lifecycle adapters", function () {
 
   describe("BookingManager.replaceBooking", function () {
     it("puts a previous document back as a whole, without the database's own fields", async function () {
-      const replaceOne = sinon.stub(BookingModel, "replaceOne").resolves({});
+      const updateOne = sinon
+        .stub(BookingModel.collection, "updateOne")
+        .resolves({});
 
       await BookingManager.replaceBooking({
         _id: "x",
@@ -120,9 +125,10 @@ describe("booking lifecycle adapters", function () {
         name: "Erika",
       });
 
-      const [filter, document] = replaceOne.firstCall.args;
+      const [filter, pipeline] = updateOne.firstCall.args;
       expect(filter).to.deep.equal({ id: "B-1", tenantId: TENANT });
-      expect(document).to.deep.equal({
+      const [document] = pipeline[0].$replaceWith.$mergeObjects;
+      expect(document.$literal).to.deep.equal({
         id: "B-1",
         tenantId: TENANT,
         status: "payment_due",
