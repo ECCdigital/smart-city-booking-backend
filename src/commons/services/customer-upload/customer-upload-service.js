@@ -27,6 +27,7 @@ const {
 } = require("../../schemas/customerUploadReferenceSchema");
 const {
   FILES_PER_FIELD,
+  UPLOAD_FIELD_CATEGORIES,
   UPLOAD_FIELD_TIMINGS,
   customerUploadLimits,
   effectiveCustomerUploadSettings,
@@ -117,6 +118,9 @@ const R = CUSTOMER_UPLOAD_REASONS;
 
 const isPending = isWaiting;
 
+/** The category of an upload field, normal where it names none. */
+const categoryOf = (field) => field?.category ?? UPLOAD_FIELD_CATEGORIES.NORMAL;
+
 /**
  * The reference a booking holds of a stored customer upload. An upload of a
  * group handed in for several bookings names all of them in `sharedWith`.
@@ -127,7 +131,7 @@ const referenceOf = (media, field, uploadedBy, sharedWith = []) => ({
   url: null,
   fieldId: field.id,
   fieldLabel: field.label,
-  category: field.category ?? "normal",
+  category: categoryOf(field),
   originalFileName: media.originalFileName,
   mimeType: media.mimeType,
   size: media.size,
@@ -536,6 +540,18 @@ class CustomerUploadService {
     const { targets: others, groupBookingId } = replacing
       ? { targets: [], groupBookingId: null }
       : await CustomerUploadService.targetsOf(context, alsoFor);
+    // One file, one category: a sensitive file is deleted with its check,
+    // a normal one stays - shared between both it would be neither.
+    const mixed = others.find(
+      (target) => categoryOf(target.field) !== categoryOf(field),
+    );
+    if (mixed) {
+      throw new BadRequestError(R.TARGET_INVALID, {
+        bookingId: mixed.booking.id,
+        fieldId: mixed.field.id,
+        category: categoryOf(mixed.field),
+      });
+    }
     const targets = [{ booking, field }, ...others];
 
     // Only files still stored count, at every booking the file is for.
@@ -1185,7 +1201,7 @@ class CustomerUploadService {
       throw new BadRequestError(R.TARGET_INVALID, { key });
     }
     const seen = new Set();
-    return list.map((target) => {
+    const resolved = list.map((target) => {
       const attempt = target?.attempt;
       if (
         !Number.isInteger(attempt) ||
@@ -1207,6 +1223,19 @@ class CustomerUploadService {
       }
       return { attempt, field };
     });
+    // One file, one category, as for a file handed in later.
+    const mixed = resolved.find(
+      (target) => categoryOf(target.field) !== categoryOf(resolved[0].field),
+    );
+    if (mixed) {
+      throw new BadRequestError(R.TARGET_INVALID, {
+        key,
+        attempt: mixed.attempt,
+        fieldId: mixed.field.id,
+        category: categoryOf(mixed.field),
+      });
+    }
+    return resolved;
   }
 
   /**

@@ -87,6 +87,25 @@ const LATER_FIELD = {
   timing: "afterConfirmation",
 };
 
+/** An optional field "in the checkout", „besonders schutzwürdig“. */
+const SENSITIVE_CHECKOUT_FIELD = {
+  id: "field-health",
+  label: "Attest",
+  required: false,
+  category: "sensitive",
+  formats: ["pdf"],
+  timing: "checkout",
+};
+
+/** An optional, normal field "after the confirmation" beside the sensitive one. */
+const NORMAL_LATER_FIELD = {
+  id: "field-club",
+  label: "Vereinsausweis",
+  required: false,
+  formats: ["pdf"],
+  timing: "afterConfirmation",
+};
+
 const clone = (value) => JSON.parse(JSON.stringify(value));
 const waiting = (r) =>
   r.review?.status === "submitted" && r.review?.fileDeletedAt == null;
@@ -125,13 +144,17 @@ describe("customer uploads: one proof for several bookings of a group", function
           id: "checkout-room",
           title: "Halle mit Nachweis im Checkout",
           autoCommitBooking: true,
-          uploadFieldDefinitions: [CHECKOUT_FIELD, OTHER_CHECKOUT_FIELD],
+          uploadFieldDefinitions: [
+            CHECKOUT_FIELD,
+            OTHER_CHECKOUT_FIELD,
+            SENSITIVE_CHECKOUT_FIELD,
+          ],
         }),
         "later-room": bookable({
           id: "later-room",
           title: "Halle mit Nachweis danach",
           autoCommitBooking: true,
-          uploadFieldDefinitions: [LATER_FIELD],
+          uploadFieldDefinitions: [LATER_FIELD, NORMAL_LATER_FIELD],
         }),
       },
     });
@@ -496,6 +519,29 @@ describe("customer uploads: one proof for several bookings of a group", function
       expectNothingStored();
     });
 
+    it("refuses a file for fields of another category, storing nothing", async function () {
+      const res = await groupCheckout([
+        {
+          key: "card",
+          targets: [
+            { attempt: 0, fieldId: CHECKOUT_FIELD.id },
+            { attempt: 1, fieldId: SENSITIVE_CHECKOUT_FIELD.id },
+          ],
+        },
+        {
+          key: "second",
+          targets: [{ attempt: 1, fieldId: CHECKOUT_FIELD.id }],
+        },
+      ]);
+
+      expectRefused(
+        res,
+        "checkout.customer_upload_refused",
+        "customer_upload_target_invalid",
+      );
+      expectNothingStored();
+    });
+
     it("lets a guest choose several bookings for a file too", async function () {
       const res = await groupCheckout(
         [
@@ -663,6 +709,22 @@ describe("customer uploads: one proof for several bookings of a group", function
 
       expect(refused.status).to.equal(400);
       expect(refused.body.code).to.equal("customer_upload_target_invalid");
+      expect(media.size).to.equal(0);
+    });
+
+    it("refuses a field of another category at the other booking, storing nothing", async function () {
+      const [first, second] = await laterGroup();
+
+      const res = await handIn(first, [
+        { bookingId: second, fieldId: NORMAL_LATER_FIELD.id },
+      ]);
+
+      expect(res.status).to.equal(400);
+      expect(res.body.code).to.equal("customer_upload_target_invalid");
+      expect(res.body.params).to.include({
+        bookingId: second,
+        fieldId: NORMAL_LATER_FIELD.id,
+      });
       expect(media.size).to.equal(0);
     });
 
