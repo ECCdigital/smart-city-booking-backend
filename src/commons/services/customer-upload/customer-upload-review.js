@@ -86,12 +86,12 @@ function reasonOf(value, { required }) {
 
 /**
  * The check of a customer upload by the staff (glossary „Prüfung“):
- * accept it, or reject it with a reason. Every
- * result deletes the file at once and leaves a note without content at
- * every booking the upload is handed in for - a field „besonders
- * schutzwürdig“ the same, whatever else at the booking still waits. There
- * is no taking back: a checked field is opened again by „Erneut
- * anfordern“, with a reason.
+ * accept it, or reject it with a reason, at every booking the upload is
+ * handed in for or at those named in `alsoFor`. A field „besonders
+ * schutzwürdig“ loses its file with the check, whatever else at the booking
+ * still waits; a normal one keeps it with its bookings. Each booking checked
+ * gets a note. There is no taking back: a checked field is opened again by
+ * „Erneut anfordern“, with a reason.
  *
  * A rejection and „Erneut anfordern“ tell the customer by mail - the
  * reason and the way to hand in anew, never the file - one mail for the

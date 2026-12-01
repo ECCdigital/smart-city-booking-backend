@@ -151,7 +151,7 @@ Proofs that bookers hand in (customer uploads) are scanned by clamd before they 
 - `required` (the default, also for an unset or misspelt value): every file goes to clamd over TCP (INSTREAM). A virus refuses the file; no answer refuses it with `503 customer_upload_scanner_unavailable`, logged as „Virus scanner unavailable“.
 - `off`: no file is scanned. Each is stored marked `notScanned`, the Admin UI says „Nicht auf Viren geprüft“ at the file and names the mode under „Instanz verwalten“.
 
-`CLAMD_HOST` and `CLAMD_PORT` (default `3310`) name clamd, `CLAMD_TIMEOUT_MS` (default `30000`) how long a scan may take. Two setups work alike for the backend:
+`CLAMD_HOST` and `CLAMD_PORT` (default `3310`) name clamd, `CLAMD_TIMEOUT_MS` (default `30000`) how long clamd may stay silent during a scan - a timeout of inactivity, not a limit on the whole scan. Two setups work alike for the backend:
 
 - **One clamd for several instances**, reached over a private network: `CLAMD_HOST` is its private address. INSTREAM has no login and no encryption, and the files are proofs of bookers, some of them sensitive: let clamd listen on the private interface only (`TCPAddr` in `clamd.conf`), let the firewall admit only the instances, and never publish the port. Raise `MaxThreads` for several instances scanning at once, and `CLAMD_TIMEOUT_MS` if the network is slow.
 - **A clamd container beside the instance** where no private network reaches the shared one: `CLAMD_HOST` is the container's name in the stack's network, and again the port stays unpublished.
