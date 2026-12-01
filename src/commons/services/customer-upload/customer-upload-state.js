@@ -123,6 +123,20 @@ const isWaiting = (reference) =>
   reviewOf(reference) === CUSTOMER_UPLOAD_REVIEW.SUBMITTED &&
   timeOf(reference.review?.fileDeletedAt) === null;
 
+/**
+ * Whether a customer upload counts against the limits of its booking: it
+ * waits for its check, or it was accepted and its file is still stored (a
+ * normal proof is kept). A rejected one does not, so a booker can always
+ * hand in anew.
+ *
+ * @param {Object} reference
+ * @returns {boolean}
+ */
+const countsAgainstBooking = (reference) =>
+  isWaiting(reference) ||
+  (reviewOf(reference) === CUSTOMER_UPLOAD_REVIEW.ACCEPTED &&
+    timeOf(reference.review?.fileDeletedAt) === null);
+
 /** The kinds a checked field is opened again by. */
 const REOPEN_KIND = Object.freeze({
   REJECTED: "rejected",
@@ -523,6 +537,7 @@ module.exports = {
   BOOKING_STATE,
   FIELD_STATE,
   REOPEN_KIND,
+  countsAgainstBooking,
   deadlineOf,
   deriveCustomerUploadState,
   fieldStateOf,

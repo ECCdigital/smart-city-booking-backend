@@ -34,6 +34,7 @@ const {
   normalizeCustomerUploadSettings,
 } = require("./customer-upload-rules");
 const {
+  countsAgainstBooking,
   deriveCustomerUploadState,
   isFieldOpen,
   isWaiting,
@@ -156,15 +157,19 @@ const sharedWithOf = (targets) =>
       }))
     : [];
 
-/** What a booking holds already: the files still stored, and their bytes. */
+/**
+ * What a booking holds already: the files waiting in the field, and the
+ * files and bytes that count against the booking.
+ */
 function countsOf(booking, fieldId, { replacing = null } = {}) {
-  const stored = (booking.customerUploads || []).filter(
-    (reference) => isPending(reference) && reference.mediaId !== replacing,
+  const held = (booking.customerUploads || []).filter(
+    (reference) => reference.mediaId !== replacing,
   );
+  const counted = held.filter(countsAgainstBooking);
   return {
-    inField: stored.filter((r) => r.fieldId === fieldId).length,
-    inBooking: stored.length,
-    bytesInBooking: stored.reduce((sum, r) => sum + (r.size || 0), 0),
+    inField: held.filter((r) => isPending(r) && r.fieldId === fieldId).length,
+    inBooking: counted.length,
+    bytesInBooking: counted.reduce((sum, r) => sum + (r.size || 0), 0),
   };
 }
 

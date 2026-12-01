@@ -465,6 +465,50 @@ describe("customer uploads: handing in later", function () {
       expect(references(id)).to.have.length(1);
     });
 
+    describe("with a file checked already", function () {
+      const checkFirst = async (id, status, fileDeletedAt = null) => {
+        await upload(id, PDF, "erste.pdf");
+        const [reference] = references(id);
+        reference.review = {
+          status,
+          reason: status === "rejected" ? "unleserlich" : "",
+          reviewedAt: Date.now(),
+          reviewedBy: ADMIN,
+          fileDeletedAt,
+        };
+      };
+
+      it("counts an accepted file still stored against the booking", async function () {
+        process.env.CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING = "1";
+        const id = await booking();
+        await checkFirst(id, "accepted");
+
+        const res = await upload(id, PDF, "satzung.pdf", {
+          field: OPTIONAL_PDF_FIELD.id,
+        });
+
+        expect(res.status).to.equal(400);
+        expect(res.body.code).to.equal("customer_upload_booking_limit");
+        expect(references(id)).to.have.length(1);
+      });
+
+      it("does not count a rejected file, nor an accepted one deleted", async function () {
+        process.env.CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING = "1";
+        const rejected = await booking();
+        await checkFirst(rejected, "rejected");
+        const deleted = await booking();
+        await checkFirst(deleted, "accepted", Date.now());
+
+        for (const id of [rejected, deleted]) {
+          const res = await upload(id, PDF, "satzung.pdf", {
+            field: OPTIONAL_PDF_FIELD.id,
+          });
+          expect(res.status, res.text).to.equal(201);
+          expect(references(id)).to.have.length(2);
+        }
+      });
+    });
+
     it("for a virus", async function () {
       const id = await booking();
 
