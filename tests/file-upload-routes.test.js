@@ -26,6 +26,9 @@ function app() {
   app.post("/api/v2/:tenant/bookings", (req, res) =>
     res.status(200).json({ body: req.body, files: req.files ?? null }),
   );
+  app.post("/api/:tenant/bookings", acceptSingleFile(), (req, res) =>
+    res.status(201).json({ name: req.files?.file?.name ?? null }),
+  );
   app.post("/api/:tenant/bookables", (req, res) =>
     res.status(200).json({ files: req.files ?? null }),
   );
@@ -112,6 +115,22 @@ describe("File uploads only on the upload routes", function () {
     assert.strictEqual(res.status, 200);
     assert.deepStrictEqual(res.body.body, { hello: "world" });
     assert.strictEqual(res.body.files, null);
+  });
+
+  // The manual booking with the files the staff hands in for its upload
+  // fields: the global guard lets it through to the route's own parser.
+  it("lets files through on the manual booking", async function () {
+    const res = await request(app())
+      .post("/api/tenant1/bookings")
+      .attach("file", PDF, "proof.pdf");
+
+    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.body.name, "proof.pdf");
+
+    const routeOf = (method, path) => isUploadRoute({ method, path });
+    assert.strictEqual(routeOf("POST", "/api/tenant1/bookings/"), true);
+    assert.strictEqual(routeOf("PUT", "/api/tenant1/bookings"), false);
+    assert.strictEqual(routeOf("POST", "/api/tenant1/bookings/b1"), false);
   });
 
   // The single checkout with the customer uploads of its upload fields,

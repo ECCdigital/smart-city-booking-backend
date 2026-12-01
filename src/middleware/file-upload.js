@@ -24,11 +24,13 @@ const MEGABYTE = 1024 * 1024;
 // `customer-uploads-by-link`), and the checkout of a single booking
 // with the customer uploads of its upload fields (`POST
 // /api/v2/:tenant/checkout`, the legacy `POST /api/:tenant/checkout`) and
-// of a group (`.../checkout/group`). Every other
+// of a group (`.../checkout/group`), and the manual booking with the files
+// the staff hands in (`POST /api/:tenant/bookings`). Every other
 // route turns multipart bodies away before a single byte is parsed.
 const UPLOAD_ROUTES = [
   { method: "POST", path: /^\/api\/v2\/[^/]+\/checkout(\/group)?\/?$/ },
   { method: "POST", path: /^\/api\/[^/]+\/checkout(\/group)?\/?$/ },
+  { method: "POST", path: /^\/api\/[^/]+\/bookings\/?$/ },
   { method: "POST", path: /^\/api\/v2\/[^/]+\/media\/?$/ },
   {
     method: "POST",
