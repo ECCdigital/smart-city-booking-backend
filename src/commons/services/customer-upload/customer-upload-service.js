@@ -716,7 +716,12 @@ class CustomerUploadService {
           notify: false,
         });
         if (replacing) {
-          await CustomerUploadService._takeOff(tenantId, booking.id, replacing);
+          await CustomerUploadService._replaced(
+            tenantId,
+            booking.id,
+            replacing,
+            media,
+          );
           replaced.add(replacing);
         }
         stored.push({ media, field });
@@ -1281,13 +1286,39 @@ class CustomerUploadService {
     const media = await CustomerUploadService.upload(context, file, {
       replacing: mediaId,
     });
-    await CustomerUploadService._takeOff(
+    await CustomerUploadService._replaced(
       context.tenantId,
       context.booking.id,
       mediaId,
+      media,
     );
     await CustomerUploadService._tellSubmitted(context);
     return media;
+  }
+
+  /**
+   * Takes the replaced upload off once its replacement is stored. Accepted
+   * while the replacement was checked, it stays, and the replacement is
+   * taken back: `customer_upload_already_reviewed`, as for a deletion.
+   * Rejected meanwhile, or gone, the replacement stays as the new file the
+   * field asks for.
+   *
+   * @throws {ConflictError} Where the replaced upload was accepted
+   */
+  static async _replaced(tenantId, bookingId, replacedId, media) {
+    const removed = await CustomerUploadService._takeOff(
+      tenantId,
+      bookingId,
+      replacedId,
+    );
+    if (removed) return;
+    const now = await BookingManager.getBooking(bookingId, tenantId, DOMAIN);
+    const replaced = (now?.customerUploads || []).find(
+      (reference) => reference.mediaId === replacedId,
+    );
+    if (replaced?.review?.status !== CUSTOMER_UPLOAD_REVIEW.ACCEPTED) return;
+    await CustomerUploadService._takeOff(tenantId, bookingId, media.id);
+    throw new ConflictError(R.ALREADY_REVIEWED, { mediaId: replacedId });
   }
 
   /**

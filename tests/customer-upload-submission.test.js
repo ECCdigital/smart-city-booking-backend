@@ -711,6 +711,54 @@ describe("customer uploads: handing in later", function () {
       expect(references(id)).to.have.length(1);
     });
 
+    describe("checked while its replacement is scanned", function () {
+      /** The staff checks `reference` while clamd scans the next file. */
+      const checkDuringScan = (reference, status) => {
+        const scan = scanner.scan;
+        scanner.scan = async (data) => {
+          reference.review = {
+            status,
+            reason: status === "rejected" ? "unleserlich" : "",
+            reviewedAt: Date.now(),
+            reviewedBy: ADMIN,
+          };
+          scanner.scan = scan;
+          return scan(data);
+        };
+      };
+
+      it("refuses the replacement of one accepted, and takes it back", async function () {
+        const id = await booking();
+        await upload(id, PDF, "ausweis.pdf");
+        const [old] = references(id);
+        checkDuringScan(old, "accepted");
+
+        const res = await replace(id, old.mediaId, PDF, "neu.pdf");
+
+        expect(res.status, res.text).to.equal(409);
+        expect(res.body.code).to.equal("customer_upload_already_reviewed");
+        expect(references(id).map((r) => r.mediaId)).to.deep.equal([
+          old.mediaId,
+        ]);
+        expect([...media.keys()]).to.deep.equal([old.mediaId]);
+      });
+
+      it("keeps the replacement of one rejected, as the field asks anew", async function () {
+        const id = await booking();
+        await upload(id, PDF, "ausweis.pdf");
+        const [old] = references(id);
+        checkDuringScan(old, "rejected");
+
+        const res = await replace(id, old.mediaId, PDF, "neu.pdf");
+
+        expect(res.status, res.text).to.equal(200);
+        expect(references(id).map((r) => r.originalFileName)).to.deep.equal([
+          "ausweis.pdf",
+          "neu.pdf",
+        ]);
+      });
+    });
+
     it("does not delete an upload of someone else's booking", async function () {
       const id = await booking();
       await upload(id, PDF, "ausweis.pdf");
@@ -889,6 +937,35 @@ describe("customer uploads: handing in later", function () {
       expect(h.takeEffects()).to.deep.equal([
         `mail.CUSTOMER_UPLOAD_SUBMITTED ${REVIEWER}`,
       ]);
+    });
+
+    it("refuses a replacement in the request whose upload was accepted meanwhile", async function () {
+      const id = await booking();
+      await upload(id, PDF, "alt.pdf");
+      const [old] = references(id);
+      const scan = scanner.scan;
+      scanner.scan = async (data) => {
+        old.review = {
+          status: "accepted",
+          reason: "",
+          reviewedAt: Date.now(),
+          reviewedBy: ADMIN,
+        };
+        scanner.scan = scan;
+        return scan(data);
+      };
+      h.clearEffects();
+
+      const res = await submitAll(id, [
+        { replacing: old.mediaId, data: PDF, name: "neu.pdf" },
+      ]);
+
+      expect(res.body.refused.map((r) => r.code)).to.deep.equal([
+        "customer_upload_already_reviewed",
+      ]);
+      expect(references(id).map((r) => r.mediaId)).to.deep.equal([old.mediaId]);
+      expect([...media.keys()]).to.deep.equal([old.mediaId]);
+      expect(h.takeEffects()).to.deep.equal([]);
     });
 
     it("refuses only the file that fails, stores the others and names only them in the mail", async function () {
