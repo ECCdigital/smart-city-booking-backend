@@ -211,6 +211,17 @@ describe("customer uploads: who sees them", function () {
       expect((await file(mediaId)).status).to.equal(401);
     });
 
+    it("is refused to every member once no booking holds it", async function () {
+      const { mediaId } = await bookingWithProof();
+      // Left behind by two checks at once, before the last one deletes it:
+      // still a customer upload, never a file of the library.
+      media.get(mediaId).bookingIds = [];
+
+      expect((await file(mediaId, READ_OWN_HOLDER)).status).to.equal(403);
+      expect((await file(mediaId, INSTANCE_OWNER)).status).to.equal(403);
+      expect((await file(mediaId, CUSTOMER)).status).to.equal(403);
+    });
+
     it("goes to the booking person until the check, not after", async function () {
       const { id, mediaId } = await bookingWithProof();
 

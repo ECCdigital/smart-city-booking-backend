@@ -199,12 +199,20 @@ class CustomerUploadReview {
 
     // A sensitive file goes at once, whatever else at the booking still
     // waits for its check - for the bookings checked: one of the group left
-    // out keeps it for its own check. A normal file stays.
+    // out keeps it for its own check. A normal file stays. Where a check of
+    // a booking left out ran at the same time, the last one taking its
+    // booking off deletes the file: no booking holds it any more.
     if (sensitive && media && left.length === 0) {
       await MediaService.deleteMedia(media);
     } else if (sensitive && media) {
+      let rest = media;
       for (const id of reviewed) {
-        await MediaManager.removeBookingReference(mediaId, tenantId, id);
+        rest =
+          (await MediaManager.removeBookingReference(mediaId, tenantId, id)) ??
+          rest;
+      }
+      if ((rest.bookingIds || []).length === 0) {
+        await MediaService.deleteMedia(rest);
       }
     }
 

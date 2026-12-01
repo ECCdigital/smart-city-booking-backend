@@ -71,11 +71,9 @@ class Media {
    * @returns {boolean}
    */
   isCustomerUpload() {
-    return (
-      this.isBookingDocument() &&
-      Array.isArray(this.tags) &&
-      this.tags.includes(CUSTOMER_UPLOAD_TAG)
-    );
+    // By its tag alone: a customer upload no booking holds any more is
+    // still one, and never falls back to the visibility of the library.
+    return Array.isArray(this.tags) && this.tags.includes(CUSTOMER_UPLOAD_TAG);
   }
 }
 

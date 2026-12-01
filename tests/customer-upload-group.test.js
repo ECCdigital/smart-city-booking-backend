@@ -762,6 +762,30 @@ describe("customer uploads: one proof for several bookings of a group", function
       expect(media.has(mediaId)).to.equal(false);
     });
 
+    it("deletes the file once a check at the same time took the other booking off", async function () {
+      const { first, second, mediaId } = await sharedUpload();
+      // The check of the other booking gets through between this check
+      // reading the medium and taking its own booking off.
+      MediaManager.removeBookingReference.callsFake(
+        async (id, tenantId, bookingId) => {
+          const medium = media.get(id);
+          if (!medium) return null;
+          medium.bookingIds = medium.bookingIds.filter(
+            (b) => b !== bookingId && b !== second,
+          );
+          return medium;
+        },
+      );
+
+      const res = await review(first, mediaId, {
+        result: "accepted",
+        alsoFor: [],
+      });
+
+      expect(res.status, res.text).to.equal(200);
+      expect(media.has(mediaId)).to.equal(false);
+    });
+
     it("refuses a booking that does not hold the upload", async function () {
       const { first, mediaId } = await sharedUpload();
 
