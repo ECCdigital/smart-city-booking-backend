@@ -37,6 +37,8 @@ const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
+const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
+const CouponService = require("../src/commons/services/coupon-service");
 const MediaManager = require("../src/commons/data-managers/media-manager");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const MailerService = require("../src/commons/mail-service/mail-service");
@@ -60,6 +62,15 @@ const FRONTEND = "https://admin.example.test";
 const CHECKOUT_FIELD = {
   id: "field-checkout",
   label: "Vereinsausweis",
+  required: true,
+  formats: ["pdf"],
+  timing: "checkout",
+};
+
+/** The field "in the checkout" of a mandatory add-on. */
+const ADDON_FIELD = {
+  id: "field-addon",
+  label: "Einweisung",
   required: true,
   formats: ["pdf"],
   timing: "checkout",
@@ -155,6 +166,18 @@ describe("customer uploads: one proof for several bookings of a group", function
           title: "Halle mit Nachweis danach",
           autoCommitBooking: true,
           uploadFieldDefinitions: [LATER_FIELD, NORMAL_LATER_FIELD],
+        }),
+        "addon-proof": bookable({
+          id: "addon-proof",
+          title: "Beamer mit Einweisung",
+          autoCommitBooking: true,
+          uploadFieldDefinitions: [ADDON_FIELD],
+        }),
+        "room-with-addon": bookable({
+          id: "room-with-addon",
+          title: "Halle mit Beamer",
+          autoCommitBooking: true,
+          checkoutBookableIds: [{ bookableId: "addon-proof", mandatory: true }],
         }),
       },
     });
@@ -454,6 +477,56 @@ describe("customer uploads: one proof for several bookings of a group", function
       });
       expect(res.body.error.params.attempts).to.deep.equal([1]);
       expectNothingStored();
+    });
+
+    it("asks for the required field of a mandatory add-on at every booking", async function () {
+      const body = groupBody("room-with-addon");
+
+      const refused = await groupCheckout([], { body });
+
+      expectRefused(refused, "checkout.customer_upload_required");
+      expect(refused.body.error.params.attempts).to.deep.equal([0, 1]);
+      expectNothingStored();
+
+      const res = await groupCheckout(
+        [
+          {
+            key: "briefing",
+            targets: [
+              { attempt: 0, fieldId: ADDON_FIELD.id },
+              { attempt: 1, fieldId: ADDON_FIELD.id },
+            ],
+          },
+        ],
+        { body },
+      );
+
+      expect(res.body.success, res.text).to.equal(true);
+      for (const member of membersOf(res)) {
+        expect(member.customerUploads.map((r) => r.fieldId)).to.deep.equal([
+          ADDON_FIELD.id,
+        ]);
+      }
+    });
+
+    it("takes the members and their files back where the group cannot be stored", async function () {
+      GroupBookingManager.storeGroupBooking.rejects(new Error("database down"));
+      CouponService.decrementCouponUsage.rejects(new Error("coupons down"));
+
+      const res = await groupCheckout([
+        {
+          key: "card",
+          targets: [
+            { attempt: 0, fieldId: CHECKOUT_FIELD.id },
+            { attempt: 1, fieldId: CHECKOUT_FIELD.id },
+          ],
+        },
+      ]);
+
+      expect(res.body.success).to.not.equal(true);
+      expect(h.store.size).to.equal(0);
+      expect(media.size).to.equal(0);
+      expect(blobs.size).to.equal(0);
     });
 
     it("refuses a JSON group checkout without the required files", async function () {

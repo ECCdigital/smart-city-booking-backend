@@ -495,22 +495,36 @@ const isCustomerUploadCode = (code) =>
  * is the one the caller sees.
  */
 async function rollback(tenantId, booking) {
-  try {
-    await BookingManager.removeBooking(booking.id, tenantId);
-    await CouponService.decrementCouponUsage(booking.couponCode, tenantId);
-    await CustomerUploadService.releaseAll(
-      tenantId,
-      booking.id,
-      booking.customerUploads,
-    );
-    logger.info(
-      `${tenantId} -- booking ${booking.id} rolled back after its admission aborted`,
-    );
-  } catch (rollbackErr) {
-    logger.error(
-      `${tenantId} -- rollback failed for booking ${booking.id}: ${rollbackErr.message}`,
-    );
+  // Each step on its own: a coupon that cannot be given back keeps no
+  // proof of a booking that is gone.
+  const steps = [
+    ["booking", () => BookingManager.removeBooking(booking.id, tenantId)],
+    [
+      "coupon",
+      () => CouponService.decrementCouponUsage(booking.couponCode, tenantId),
+    ],
+    [
+      "customer uploads",
+      () =>
+        CustomerUploadService.releaseAll(
+          tenantId,
+          booking.id,
+          booking.customerUploads,
+        ),
+    ],
+  ];
+  for (const [what, step] of steps) {
+    try {
+      await step();
+    } catch (rollbackErr) {
+      logger.error(
+        `${tenantId} -- rollback of the ${what} failed for booking ${booking.id}: ${rollbackErr.message}`,
+      );
+    }
   }
+  logger.info(
+    `${tenantId} -- booking ${booking.id} rolled back after its admission aborted`,
+  );
 }
 
 /**
@@ -685,13 +699,25 @@ async function createGroupBooking({
 
   await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
-  // The files of the group, every one checked before a member is stored.
+  // The files of the group, every one checked before a member is stored,
+  // against the fields of every offer a member books - its mandatory
+  // add-ons too, as each member's checkout adds them.
   const uploads =
     !simulate && checkoutPolicy.runsChecks(policy)
-      ? await asCheckoutRefusal(() =>
+      ? await asCheckoutRefusal(async () =>
           CustomerUploadService.checkAtGroupCheckout({
             tenantId,
-            attempts: bookingAttempts,
+            attempts: checkoutPolicy.resolvesMandatoryAddons(policy)
+              ? await Promise.all(
+                  bookingAttempts.map(async (attempt) => ({
+                    ...attempt,
+                    bookableItems: await resolveCheckoutItems(
+                      attempt?.bookableItems || [],
+                      tenantId,
+                    ),
+                  })),
+                )
+              : bookingAttempts,
             files: customerUploadFiles ?? [],
             targets: customerUploadTargets ?? {},
           }),
@@ -755,7 +781,24 @@ async function createGroupBooking({
     }
   }
 
-  const uniqueId = await generateGroupBookingReference(tenantId);
+  /** Every member and its files back, where the group does not come about. */
+  const rollbackMembers = async () => {
+    if (simulate) return;
+    for (const booking of allBookings) {
+      await rollback(tenantId, booking);
+    }
+  };
+
+  let uniqueId;
+  try {
+    uniqueId = await generateGroupBookingReference(tenantId);
+  } catch (err) {
+    logger.error(
+      `${tenantId} -- no reference for a group booking, rolling back: ${err.message}`,
+    );
+    await rollbackMembers();
+    throw err;
+  }
 
   const groupBooking = new GroupBooking({
     id: uniqueId,
@@ -772,7 +815,15 @@ async function createGroupBooking({
     return groupBooking;
   }
 
-  await GroupBookingManager.storeGroupBooking(groupBooking);
+  try {
+    await GroupBookingManager.storeGroupBooking(groupBooking);
+  } catch (err) {
+    logger.error(
+      `${tenantId} -- group booking ${uniqueId} not stored, rolling back: ${err.message}`,
+    );
+    await rollbackMembers();
+    throw err;
+  }
 
   try {
     await groupBookingLifecycle.admit(tenantId, uniqueId, {
