@@ -700,7 +700,7 @@ class PdfService {
    * @param {string} withdrawalNumber The full document number
    * @param {string|null} originalInvoiceNumber The invoice or receipt the
    *   withdrawal annuls, `null` where the booking had none
-   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculation?: Object }} [options]
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculation?: Object, bankDetails?: Object }} [options]
    * @returns {Promise<{ buffer: Buffer, name: string }>}
    */
   static async generateWithdrawalReceipt(
@@ -714,6 +714,7 @@ class PdfService {
       alreadyPaid = false,
       originalInvoiceDate,
       refundCalculation,
+      bankDetails,
     } = options;
 
     const [tenant, booking, allBookables] = await Promise.all([
@@ -764,6 +765,8 @@ class PdfService {
         : formatters.formatDate(new Date(booking.timeCreated)),
       withdrawalDate: formatters.formatDateTime(withdrawnAt),
       alreadyPaid,
+      // The account of the customer's withdrawal request.
+      customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
       originalAmount: formatters.formatCurrency(booking.priceEur),
       refundAmount: formatters.formatCurrency(amountEur),
       invoiceAddress: PdfService._buildAddressHtml(booking),

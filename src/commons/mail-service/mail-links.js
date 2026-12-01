@@ -68,7 +68,21 @@ function adminTenantMembersUrl(tenantId) {
   return `${process.env.FRONTEND_URL}/tenant/members?tenant=${encodeURIComponent(tenantId)}`;
 }
 
+/**
+ * A booking or a group in the Admin UI (`FRONTEND_URL`), for the tenant's
+ * notice of a withdrawal request.
+ */
+function adminBookingUrl(bookingId) {
+  return `${process.env.FRONTEND_URL}/bookings/${encodeURIComponent(bookingId)}`;
+}
+
+function adminGroupBookingUrl(groupBookingId) {
+  return `${process.env.FRONTEND_URL}/group-bookings/${encodeURIComponent(groupBookingId)}`;
+}
+
 module.exports = {
+  adminBookingUrl,
+  adminGroupBookingUrl,
   bookingStatusUrl,
   cancellationUrl,
   withdrawalUrl,
