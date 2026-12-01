@@ -413,14 +413,25 @@ async function createBooking({
 /**
  * The files the staff handed in with a manual booking, accepted in their
  * name as a check would: a sensitive one loses its file at once. Accepting
- * sends no mail.
+ * sends no mail. Only whoever may check proofs (`reviewCustomerUpload`)
+ * accepts them so; for anyone else they wait for their check as a
+ * customer's would.
  */
 async function acceptStaffUploads(tenantId, booking, user) {
   // Late: the check reaches back into the services of the checkout.
   const {
     CustomerUploadReview,
   } = require("../customer-upload/customer-upload-review");
-  for (const reference of booking.customerUploads || []) {
+  const references = booking.customerUploads || [];
+  if (references.length === 0) {
+    return;
+  }
+  const { loadPrincipal, decide, REACH } = require("../authorization");
+  const principal = await loadPrincipal(user?.id, tenantId);
+  if (decide(principal, "booking", "reviewCustomerUpload") !== REACH.ANY) {
+    return;
+  }
+  for (const reference of references) {
     await CustomerUploadReview.review({
       tenantId,
       bookingId: booking.id,

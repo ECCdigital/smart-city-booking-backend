@@ -18,6 +18,8 @@ const {
   checkoutBody,
   TENANT,
   ADMIN,
+  ROLE_HOLDER,
+  ROLE_ALL,
   CUSTOMER,
 } = require("./helpers/booking-lifecycle-harness");
 const {
@@ -26,6 +28,12 @@ const {
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const MediaManager = require("../src/commons/data-managers/media-manager");
 const MailerService = require("../src/commons/mail-service/mail-service");
+const { RoleManager } = require("../src/commons/data-managers/role-manager");
+const { Role } = require("../src/commons/entities/role/role");
+const {
+  ROLE_GROUPS,
+  ROLE_LEVELS,
+} = require("../src/commons/services/authorization");
 const storage = require("../src/commons/services/storage");
 const {
   setVirusScanner,
@@ -206,11 +214,11 @@ describe("customer uploads: proofs of a manual booking", function () {
   });
 
   /** A manual booking of the staff, as multipart with `files` by field. */
-  function manual(files = {}) {
+  function manual(files = {}, as = ADMIN) {
     const req = h
       .api()
       .post(`/api/${TENANT}/bookings`)
-      .set(h.as(ADMIN))
+      .set(h.as(as))
       .field(
         "checkout",
         JSON.stringify({ tenantId: TENANT, ...checkoutBody("proof-room") }),
@@ -240,6 +248,47 @@ describe("customer uploads: proofs of a manual booking", function () {
       expect(reviewOf(id, SENSITIVE_FIELD.id).fileDeletedAt).to.be.a("number");
       expect(media.size).to.equal(1);
       expect([...media.values()][0].bookingIds).to.deep.equal([id]);
+    });
+
+    it("leaves them waiting for their check where the staff may not check proofs", async function () {
+      // Every level of every group but editing any booking of the tenant
+      // (`manageBookings.updateAny`), the right to check proofs.
+      const levels = (group) =>
+        Object.fromEntries(
+          ROLE_LEVELS.map((level) => [
+            level,
+            !(group === "manageBookings" && level === "updateAny"),
+          ]),
+        );
+      RoleManager.getRolesByIds.callsFake(async (ids) =>
+        ids.includes(ROLE_ALL)
+          ? [
+              new Role({
+                id: ROLE_ALL,
+                name: "Buchen ohne Prüfen",
+                tenantId: TENANT,
+                adminInterfaces: [],
+                ...Object.fromEntries(
+                  ROLE_GROUPS.map((group) => [group, levels(group)]),
+                ),
+              }),
+            ]
+          : [],
+      );
+
+      const res = await manual(
+        {
+          [PROOF_FIELD.id]: "ausweis.pdf",
+          [SENSITIVE_FIELD.id]: "pass.pdf",
+        },
+        ROLE_HOLDER,
+      );
+
+      expect(res.status, res.text).to.equal(200);
+      const id = res.body.id;
+      expect(reviewOf(id, PROOF_FIELD.id).status).to.equal("submitted");
+      expect(reviewOf(id, SENSITIVE_FIELD.id).status).to.equal("submitted");
+      expect(media.size).to.equal(2);
     });
 
     it("names in the booker's mail only the proofs not handed in", async function () {
