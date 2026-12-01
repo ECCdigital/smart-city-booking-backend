@@ -258,13 +258,13 @@ Removes a booking for good: its access is taken back, its documents removed, the
 
 ## Cancellation refunds
 
-Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API. An empty array means a full refund.
+Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API: a list of `{ hoursBeforeStart, refundPercentage }`, the threshold in whole hours before the start, unique. An empty array means a full refund.
 
 Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenant/bookables/:id` (including nested `relatedBookables` and event tickets) include the tenant’s `cancellationRefundTiers` so storefronts can show the refund policy without an extra tenant request.
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview
 
-Returns the current policy proposal for an administrator. **Requires JWT and booking update permission.**
+Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the public and the hook preview answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview/public?name=
 

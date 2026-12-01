@@ -42,6 +42,8 @@ const originalCancellationDocumentSchema = new Schema(
 const cancellationAuditSchema = new Schema(
   {
     cancelledAt: { type: Double, required: true },
+    hoursBeforeStart: { type: Number, default: null },
+    // Calendar days of an audit stored before 4.5, with `appliedTierDays`.
     daysBeforeStart: { type: Number, default: null },
     originalAmountEur: { type: Number, required: true, min: 0 },
     suggestedRefundPercentage: {
@@ -58,6 +60,7 @@ const cancellationAuditSchema = new Schema(
     },
     refundAmountEur: { type: Number, required: true, min: 0 },
     cancellationFeeEur: { type: Number, required: true, min: 0 },
+    appliedTierHours: { type: Number, default: null, min: 0 },
     appliedTierDays: { type: Number, default: null, min: 0 },
     origin: {
       type: String,
@@ -65,6 +68,9 @@ const cancellationAuditSchema = new Schema(
       enum: ["user", "admin", "system"],
     },
     adminOverride: { type: Boolean, required: true },
+    // A request the administration or the system turned down: refunded in
+    // full, outside the tiers. Absent on audits written before.
+    rejection: { type: Boolean, default: undefined },
     cancelledByUserId: { type: String, default: null },
     // The state the booking was cancelled or withdrawn from; `reinstate`
     // returns a cancelled one to it and the entity derives `isPayed` of
