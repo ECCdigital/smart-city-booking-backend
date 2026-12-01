@@ -791,6 +791,94 @@ class PdfService {
     );
   }
 
+  /**
+   * The withdrawal receipt of several dates of a series accepted together:
+   * one document over them all, as the aggregated cancellation receipt,
+   * on the withdrawal template - the full amount annulled, refunded where
+   * it was paid.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds The dates withdrawn
+   * @param {string} withdrawalNumber The full document number
+   * @param {string|null} originalInvoiceNumber
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculations?: Object[], bankDetails?: Object, groupBookingId: string }} [options]
+   * @returns {Promise<{ buffer: Buffer, name: string }>}
+   */
+  static async generateAggregatedWithdrawalReceipt(
+    tenantId,
+    bookingIds,
+    withdrawalNumber,
+    originalInvoiceNumber,
+    options = {},
+  ) {
+    const {
+      alreadyPaid = false,
+      originalInvoiceDate,
+      refundCalculations = [],
+      bankDetails,
+      groupBookingId,
+    } = options;
+
+    const [tenant, bookings] = await Promise.all([
+      TenantManager.getTenant(tenantId, DOMAIN),
+      BookingManager.getBookings(tenantId, bookingIds, DOMAIN),
+    ]);
+
+    const sum = (values) =>
+      values.reduce((total, value) => total + Math.round(value * 100), 0) / 100;
+    const originalBruttoEur = sum(
+      bookings.map((booking) => booking.priceEur || 0),
+    );
+    const amountEur = refundCalculations.length
+      ? sum(
+          refundCalculations.map((calculation) => calculation.refundAmountEur),
+        )
+      : originalBruttoEur;
+    const withdrawnAt = refundCalculations[0]?.cancelledAt ?? Date.now();
+
+    const settlement = buildWithdrawalSettlement({
+      originalBruttoEur,
+      originalVatEur: sum(
+        bookings.map((booking) => booking.vatIncludedEur || 0),
+      ),
+      alreadyPaid,
+    });
+    const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
+      settlement,
+    });
+
+    const data = {
+      title: "Sammel-Widerrufbeleg",
+      withdrawalNumber,
+      hasOriginalDocument: Boolean(originalInvoiceNumber),
+      originalInvoiceNumber,
+      originalInvoiceDate: originalInvoiceDate
+        ? formatters.formatDate(originalInvoiceDate)
+        : formatters.formatDate(new Date(bookings[0].timeCreated)),
+      withdrawalDate: formatters.formatDateTime(withdrawnAt),
+      alreadyPaid,
+      customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
+      originalAmount: formatters.formatCurrency(originalBruttoEur),
+      refundAmount: formatters.formatCurrency(amountEur),
+      invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
+      mainContent,
+      location: tenant.location,
+      totalAmount: formatters.formatNegativeCurrency(amountEur),
+      bookingId: groupBookingId,
+      settlement,
+    };
+
+    const template = PdfService._loadTemplate(
+      tenant.withdrawalTemplate,
+      DEFAULT_TEMPLATES.withdrawal,
+    );
+
+    return await PdfService.convertToPdf(
+      template(data),
+      `Widerrufbeleg-${withdrawalNumber}.pdf`,
+    );
+  }
+
   static async generateAggregatedCancellationReceipt(
     tenantId,
     bookingIds,

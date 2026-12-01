@@ -140,6 +140,44 @@ const REFUND_ORIGIN = Object.freeze({
 /** A withdrawal costs nothing: what was paid is refunded in full. */
 const FULL_REFUND_PERCENTAGE = 100;
 
+/**
+ * The bank details of the first open withdrawal request among the
+ * bookings that has some, decrypted for the withdrawal receipt; `null`
+ * without.
+ */
+function requestBankDetailsOf(bookings) {
+  const request = bookings
+    .map((booking) => openWithdrawalRequestOf(booking))
+    .find((hook) => hook?.payload?.bankDetails);
+  return request ? decryptBankDetails(request.payload.bankDetails) : null;
+}
+
+/**
+ * A booking withdrawn (glossary "Widerruf"): the state the transition
+ * leads to from `from`, an open request gone, the full refund calculated
+ * and kept as its audit. Answers the refund calculation.
+ */
+function withdrawnRefundOf(
+  booking,
+  { tenant, from, cancelledAt, trigger, cancelledByUserId },
+) {
+  booking.status = nextState(from, TRANSITION.ACCEPT_WITHDRAWAL, booking);
+  booking.hooks = withoutWithdrawalRequest(booking.hooks);
+  const refund = CancellationRefundService.calculate({
+    tenant,
+    booking,
+    cancelledAt,
+    origin: REFUND_ORIGIN[trigger],
+    refundPercentage: FULL_REFUND_PERCENTAGE,
+    cancelledByUserId,
+  });
+  booking.cancellationRefund = CancellationRefundService.toBookingAudit(
+    refund,
+    { status: booking.status, cancelledFrom: from },
+  );
+  return refund;
+}
+
 function isPriced(booking) {
   return (Number(booking.priceEur) || 0) > 0;
 }
@@ -878,25 +916,14 @@ function createBookingLifecycle(adapters) {
     const from = booking.status;
     // An open withdrawal request hands its bank details on to the receipt
     // and goes; without one the acceptance runs as before.
-    const request = openWithdrawalRequestOf(booking);
-    const bankDetails = request?.payload?.bankDetails
-      ? decryptBankDetails(request.payload.bankDetails)
-      : null;
-    booking.status = nextState(from, transition, booking);
-    booking.hooks = withoutWithdrawalRequest(booking.hooks);
-
-    const refund = CancellationRefundService.calculate({
+    const bankDetails = requestBankDetailsOf([booking]);
+    const refund = withdrawnRefundOf(booking, {
       tenant,
-      booking,
+      from,
       cancelledAt: clock(),
-      origin: REFUND_ORIGIN[trigger],
-      refundPercentage: FULL_REFUND_PERCENTAGE,
+      trigger,
       cancelledByUserId,
     });
-    booking.cancellationRefund = CancellationRefundService.toBookingAudit(
-      refund,
-      { status: booking.status, cancelledFrom: from },
-    );
     const files = [];
 
     const notice = noticeOf(tenantId, bookingId);
@@ -1068,5 +1095,7 @@ module.exports = {
   provisionFailureNotice,
   WITHDRAWAL_REQUEST_TRANSITION,
   isPaidBooking,
+  requestBankDetailsOf,
+  withdrawnRefundOf,
   withdrawalRequestPayloadOf,
 };

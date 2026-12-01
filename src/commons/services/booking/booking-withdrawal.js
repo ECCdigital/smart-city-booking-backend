@@ -10,7 +10,10 @@
 const { withdrawalUrl } = require("../../mail-service/mail-links");
 const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
 const { isPrivateBooking } = require("../checkout/business-booking");
-const { withdrawalFormUrl } = require("./withdrawal-request");
+const {
+  openWithdrawalRequestOf,
+  withdrawalFormUrl,
+} = require("./withdrawal-request");
 
 /** The statutory withdrawal period of a private customer, from the booking. */
 const WITHDRAWAL_PERIOD_MS = 14 * 24 * 60 * 60 * 1000;
@@ -69,4 +72,21 @@ function withdrawalUrlOf(
   );
 }
 
-module.exports = { WITHDRAWAL_PERIOD_MS, withdrawalOffered, withdrawalUrlOf };
+/**
+ * The dates of a series a request of the whole series takes: those the
+ * withdrawal is offered for and that have no request open yet.
+ */
+function withdrawableOf(tenant, bookings, now = Date.now()) {
+  return bookings.filter(
+    (booking) =>
+      withdrawalOffered(tenant, booking, now) &&
+      !openWithdrawalRequestOf(booking),
+  );
+}
+
+module.exports = {
+  WITHDRAWAL_PERIOD_MS,
+  withdrawalOffered,
+  withdrawableOf,
+  withdrawalUrlOf,
+};

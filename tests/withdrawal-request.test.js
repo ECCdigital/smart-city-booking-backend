@@ -343,9 +343,17 @@ describe("withdrawal request", function () {
       );
       expect(view).to.deep.include({
         tenantName: "Stadt",
-        group: { id: GROUP, bookingCount: 2 },
+        // The booking's own figures; the series' for the dates still open.
+        group: {
+          id: GROUP,
+          bookingCount: 2,
+          withdrawableCount: 1,
+          paid: true,
+          paidCount: 1,
+          amountEur: 40,
+        },
         paid: true,
-        amountEur: 80,
+        amountEur: 40,
         withdrawalOffered: true,
         openRequest: {
           timeCreated: NOW,
@@ -604,9 +612,29 @@ describe("withdrawal request", function () {
       expect(sent[1].ctx).to.include({ groupId: GROUP });
     });
 
-    it("refuses a second request of the group", async function () {
+    it("requests for the dates still open only, and mails those", async function () {
       const stored = members();
       stored[1].hooks = [{ id: "h", type: "WITHDRAWAL_REQUEST", payload: {} }];
+      const { adapters, group } = lifecycleOver(stored, [groupRow]);
+      await group.requestWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      expect(requestHookOf(adapters.store.rows.get("B-1"))).to.not.equal(
+        undefined,
+      );
+      const sent = mails(adapters);
+      expect(sent).to.have.length(2);
+      for (const { ctx } of sent) {
+        expect(ctx.bookingIds).to.deep.equal(["B-1"]);
+      }
+    });
+
+    it("refuses where every date has a request open already", async function () {
+      const stored = members();
+      for (const member of stored) {
+        member.hooks = [{ id: "h", type: "WITHDRAWAL_REQUEST", payload: {} }];
+      }
       const { group } = lifecycleOver(stored, [groupRow]);
       const err = await failing(
         group.requestWithdrawal(TENANT, GROUP, {
@@ -615,6 +643,88 @@ describe("withdrawal request", function () {
         }),
       );
       expect(err.code).to.equal("withdrawal_request_open");
+    });
+
+    it("lets a single date of the series be withdrawn on its own", async function () {
+      const { adapters, single } = lifecycleOver(members(), [groupRow]);
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      expect(requestHookOf(adapters.store.rows.get("B-2"))).to.not.equal(
+        undefined,
+      );
+      expect(requestHookOf(adapters.store.rows.get("B-1"))).to.equal(undefined);
+    });
+
+    it("accepts the open requests together: one receipt, one mail, the other dates untouched", async function () {
+      const stored = [
+        ...members(),
+        booking({ id: "B-3", groupBookingId: GROUP }),
+      ];
+      const { adapters, group } = lifecycleOver(stored, [
+        { ...groupRow, bookingIds: ["B-1", "B-2", "B-3"] },
+      ]);
+      await group.requestWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      // B-3 joined later and has no request.
+      const third = adapters.store.rows.get("B-3");
+      third.hooks = [];
+      adapters.mail.calls.length = 0;
+
+      await group.acceptWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.ADMIN,
+        cancelledByUserId: "admin-1",
+      });
+
+      for (const id of ["B-1", "B-2"]) {
+        const row = adapters.store.rows.get(id);
+        expect(row.status).to.equal("withdrawn");
+        expect(requestHookOf(row)).to.equal(undefined);
+        expect(row.cancellationRefund.appliedRefundPercentage).to.equal(100);
+      }
+      expect(adapters.store.rows.get("B-3").status).to.equal("confirmed");
+      const issued = adapters.documents.calls.filter(
+        (call) => call.op === "issue",
+      );
+      expect(issued).to.have.length(1);
+      expect(issued[0].args[0]).to.include({
+        type: "withdrawal",
+        groupBookingId: GROUP,
+      });
+      expect(issued[0].args[0].bookingIds).to.deep.equal(["B-1", "B-2"]);
+      expect(issued[0].args[0].options.bankDetails).to.include({
+        iban: "DE89370400440532013000",
+      });
+      const sent = mails(adapters);
+      expect(sent.map((m) => m.type)).to.deep.equal(["BOOKING_WITHDRAWAL"]);
+      expect(sent[0].ctx.bookingIds).to.deep.equal(["B-1", "B-2"]);
+    });
+
+    it("issues a single receipt where one date alone is accepted", async function () {
+      const { adapters, single, group } = lifecycleOver(members(), [groupRow]);
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      await group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN });
+      const [{ args }] = adapters.documents.calls.filter(
+        (call) => call.op === "issue",
+      );
+      expect(args[0].bookingIds).to.deep.equal(["B-2"]);
+      expect(args[0].groupBookingId ?? null).to.equal(null);
+      expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
+    });
+
+    it("refuses an acceptance without an open request", async function () {
+      const { group } = lifecycleOver(members(), [groupRow]);
+      const err = await failing(
+        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+      );
+      expect(err).to.be.instanceOf(NotFoundError);
+      expect(err.code).to.equal("withdrawal_request_not_found");
     });
 
     it("rejects for every member with one mail", async function () {

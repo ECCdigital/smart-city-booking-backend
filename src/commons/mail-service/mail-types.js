@@ -173,13 +173,32 @@ const MailType = Object.freeze({
     sendBCC: true,
     addRejectionLink: false,
     // `refundDue`: the booking was paid, the amount goes back in full.
-    templateData: (ctx, { bookings }) => ({
-      ...CancellationRefundService.toMailTemplateData(
+    // Dates of a series accepted together add up their amounts.
+    templateData: (ctx, { bookings }) => {
+      const sum = (field) =>
+        bookings.reduce(
+          (total, booking) =>
+            total +
+            Math.round(
+              (Number(booking.cancellationRefund?.[field]) || 0) * 100,
+            ),
+          0,
+        ) / 100;
+      const data = CancellationRefundService.toMailTemplateData(
         bookings[0].cancellationRefund,
-      ),
-      refundDue:
-        bookings[0].cancellationRefund?.refundState === REFUND_STATE.OPEN,
-    }),
+      );
+      return {
+        ...data,
+        ...(bookings.length > 1
+          ? {
+              originalAmountEur: sum("originalAmountEur"),
+              refundAmountEur: sum("refundAmountEur"),
+            }
+          : {}),
+        refundDue:
+          bookings[0].cancellationRefund?.refundState === REFUND_STATE.OPEN,
+      };
+    },
   },
 
   // The three notices of a withdrawal request,

@@ -10,7 +10,7 @@ const GroupBookingManager = require("../../data-managers/group-booking-manager")
 const TenantManager = require("../../data-managers/tenant-manager");
 const { DOMAIN } = require("../authorization");
 const { isPaidBooking } = require("../booking-lifecycle/booking-lifecycle");
-const { withdrawalOffered } = require("./booking-withdrawal");
+const { withdrawableOf, withdrawalOffered } = require("./booking-withdrawal");
 const {
   openWithdrawalRequestOf,
   readWithdrawalToken,
@@ -102,30 +102,6 @@ async function authorizedSubject({ tenantId, bookingId, token, userId }) {
   return subject;
 }
 
-/** The group the caller may withdraw, or `NotFoundError group_booking_not_found`. */
-async function authorizedGroup({ tenantId, groupBookingId, token, userId }) {
-  const group = await GroupBookingManager.getGroupBooking(
-    tenantId,
-    groupBookingId,
-    false,
-    DOMAIN,
-  );
-  const members = group ? await membersOf(group, tenantId) : [];
-  if (
-    !group ||
-    !mayWithdraw({
-      tenantId,
-      token,
-      userId,
-      bookings: members,
-      groupBookingId: group.id,
-    })
-  ) {
-    throw new NotFoundError("group_booking_not_found", { groupBookingId });
-  }
-  return group;
-}
-
 /** The form's view of the booking the caller may withdraw. */
 async function withdrawalFormOf(caller) {
   const subject = await authorizedSubject(caller);
@@ -158,10 +134,7 @@ function openRequestView(booking) {
  * `readWithdrawalForm` reads it.
  */
 function formView({ booking, group, bookings }, tenant, now = Date.now()) {
-  const paid = bookings.every((member) => isPaidBooking(member));
-  const amountEur = paid
-    ? bookings.reduce((sum, member) => sum + (Number(member.priceEur) || 0), 0)
-    : null;
+  const paid = isPaidBooking(booking);
   return {
     booking: {
       id: booking.id,
@@ -173,14 +146,34 @@ function formView({ booking, group, bookings }, tenant, now = Date.now()) {
       timeEnd: booking.timeEnd ?? null,
     },
     tenantName: tenant?.name ?? "",
-    group: group ? { id: group.id, bookingCount: bookings.length } : null,
+    // The dates of the series that can still be withdrawn: the form offers
+    // them together as the alternative to this booking alone.
+    group: group ? seriesView(group, bookings, tenant, now) : null,
     paid,
-    amountEur,
-    withdrawalOffered: bookings.every((member) =>
-      withdrawalOffered(tenant, member, now),
-    ),
-    openRequest:
-      bookings.map((member) => openRequestView(member)).find(Boolean) ?? null,
+    amountEur: paid ? amountOf([booking]) : null,
+    withdrawalOffered: withdrawalOffered(tenant, booking, now),
+    openRequest: openRequestView(booking),
+  };
+}
+
+function amountOf(bookings) {
+  return bookings.reduce(
+    (sum, member) => sum + (Number(member.priceEur) || 0),
+    0,
+  );
+}
+
+function seriesView(group, bookings, tenant, now) {
+  const withdrawable = withdrawableOf(tenant, bookings, now);
+  const paidMembers = withdrawable.filter((member) => isPaidBooking(member));
+  return {
+    id: group.id,
+    bookingCount: bookings.length,
+    withdrawableCount: withdrawable.length,
+    paid: paidMembers.length > 0,
+    // Those paid: the refund `amountEur` is theirs.
+    paidCount: paidMembers.length,
+    amountEur: paidMembers.length > 0 ? amountOf(paidMembers) : null,
   };
 }
 
@@ -188,6 +181,5 @@ module.exports = {
   mayWithdraw,
   formView,
   authorizedSubject,
-  authorizedGroup,
   withdrawalFormOf,
 };

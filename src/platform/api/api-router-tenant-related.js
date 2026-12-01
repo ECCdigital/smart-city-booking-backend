@@ -457,9 +457,9 @@ router.post(
   GroupBookingController.rejectGroupBooking,
 );
 router.post(
-  "/group-bookings/:id/withdrawal-request",
-  publicRoute(),
-  WithdrawalRequestController.requestGroupWithdrawal,
+  "/group-bookings/:id/accept-withdrawal",
+  authorize("groupBooking", "reject"),
+  WithdrawalRequestController.acceptGroupWithdrawal,
 );
 router.post(
   "/group-bookings/:id/reject-withdrawal",

@@ -19,7 +19,6 @@ const {
   TRIGGER,
 } = require("../../../commons/services/booking-lifecycle");
 const {
-  authorizedGroup,
   authorizedSubject,
   withdrawalFormOf,
 } = require("../../../commons/services/booking/withdrawal-request-service");
@@ -49,6 +48,12 @@ function requestFieldsOf(body) {
 const REQUEST_FAILED = {
   code: "withdrawal_request_failed",
   fallback: "Could not request the withdrawal",
+  body: errorBody,
+};
+
+const ACCEPTANCE_FAILED = {
+  code: "withdrawal_acceptance_failed",
+  fallback: "Could not accept the withdrawal requests",
   body: errorBody,
 };
 
@@ -90,10 +95,10 @@ class WithdrawalRequestController {
 
   /**
    * `POST /api/:tenant/bookings/:id/withdrawal-request`: sends the request
-   * of the booking - of its whole group where it has one. Body:
-   * `{ token?, refundMethod?, bankDetails?: { accountHolder, iban, bic? },
-   * consent?, message? }` - `message` the optional note to the tenant.
-   * Answers 201.
+   * of the booking alone, or with `scope: "series"` of every date of its
+   * series still open. Body: `{ token?, scope?, refundMethod?,
+   * bankDetails?: { accountHolder, iban, bic? }, consent?, message? }` -
+   * `message` the optional note to the tenant. Answers 201.
    */
   static async requestWithdrawal(request, response) {
     try {
@@ -101,7 +106,7 @@ class WithdrawalRequestController {
       const body = request.body || {};
       const subject = await authorizedSubject(callerOf(request, body.token));
       const fields = requestFieldsOf(body);
-      if (subject.group) {
+      if (subject.group && body.scope === "series") {
         logger.info(
           `${tenant} -- withdrawal request of group ${subject.group.id}`,
         );
@@ -127,29 +132,23 @@ class WithdrawalRequestController {
   }
 
   /**
-   * `POST /api/:tenant/group-bookings/:id/withdrawal-request`: the request
-   * of a group, addressed by the group. Same body and answers as the
-   * booking's route.
+   * `POST /api/:tenant/group-bookings/:id/accept-withdrawal`: the
+   * administration accepts every open request of the series at once, with
+   * one withdrawal receipt and one mail.
    */
-  static async requestGroupWithdrawal(request, response) {
+  static async acceptGroupWithdrawal(request, response) {
     try {
       const { tenant, id } = request.params;
-      const body = request.body || {};
-      await authorizedGroup({
-        tenantId: tenant,
-        groupBookingId: id,
-        token: body.token,
-        userId: request.user?.id ?? null,
-      });
-      logger.info(`${tenant} -- withdrawal request of group ${id}`);
-      await groupBookingLifecycle.requestWithdrawal(
-        tenant,
-        id,
-        requestFieldsOf(body),
+      logger.info(
+        `${tenant} -- accepting the withdrawal requests of group ${id} by user ${request.user?.id}`,
       );
-      return response.sendStatus(201);
+      await groupBookingLifecycle.acceptWithdrawal(tenant, id, {
+        trigger: TRIGGER.ADMIN,
+        cancelledByUserId: request.user?.id ?? null,
+      });
+      return response.sendStatus(200);
     } catch (err) {
-      answerTransitionError(err, response, REQUEST_FAILED);
+      answerTransitionError(err, response, ACCEPTANCE_FAILED);
     }
   }
 

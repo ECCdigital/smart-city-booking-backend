@@ -1759,9 +1759,9 @@
     "instanceOwner": 200,
     "expiredToken": 401
   },
-  "POST /api/:tenant/group-bookings/:id/withdrawal-request": {
-    "anonymous": 404,
-    "signedIn": 400,
+  "POST /api/:tenant/group-bookings/:id/accept-withdrawal": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
     "roleHolder": 404,
     "tenantOwner": 404,
     "instanceOwner": 404,
