@@ -23,6 +23,7 @@ const {
 const { listLegacyTree } = require("./media-import");
 const { MediaUsageService } = require("./media-usage");
 const { DOMAIN } = require("../authorization/reach");
+const { decryptUpload } = require("../customer-upload/customer-upload-crypto");
 
 /**
  * How a scope reads in a report — `null` is the instance, not a nameless tenant.
@@ -485,18 +486,21 @@ async function purgeImported({ dryRun = false, tenantId } = {}) {
 /**
  * Every file of a medium as the relocation sees it: its unchanged key, the
  * size and checksum the database claims, and the content type to store it
- * under at the target.
+ * under at the target. An encrypted original (a customer upload) is stored
+ * as an opaque blob; size and checksum are those of its plain bytes.
  *
  * @param {Object} media - The medium.
- * @returns {{key: string, size: number|null, checksum: string, contentType: string}[]}
+ * @returns {{key: string, size: number|null, checksum: string, contentType: string, encrypted: boolean}[]}
  */
 function fileEntries(media) {
+  const encrypted = Boolean(media.encryption);
   return [
     {
       key: media.storage?.key,
       size: media.size ?? null,
       checksum: media.checksum || "",
-      contentType: media.mimeType,
+      contentType: encrypted ? "application/octet-stream" : media.mimeType,
+      encrypted,
     },
     ...(media.variants || []).map((variant) => ({
       key: variant.key,
@@ -513,13 +517,17 @@ function fileEntries(media) {
  * the database claims), checksum where the database has one. The checksum is
  * computed from the very bytes that were copied — one download, no second.
  *
+ * An encrypted file travels as the blob it is; it is decrypted only to check
+ * it against the size and checksum of its plain bytes, so a blob that does
+ * not decrypt with this instance's key never flips.
+ *
  * The provider contract takes buffers, not streams, so the file passes through
  * memory; media are capped by the upload limits, which keeps that safe.
  *
  * @param {Object} params
  * @param {import("../storage/storage-provider").StorageProvider} params.source
  * @param {import("../storage/storage-provider").StorageProvider} params.target
- * @param {{key: string, size: number|null, checksum: string, contentType: string}} params.file
+ * @param {{key: string, size: number|null, checksum: string, contentType: string, encrypted?: boolean}} params.file
  * @returns {Promise<void>}
  * @throws {Error} When the source misses the file or the copy does not verify.
  */
@@ -535,7 +543,21 @@ async function copyAndVerify({ source, target, file }) {
     throw error;
   }
 
-  const checksum = crypto.createHash("sha256").update(data).digest("hex");
+  let plain = data;
+  if (file.encrypted) {
+    try {
+      plain = decryptUpload(data);
+    } catch (error) {
+      throw new Error(`cannot decrypt ${file.key}: ${error.message}`);
+    }
+    if (file.size !== null && plain.length !== file.size) {
+      throw new Error(
+        `size mismatch of the plain bytes of ${file.key}: ` +
+          `expected ${file.size}, found ${plain.length}`,
+      );
+    }
+  }
+  const checksum = crypto.createHash("sha256").update(plain).digest("hex");
 
   await target.put({
     key: file.key,
@@ -544,7 +566,7 @@ async function copyAndVerify({ source, target, file }) {
   });
 
   const stat = await target.stat({ key: file.key });
-  const expectedSize = file.size ?? data.length;
+  const expectedSize = file.encrypted ? data.length : file.size ?? data.length;
 
   if (stat.size !== expectedSize) {
     throw new Error(

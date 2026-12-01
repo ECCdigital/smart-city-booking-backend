@@ -690,6 +690,75 @@ describe("media maintenance", () => {
       assert.strictEqual(setStorageProvider.firstCall.args[0], "media-1");
     });
 
+    describe("an encrypted customer upload", () => {
+      const {
+        encryptUpload,
+      } = require("../src/commons/services/customer-upload/customer-upload-crypto");
+      const PLAIN = Buffer.from("%PDF-1.4\n%Vereinsausweis\n%%EOF\n");
+      const UPLOAD_KEY = `${TENANT}/media/upload-1/ausweis.pdf`;
+      let secret;
+      let blob;
+
+      beforeEach(() => {
+        secret = process.env.CRYPTO_SECRET;
+        process.env.CRYPTO_SECRET = secret || "test-secret";
+        blob = encryptUpload(PLAIN);
+        sourceBytes.set(UPLOAD_KEY, blob);
+      });
+
+      afterEach(() => {
+        if (secret === undefined) delete process.env.CRYPTO_SECRET;
+        else process.env.CRYPTO_SECRET = secret;
+      });
+
+      // Size and checksum of the medium are those of the plain bytes; the
+      // provider holds the encrypted blob.
+      const upload = (overrides = {}) => ({
+        id: "upload-1",
+        tenantId: TENANT,
+        kind: "document",
+        mimeType: "application/pdf",
+        size: PLAIN.length,
+        checksum: sha256(PLAIN),
+        encryption: "aes-256-gcm",
+        tags: ["customer-upload"],
+        storage: { provider: "nextcloud", key: UPLOAD_KEY },
+        variants: [],
+        ...overrides,
+      });
+
+      it("moves the blob as it is, verified against its plain bytes", async () => {
+        MediaManager.getAllMedia.resolves([upload()]);
+
+        const report = await relocate({ to: "s3" });
+
+        assert.strictEqual(report.errors.length, 0, report.errors[0]?.message);
+        assert.strictEqual(report.processed, 1);
+        assert.deepStrictEqual(targetBytes.get(UPLOAD_KEY), blob);
+        assert.strictEqual(
+          target.put.firstCall.args[0].contentType,
+          "application/octet-stream",
+        );
+        assert.deepStrictEqual(setStorageProvider.firstCall.args, [
+          "upload-1",
+          TENANT,
+          "s3",
+        ]);
+      });
+
+      it("leaves it in place where the blob does not decrypt to the medium", async () => {
+        MediaManager.getAllMedia.resolves([
+          upload({ checksum: sha256(Buffer.from("other")) }),
+        ]);
+
+        const report = await relocate({ to: "s3" });
+
+        assert.strictEqual(report.processed, 0);
+        assert.match(report.errors[0].message, /checksum mismatch/);
+        assert.strictEqual(setStorageProvider.callCount, 0);
+      });
+    });
+
     it("rejects an unknown target provider", async () => {
       await assert.rejects(() => relocate({ to: "ftp" }), /ftp/);
     });

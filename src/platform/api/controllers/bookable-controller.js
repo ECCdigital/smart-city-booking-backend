@@ -14,6 +14,12 @@ const {
   reachesOf,
 } = require("../../../commons/services/authorization");
 const {
+  assertUploadFieldsStorable,
+} = require("../../../commons/services/customer-upload/upload-field-guard");
+const {
+  CustomerUploadService,
+} = require("../../../commons/services/customer-upload/customer-upload-service");
+const {
   getRelatedOpeningHours,
 } = require("../../../commons/utilities/opening-hours-manager");
 const BookableService = require("../../../commons/services/bookable-service");
@@ -159,6 +165,9 @@ class BookableController {
       const [withDetails] = await withLockerDetails(tenant, [
         bookable.withResolvedMediaUrls(),
       ]);
+      // What the checkout asks for.
+      withDetails.checkoutUploadFields =
+        await CustomerUploadService.checkoutFieldsOf(bookable);
       const owner = await TenantManager.getTenant(tenant, scopeOf(request));
       response.status(200).send({
         ...withDetails,
@@ -301,6 +310,7 @@ class BookableController {
       await BookableController._validateAccessPointIds(bookable, tenant);
       BookableController._dropAccessPointAmounts(bookable);
       BookableController._validateAccessBuffers(bookable);
+      await assertUploadFieldsStorable(bookable, tenant);
       await MediaReferenceGuard.assertBookableStorable(
         bookable,
         reachesOf(request),
@@ -384,6 +394,7 @@ class BookableController {
       await BookableController._validateAccessPointIds(bookable, tenant);
       BookableController._dropAccessPointAmounts(bookable);
       BookableController._validateAccessBuffers(bookable);
+      await assertUploadFieldsStorable(bookable, tenant);
       await MediaReferenceGuard.assertBookableStorable(
         bookable,
         reachesOf(request),

@@ -8,3 +8,7 @@ process.env.NODE_ENV = "test";
 // No test may reach the database: a query on a model without a connection
 // fails at once instead of buffering for ten seconds.
 require("mongoose").set("bufferCommands", false);
+
+// The virus scan of customer uploads is `required` in every test unless a
+// test switches it off: a developer's own setting must not change them.
+delete process.env.CUSTOMER_UPLOAD_VIRUS_SCAN;
