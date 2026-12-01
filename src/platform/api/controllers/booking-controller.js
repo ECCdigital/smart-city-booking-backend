@@ -316,6 +316,13 @@ class BookingController {
 
         response.status(200).send(anonymizedBookings);
       } else {
+        // The references of customer uploads never leave; the route reads
+        // no state of them.
+        await withCustomerUploadState(
+          bookings,
+          bookings,
+          customerUploadScopeOf(request),
+        );
         response.status(200).send(bookings);
       }
     } catch (err) {
@@ -984,6 +991,14 @@ class BookingController {
               eventId,
               scopeOf(request),
             );
+
+      // The references of customer uploads never leave; the route reads no
+      // state of them.
+      await withCustomerUploadState(
+        allowedBookings,
+        allowedBookings,
+        customerUploadScopeOf(request),
+      );
 
       logger.info(
         `${tenantId} -- sending ${allowedBookings.length} allowed event bookings to user ${user?.id}`,
