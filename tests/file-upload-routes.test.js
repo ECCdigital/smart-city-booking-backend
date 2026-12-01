@@ -1,13 +1,18 @@
 const assert = require("assert");
 const express = require("express");
 const request = require("supertest");
+const sinon = require("sinon");
 
 const {
+  acceptCheckoutFiles,
   acceptSingleFile,
   isUploadRoute,
   rejectMultipart,
 } = require("../src/middleware/file-upload");
 const { errorHandler } = require("../src/middleware/error-handler");
+const {
+  installInMemoryRateLimitEvents,
+} = require("./helpers/in-memory-rate-limit-events");
 
 /**
  * A bare app wired like `server.js`: the global guard first, files only on the
@@ -26,8 +31,14 @@ function app() {
   app.post("/api/v2/:tenant/bookings", (req, res) =>
     res.status(200).json({ body: req.body, files: req.files ?? null }),
   );
-  app.post("/api/:tenant/bookings", acceptSingleFile(), (req, res) =>
-    res.status(201).json({ name: req.files?.file?.name ?? null }),
+  // As the router mounts it: the checkout's parser, the body as JSON in
+  // `checkout`, each file in `customerUpload:<fieldId>`.
+  app.post("/api/:tenant/bookings", acceptCheckoutFiles(), (req, res) =>
+    res.status(201).json({
+      name: req.customerUploadFiles?.[0]?.file?.name ?? null,
+      fieldId: req.customerUploadFiles?.[0]?.fieldId ?? null,
+      body: req.body,
+    }),
   );
   app.post("/api/:tenant/bookables", (req, res) =>
     res.status(200).json({ files: req.files ?? null }),
@@ -120,12 +131,17 @@ describe("File uploads only on the upload routes", function () {
   // The manual booking with the files the staff hands in for its upload
   // fields: the global guard lets it through to the route's own parser.
   it("lets files through on the manual booking", async function () {
+    installInMemoryRateLimitEvents();
     const res = await request(app())
       .post("/api/tenant1/bookings")
-      .attach("file", PDF, "proof.pdf");
+      .field("checkout", JSON.stringify({ name: "Erika" }))
+      .attach("customerUpload:field-proof", PDF, "proof.pdf");
+    sinon.restore();
 
-    assert.strictEqual(res.status, 201);
+    assert.strictEqual(res.status, 201, res.text);
     assert.strictEqual(res.body.name, "proof.pdf");
+    assert.strictEqual(res.body.fieldId, "field-proof");
+    assert.deepStrictEqual(res.body.body, { name: "Erika" });
 
     const routeOf = (method, path) => isUploadRoute({ method, path });
     assert.strictEqual(routeOf("POST", "/api/tenant1/bookings/"), true);
