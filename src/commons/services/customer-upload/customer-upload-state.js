@@ -538,6 +538,7 @@ function openOptionalFieldsOf(state) {
 module.exports = {
   BOOKING_STATE,
   FIELD_STATE,
+  LIVE_STATES,
   REOPEN_KIND,
   countsAgainstBooking,
   deadlineOf,

@@ -667,11 +667,23 @@ class BookingManager {
    * @param {string} tenantId
    * @param {string} bookingId
    * @param {Object} reference In the shape of `customerUploadReferenceSchema`
-   * @returns {Promise<boolean>} Whether the booking was there
+   * @param {Object} [options]
+   * @param {string[]} [options.statuses] The states the booking must be in
+   *   when the reference is added: a booking cancelled meanwhile takes none
+   * @returns {Promise<boolean>} Whether the booking was there, in such a state
    */
-  static async addCustomerUpload(tenantId, bookingId, reference) {
+  static async addCustomerUpload(
+    tenantId,
+    bookingId,
+    reference,
+    { statuses } = {},
+  ) {
     const result = await BookingModel.updateOne(
-      { id: bookingId, tenantId },
+      {
+        id: bookingId,
+        tenantId,
+        ...(Array.isArray(statuses) && { status: { $in: statuses } }),
+      },
       { $push: { customerUploads: reference } },
     );
     return result.matchedCount > 0;

@@ -36,6 +36,7 @@ const {
   virusScanMode,
 } = require("./customer-upload-rules");
 const {
+  LIVE_STATES,
   countsAgainstBooking,
   deriveCustomerUploadState,
   isFieldOpen,
@@ -598,13 +599,29 @@ class CustomerUploadService {
     const sharedWith = sharedWithOf(targets);
     const added = [];
     for (const target of targets) {
+      // Only while the booking still takes uploads: one cancelled while
+      // the file was scanned gets none.
       const ok = await BookingManager.addCustomerUpload(
         tenantId,
         target.booking.id,
         referenceOf(media, target.field, userId, sharedWith, virusScan),
+        { statuses: [...LIVE_STATES] },
       );
       if (!ok) {
         await CustomerUploadService._withdraw(tenantId, media, targets, added);
+        const still = await BookingManager.getBooking(
+          target.booking.id,
+          tenantId,
+          DOMAIN,
+        );
+        if (still) {
+          throw new ConflictError(R.NOT_OPEN, {
+            fieldId: target.field.id,
+            ...(target.booking.id !== booking.id
+              ? { bookingId: target.booking.id }
+              : {}),
+          });
+        }
         throw new NotFoundError(R.BOOKING_NOT_FOUND, {
           bookingId: target.booking.id,
         });
@@ -630,6 +647,30 @@ class CustomerUploadService {
         await CustomerUploadService._withdraw(tenantId, media, targets, added);
         throw new BadRequestError(R.FIELD_FULL, {
           maxFiles: FILES_PER_FIELD,
+          ...(target.booking.id !== booking.id
+            ? { bookingId: target.booking.id }
+            : {}),
+        });
+      }
+      // The limits of the booking, against the files stored before this
+      // one - in the order of the writes, as `$push` appends: of two
+      // uploads at once the later one gives its place back.
+      const held = now?.customerUploads || [];
+      const at = held.findIndex((r) => r.mediaId === media.id);
+      const earlier = at === -1 ? held : held.slice(0, at);
+      const counts = countsOf({ customerUploads: earlier }, target.field.id, {
+        replacing,
+      });
+      if (
+        counts.inBooking + 1 > instance.maxFilesPerBooking ||
+        counts.bytesInBooking + (media.size || 0) >
+          instance.maxTotalSizeMbPerBooking * MEGABYTE
+      ) {
+        await CustomerUploadService._withdraw(tenantId, media, targets, added);
+        throw new BadRequestError(R.BOOKING_LIMIT, {
+          fieldId: target.field.id,
+          maxFiles: instance.maxFilesPerBooking,
+          maxTotalSizeMb: instance.maxTotalSizeMbPerBooking,
           ...(target.booking.id !== booking.id
             ? { bookingId: target.booking.id }
             : {}),
@@ -912,7 +953,8 @@ class CustomerUploadService {
           inBooking: accepted.length,
           bytesInBooking,
         });
-        bytesInBooking += file.data.length;
+        // The bytes as stored, an image encoded anew, as later uploads count them.
+        bytesInBooking += result.data.length;
         accepted.push({ field, file, ...result });
       }
     }
@@ -1084,7 +1126,7 @@ class CustomerUploadService {
       for (const { attempt, field } of ofFile) {
         const count = counts[attempt];
         count.inBooking += 1;
-        count.bytesInBooking += file.data.length;
+        count.bytesInBooking += result.data.length;
         count.inField.set(field.id, (count.inField.get(field.id) ?? 0) + 1);
       }
       accepted.push({ file, targets: ofFile, ...result });

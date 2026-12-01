@@ -205,9 +205,10 @@ describe("customer uploads: handing in later", function () {
     // The atomic writes of the references, over the harness' store.
     sinon
       .stub(BookingManager, "addCustomerUpload")
-      .callsFake(async (tenantId, id, reference) => {
+      .callsFake(async (tenantId, id, reference, { statuses } = {}) => {
         const doc = h.store.get(id);
         if (!doc) return false;
+        if (statuses && !statuses.includes(doc.status)) return false;
         doc.customerUploads = [...(doc.customerUploads || []), reference];
         return true;
       });
@@ -569,6 +570,47 @@ describe("customer uploads: handing in later", function () {
         "customer_upload_format_not_allowed",
       );
       expect(references(id)).to.deep.equal([]);
+    });
+
+    it("when the booking was cancelled while the file was scanned", async function () {
+      const id = await booking();
+      const scan = scanner.scan;
+      scanner.scan = async (data) => {
+        h.store.get(id).status = "cancelled";
+        scanner.scan = scan;
+        return scan(data);
+      };
+
+      await refused(
+        await upload(id, PDF, "ausweis.pdf"),
+        409,
+        "customer_upload_not_open",
+      );
+      expect(references(id)).to.deep.equal([]);
+    });
+
+    it("when another upload took the last place of the booking meanwhile", async function () {
+      process.env.CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING = "1";
+      const id = await booking();
+      const scan = scanner.scan;
+      // While this file is scanned, another one arrives for the other field.
+      scanner.scan = async (data) => {
+        scanner.scan = scan;
+        const other = await upload(id, PDF, "satzung.pdf", {
+          field: OPTIONAL_PDF_FIELD.id,
+        });
+        expect(other.status, other.text).to.equal(201);
+        return scan(data);
+      };
+
+      const res = await upload(id, PDF, "ausweis.pdf");
+
+      expect(res.status, res.text).to.equal(400);
+      expect(res.body.code).to.equal("customer_upload_booking_limit");
+      expect(references(id).map((r) => r.originalFileName)).to.deep.equal([
+        "satzung.pdf",
+      ]);
+      expect(media.size).to.equal(1);
     });
 
     it("for a virus", async function () {
