@@ -124,6 +124,7 @@ class CustomerUploadJobs {
     const outcome = { reminded: [], overdue: [], deleted: [] };
     await CustomerUploadJobs._tell(now, outcome);
     await CustomerUploadJobs._deleteExpired(now, outcome);
+    await CustomerUploadJobs._releaseOrphans(now, outcome);
     return outcome;
   }
 
@@ -427,6 +428,73 @@ class CustomerUploadJobs {
       }
     }
     return ends;
+  }
+
+  /**
+   * The customer uploads a booking still names as a holder but no longer
+   * refers to - its reference went, the release of the medium failed
+   * after it - are taken off those bookings, and a medium no booking holds
+   * any more is deleted. Only media stored a day before: a fresh upload is
+   * stored a moment before its booking refers to it.
+   */
+  static async _releaseOrphans(now, outcome) {
+    let media;
+    try {
+      media = await MediaManager.getAllMedia(
+        {
+          tags: MediaService.CUSTOMER_UPLOAD_TAG,
+          createdAt: { $lt: new Date(now - DAY) },
+        },
+        DOMAIN,
+      );
+    } catch (error) {
+      logger.error(
+        { err: error },
+        "customer upload job: the customer uploads could not be read",
+      );
+      return;
+    }
+    for (const medium of media) {
+      try {
+        const holders = medium.bookingIds || [];
+        const bookings = holders.length
+          ? await BookingManager.getBookings(medium.tenantId, holders, DOMAIN)
+          : [];
+        const referring = new Set(
+          bookings
+            .filter((booking) =>
+              (booking.customerUploads || []).some(
+                (reference) => reference.mediaId === medium.id,
+              ),
+            )
+            .map((booking) => booking.id),
+        );
+        const stale = holders.filter((id) => !referring.has(id));
+        if (holders.length > 0 && stale.length === 0) continue;
+
+        let current = medium;
+        for (const id of stale) {
+          current =
+            (await MediaManager.removeBookingReference(
+              medium.id,
+              medium.tenantId,
+              id,
+            )) ?? current;
+        }
+        if ((current.bookingIds || []).length === 0) {
+          await MediaService.deleteCustomerUpload(current);
+          outcome.deleted.push(medium.id);
+        }
+        logger.info(
+          `${medium.tenantId} -- customer upload ${medium.id} released from ${stale.join(", ") || "no booking"}`,
+        );
+      } catch (error) {
+        logger.error(
+          { err: error, tenantId: medium.tenantId, mediaId: medium.id },
+          "customer upload job: release of an orphaned upload failed, next run again",
+        );
+      }
+    }
   }
 
   /**

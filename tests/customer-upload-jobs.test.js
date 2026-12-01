@@ -129,9 +129,20 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
 
     media = new Map();
     sinon.stub(MediaManager, "storeMedia").callsFake(async (medium) => {
+      medium.createdAt ??= new Date(Date.now());
       media.set(medium.id, medium);
       return medium;
     });
+    // The customer uploads stored before a time, as the sweep asks.
+    sinon
+      .stub(MediaManager, "getAllMedia")
+      .callsFake(async (filter) =>
+        [...media.values()].filter(
+          (m) =>
+            (m.tags || []).includes(filter.tags) &&
+            m.createdAt < filter.createdAt.$lt,
+        ),
+      );
     MediaManager.getMedia.callsFake(
       async (id, tenantId) =>
         [media.get(id)].find((m) => m && m.tenantId === tenantId) ?? null,
@@ -642,6 +653,34 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
 
       expect(outcome.deleted).to.deep.equal([]);
       expect(media.has(mediaId)).to.equal(true);
+    });
+
+    it("releases a medium no booking refers to any more, a day after its upload", async function () {
+      await install();
+      const id = await booking();
+      const mediaId = await handIn(id, OPTIONAL_FIELD.id);
+      // The reference went, the release of the medium failed after it.
+      h.store.get(id).customerUploads = [];
+
+      const early = await run(Date.now() + HOUR);
+      expect(early.deleted).to.deep.equal([]);
+      expect(media.has(mediaId)).to.equal(true);
+
+      const outcome = await run(Date.now() + 2 * DAY);
+
+      expect(outcome.deleted).to.deep.equal([mediaId]);
+      expect(media.has(mediaId)).to.equal(false);
+    });
+
+    it("leaves a medium its bookings still refer to", async function () {
+      await install();
+      const id = await booking();
+      const mediaId = await handIn(id, OPTIONAL_FIELD.id);
+
+      const outcome = await run(Date.now() + 2 * DAY);
+
+      expect(outcome.deleted).to.deep.equal([]);
+      expect(media.get(mediaId).bookingIds).to.deep.equal([id]);
     });
 
     it("follows the upload for a booking without a time", async function () {
