@@ -130,6 +130,20 @@ describe("customer uploads: the check by the staff", function () {
         return true;
       });
     sinon
+      .stub(BookingManager, "markCustomerUploadFileDeleted")
+      .callsFake(async (tenantId, id, mediaId, at) => {
+        const reference = (h.store.get(id)?.customerUploads || []).find(
+          (r) =>
+            r.mediaId === mediaId &&
+            r.review.status !== "submitted" &&
+            r.review.fileDeletedAt == null,
+        );
+        if (!reference) return false;
+        reference.review.fileDeletedAt = at;
+        reference.originalFileName = "";
+        return true;
+      });
+    sinon
       .stub(BookingManager, "reviewCustomerUpload")
       .callsFake(async (tenantId, id, mediaId, review) => {
         const doc = h.store.get(id);
@@ -137,7 +151,7 @@ describe("customer uploads: the check by the staff", function () {
           (r) => r.mediaId === mediaId && r.review.status === "submitted",
         );
         if (!reference) return false;
-        reference.review = review;
+        reference.review = { ...review };
         if (review.fileDeletedAt != null) reference.originalFileName = "";
         return true;
       });

@@ -747,6 +747,40 @@ class BookingManager {
   }
 
   /**
+   * Notes at a checked customer upload that its file is gone, once the
+   * bytes are deleted: the check writes its note first, without the time,
+   * so a deletion that fails is finished by the job of customer uploads.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {string} mediaId
+   * @param {number} at When the file was deleted
+   * @returns {Promise<boolean>} Whether a checked reference was marked
+   */
+  static async markCustomerUploadFileDeleted(tenantId, bookingId, mediaId, at) {
+    const result = await BookingModel.updateOne(
+      {
+        id: bookingId,
+        tenantId,
+        customerUploads: {
+          $elemMatch: {
+            mediaId,
+            "review.status": { $ne: "submitted" },
+            "review.fileDeletedAt": null,
+          },
+        },
+      },
+      {
+        $set: {
+          "customerUploads.$.review.fileDeletedAt": at,
+          "customerUploads.$.originalFileName": "",
+        },
+      },
+    );
+    return result.modifiedCount > 0;
+  }
+
+  /**
    * Adds „Erneut anfordern“ of an upload field to a booking, in one atomic
    * push.
    *
@@ -765,8 +799,9 @@ class BookingManager {
 
   /**
    * The bookings of every tenant with a sensitive customer upload whose
-   * file is still stored: what the deletion deadline of the job of customer
-   * uploads looks at. A normal upload stays with its booking. A reference
+   * file is still stored: what the job of customer uploads looks at - a
+   * waiting one for its deletion deadline, a checked one whose deletion at
+   * the check failed. A normal upload stays with its booking. A reference
    * without a category is from before and counts as sensitive.
    *
    * @returns {Promise<Booking[]>}
@@ -775,7 +810,6 @@ class BookingManager {
     const rawBookings = await BookingModel.find({
       customerUploads: {
         $elemMatch: {
-          "review.status": "submitted",
           "review.fileDeletedAt": null,
           category: { $ne: "normal" },
         },

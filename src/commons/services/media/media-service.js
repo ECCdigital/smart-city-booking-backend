@@ -663,6 +663,25 @@ class MediaService {
   }
 
   /**
+   * Deletes a customer upload for good: its bytes first, then its document.
+   * A storage that fails throws and leaves the document, so the caller notes
+   * nothing and the job of customer uploads tries again - a sensitive proof
+   * must not stay behind as an orphan.
+   *
+   * @param {Object} media - The medium of the customer upload.
+   * @returns {Promise<void>}
+   * @throws {Error} When the bytes could not be removed.
+   */
+  static async deleteCustomerUpload(media) {
+    const prefix = mediaPrefix({
+      tenantId: media.tenantId ?? null,
+      mediaId: media.id,
+    });
+    await MediaService.providerFor(media).deletePrefix({ prefix });
+    await MediaManager.removeMedia(media.id, media.tenantId);
+  }
+
+  /**
    * Deletes a medium: database document first, bytes best-effort afterwards.
    * The whole storage folder of the medium goes, not just the recorded keys —
    * otherwise an empty folder would stay behind on every deletion. A failed

@@ -169,7 +169,9 @@ class CustomerUploadReview {
       reviewedBy: user?.id ?? null,
       reviewedByName: await nameOf(user),
       autoDeleted: false,
-      fileDeletedAt: sensitive ? now : null,
+      // Noted once the file is gone, below; a deletion that fails is
+      // finished by the job of customer uploads.
+      fileDeletedAt: null,
     };
 
     // The booking of the request first: of two checks at once only the
@@ -202,18 +204,19 @@ class CustomerUploadReview {
     // out keeps it for its own check. A normal file stays. Where a check of
     // a booking left out ran at the same time, the last one taking its
     // booking off deletes the file: no booking holds it any more.
-    if (sensitive && media && left.length === 0) {
-      await MediaService.deleteMedia(media);
-    } else if (sensitive && media) {
-      let rest = media;
-      for (const id of reviewed) {
-        rest =
-          (await MediaManager.removeBookingReference(mediaId, tenantId, id)) ??
-          rest;
-      }
-      if ((rest.bookingIds || []).length === 0) {
-        await MediaService.deleteMedia(rest);
-      }
+    if (sensitive) {
+      await CustomerUploadReview.releaseChecked(
+        tenantId,
+        mediaId,
+        reviewed,
+        now,
+        { media, deleteAll: left.length === 0 },
+      ).catch((error) =>
+        logger.error(
+          { err: error, tenantId, mediaId },
+          "Sensitive customer upload not deleted at its check, the job tries again",
+        ),
+      );
     }
 
     const kept = !sensitive
@@ -377,6 +380,53 @@ class CustomerUploadReview {
       `${tenantId} -- customer upload ${fieldId} of booking ${bookingId} asked for`,
     );
     return field.label;
+  }
+
+  /**
+   * The file of a sensitive customer upload once it is checked at
+   * `bookingIds`: those bookings take it off, and with the last booking
+   * holding it the file goes, bytes first. Each booking is marked „Datei
+   * gelöscht“ only once the file is gone for it. Where the storage fails it
+   * throws and marks nothing; the job of customer uploads calls it again.
+   *
+   * @param {string} tenantId
+   * @param {string} mediaId
+   * @param {string[]} bookingIds The bookings that checked it
+   * @param {number} now
+   * @param {Object} [options]
+   * @param {Object|null} [options.media] The medium as read, if read
+   * @param {boolean} [options.deleteAll] Whether no other booking holds it
+   * @returns {Promise<void>}
+   */
+  static async releaseChecked(
+    tenantId,
+    mediaId,
+    bookingIds,
+    now,
+    { media, deleteAll = false } = {},
+  ) {
+    let current =
+      media === undefined
+        ? await MediaManager.getMedia(mediaId, tenantId, DOMAIN)
+        : media;
+    if (current && !deleteAll) {
+      for (const id of bookingIds) {
+        current =
+          (await MediaManager.removeBookingReference(mediaId, tenantId, id)) ??
+          current;
+      }
+    }
+    if (current && (deleteAll || (current.bookingIds || []).length === 0)) {
+      await MediaService.deleteCustomerUpload(current);
+    }
+    for (const id of bookingIds) {
+      await BookingManager.markCustomerUploadFileDeleted(
+        tenantId,
+        id,
+        mediaId,
+        now,
+      );
+    }
   }
 
   /**

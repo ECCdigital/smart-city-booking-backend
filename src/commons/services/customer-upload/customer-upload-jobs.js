@@ -24,6 +24,10 @@ const {
   missingRequiredFieldsOf,
 } = require("./customer-upload-state");
 const { CustomerUploadService } = require("./customer-upload-service");
+const { CustomerUploadReview } = require("./customer-upload-review");
+
+// An event whose read failed: its tickets have no known end this run.
+const EVENT_UNREAD = Symbol("event unread");
 
 const logger = bunyan.createLogger({
   name: "customer-upload-jobs.js",
@@ -305,11 +309,29 @@ class CustomerUploadJobs {
     const eventEnds = await CustomerUploadJobs._eventEnds(bookings);
 
     // The bookings each stored sensitive medium is handed in for, with the
-    // start of its deadline at each.
+    // start of its deadline at each; apart, the checked ones whose deletion
+    // at the check failed.
     const byMedia = new Map();
+    const checked = new Map();
     for (const booking of bookings) {
       for (const reference of booking.customerUploads || []) {
-        if (!isWaiting(reference) || !isSensitiveUpload(reference)) continue;
+        if (!isSensitiveUpload(reference)) continue;
+        if (
+          !isWaiting(reference) &&
+          reference.review?.status !== CUSTOMER_UPLOAD_REVIEW.SUBMITTED &&
+          (reference.review?.fileDeletedAt ?? null) === null
+        ) {
+          const key = `${booking.tenantId}\u0000${reference.mediaId}`;
+          const entry = checked.get(key) ?? {
+            tenantId: booking.tenantId,
+            mediaId: reference.mediaId,
+            bookingIds: [],
+          };
+          entry.bookingIds.push(booking.id);
+          checked.set(key, entry);
+          continue;
+        }
+        if (!isWaiting(reference)) continue;
         const key = `${booking.tenantId}\u0000${reference.mediaId}`;
         const entry = byMedia.get(key) ?? {
           tenantId: booking.tenantId,
@@ -319,13 +341,15 @@ class CustomerUploadJobs {
         };
         const eventId = eventIdOf(booking);
         entry.bookings.push(booking);
+        const eventEnd = eventId
+          ? eventEnds.get(`${booking.tenantId}\u0000${eventId}`)
+          : null;
+        // An event that could not be read has no known end: no deadline
+        // this run, rather than the earlier end of the booking.
         entry.ends.push(
-          endOf(booking, {
-            eventEnd: eventId
-              ? eventEnds.get(`${booking.tenantId}\u0000${eventId}`)
-              : null,
-            uploadedAt: reference.uploadedAt,
-          }),
+          eventEnd === EVENT_UNREAD
+            ? null
+            : endOf(booking, { eventEnd, uploadedAt: reference.uploadedAt }),
         );
         byMedia.set(key, entry);
       }
@@ -352,14 +376,33 @@ class CustomerUploadJobs {
         );
       }
     }
+
+    // A check deleted nothing where the storage failed: finished here.
+    for (const { tenantId, mediaId, bookingIds } of checked.values()) {
+      try {
+        await CustomerUploadReview.releaseChecked(
+          tenantId,
+          mediaId,
+          bookingIds,
+          now,
+        );
+        outcome.deleted.push(mediaId);
+      } catch (error) {
+        logger.error(
+          { err: error, tenantId, mediaId },
+          "customer upload job: deletion of a checked upload failed, next run again",
+        );
+      }
+    }
   }
 
   /**
    * The ends of the events of the ticket bookings, read once per run, by
    * tenant and event. An event not found has no end: its bookings fall
-   * back to their own end or the upload.
+   * back to their own end or the upload. An event whose read failed is
+   * {@link EVENT_UNREAD}: its tickets wait for the next run.
    *
-   * @returns {Promise<Map<string, ?number>>}
+   * @returns {Promise<Map<string, ?number|symbol>>}
    */
   static async _eventEnds(bookings) {
     const ends = new Map();
@@ -380,7 +423,7 @@ class CustomerUploadJobs {
           { err: error, tenantId: booking.tenantId, eventId },
           "customer upload job: the event of a ticket could not be read",
         );
-        ends.set(key, null);
+        ends.set(key, EVENT_UNREAD);
       }
     }
     return ends;
@@ -417,7 +460,9 @@ class CustomerUploadJobs {
   static async _deleteUpload(tenantId, mediaId, holders, now) {
     const media = await MediaManager.getMedia(mediaId, tenantId, DOMAIN);
     if (media) {
-      await MediaService.deleteMedia(media);
+      // Throws where the storage fails: nothing is noted, the next run
+      // tries again.
+      await MediaService.deleteCustomerUpload(media);
     }
     const note = {
       status: CUSTOMER_UPLOAD_REVIEW.SUBMITTED,

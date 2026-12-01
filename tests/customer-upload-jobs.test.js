@@ -139,6 +139,14 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
     sinon
       .stub(MediaManager, "removeMedia")
       .callsFake(async (id) => media.delete(id));
+    sinon
+      .stub(MediaManager, "removeBookingReference")
+      .callsFake(async (id, tenantId, bookingId) => {
+        const medium = media.get(id);
+        if (!medium) return null;
+        medium.bookingIds = medium.bookingIds.filter((b) => b !== bookingId);
+        return medium;
+      });
 
     // The tenants and the queries of the job, over the harness' store.
     sinon.stub(TenantManager, "getTenants").callsFake(async () => [h.tenant]);
@@ -161,7 +169,7 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
         [...h.store.values()]
           .filter((doc) =>
             (doc.customerUploads || []).some(
-              (r) => waiting(r) && r.category !== "normal",
+              (r) => r.review.fileDeletedAt == null && r.category !== "normal",
             ),
           )
           .map((doc) => new Booking(clone(doc))),
@@ -177,6 +185,20 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
         return true;
       });
     sinon
+      .stub(BookingManager, "markCustomerUploadFileDeleted")
+      .callsFake(async (tenantId, id, mediaId, at) => {
+        const reference = (h.store.get(id)?.customerUploads || []).find(
+          (r) =>
+            r.mediaId === mediaId &&
+            r.review.status !== "submitted" &&
+            r.review.fileDeletedAt == null,
+        );
+        if (!reference) return false;
+        reference.review.fileDeletedAt = at;
+        reference.originalFileName = "";
+        return true;
+      });
+    sinon
       .stub(BookingManager, "reviewCustomerUpload")
       .callsFake(async (tenantId, id, mediaId, review) => {
         const doc = h.store.get(id);
@@ -184,7 +206,7 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
           (r) => r.mediaId === mediaId && waiting(r),
         );
         if (!reference) return false;
-        reference.review = review;
+        reference.review = { ...review };
         if (review.fileDeletedAt != null) reference.originalFileName = "";
         return true;
       });
@@ -538,6 +560,88 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
         "event-1",
         TENANT,
       ]);
+    });
+
+    it("marks a file deleted by the deadline only once its bytes are gone", async function () {
+      await install();
+      const id = await booking();
+      const mediaId = await handIn(id);
+      const provider = storage.getStorageProvider();
+      const deletePrefix = provider.deletePrefix;
+      provider.deletePrefix = async () => {
+        throw new Error("storage down");
+      };
+
+      const failed = await run(TIME_END + 30 * DAY + HOUR);
+
+      expect(failed.deleted).to.deep.equal([]);
+      expect(media.has(mediaId)).to.equal(true);
+      expect(h.store.get(id).customerUploads[0].review.fileDeletedAt == null).to
+        .be.true;
+
+      provider.deletePrefix = deletePrefix;
+      const again = await run(TIME_END + 30 * DAY + 2 * HOUR);
+
+      expect(again.deleted).to.deep.equal([mediaId]);
+      expect(media.has(mediaId)).to.equal(false);
+      expect(h.store.get(id).customerUploads[0].review).to.include({
+        autoDeleted: true,
+        fileDeletedAt: TIME_END + 30 * DAY + 2 * HOUR,
+      });
+    });
+
+    it("finishes the deletion of a checked sensitive file that failed at the check", async function () {
+      await install();
+      const id = await booking();
+      const mediaId = await handIn(id);
+      const key = media.get(mediaId).storage.key;
+      const provider = storage.getStorageProvider();
+      const deletePrefix = provider.deletePrefix;
+      provider.deletePrefix = async () => {
+        throw new Error("storage down");
+      };
+
+      const res = await h
+        .api()
+        .post(
+          `/api/v2/${TENANT}/bookings/${id}/customer-uploads/${PROOF_FIELD.id}/${mediaId}/review`,
+        )
+        .set(h.as(ADMIN))
+        .send({ result: "accepted" });
+
+      expect(res.status, res.text).to.equal(200);
+      const [reference] = h.store.get(id).customerUploads;
+      expect(reference.review.status).to.equal("accepted");
+      expect(reference.review.fileDeletedAt).to.equal(null);
+      expect(blobs.has(key)).to.equal(true);
+
+      provider.deletePrefix = deletePrefix;
+      const outcome = await run(TIME_BEGIN - DAY);
+
+      expect(outcome.deleted).to.deep.equal([mediaId]);
+      expect(blobs.has(key)).to.equal(false);
+      expect(media.has(mediaId)).to.equal(false);
+      expect(h.store.get(id).customerUploads[0].review).to.include({
+        status: "accepted",
+        autoDeleted: false,
+        fileDeletedAt: TIME_BEGIN - DAY,
+      });
+    });
+
+    it("deletes nothing of a ticket whose event could not be read", async function () {
+      await install();
+      const id = await booking();
+      const mediaId = await handIn(id);
+      h.store.get(id).bookableItems[0]._bookableUsed = { eventId: "event-1" };
+      const getEvent = EventManager.getEvent.isSinonProxy
+        ? EventManager.getEvent
+        : sinon.stub(EventManager, "getEvent");
+      getEvent.rejects(new Error("database down"));
+
+      const outcome = await run(TIME_END + 30 * DAY + HOUR);
+
+      expect(outcome.deleted).to.deep.equal([]);
+      expect(media.has(mediaId)).to.equal(true);
     });
 
     it("follows the upload for a booking without a time", async function () {
