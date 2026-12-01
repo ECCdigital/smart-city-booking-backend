@@ -9,7 +9,15 @@ const {
 } = require("../commons/services/media/media-config");
 const {
   customerUploadLimits,
+  groupCheckoutMaxFiles,
 } = require("../commons/services/customer-upload/customer-upload-rules");
+
+/**
+ * Text fields a multipart body of customer uploads may carry beside its
+ * files: the checkout's body, `alsoFor`, a reason. Busboy takes any number
+ * of fields of up to 1 MB each otherwise.
+ */
+const UPLOAD_TEXT_FIELDS = 4;
 const RateLimiter = require("../commons/services/rate-limit/rate-limiter");
 const limits = require("../commons/services/rate-limit/limits");
 
@@ -80,18 +88,28 @@ function rejectMultipart(req, res, next) {
  * @param {boolean} [options.truncate] Whether a file above the backstop is
  *   handed on cut off (`file.truncated`) for the route to answer with its
  *   own reason, instead of a plain 413 "File too large."
+ * @param {number} [options.textFields] How many text fields the body may
+ *   carry beside the file; any number where not given (the media library)
  * @returns {import("express").RequestHandler[]}
  */
 function acceptSingleFile({
   backstopBytes = uploadBackstopBytes,
   truncate = false,
+  textFields,
 } = {}) {
   return [
     fileUpload({
       // Deliberately above the largest limit of the route: the service
       // answers with its own 400, this only stops requests no upload would
       // accept.
-      limits: { fileSize: backstopBytes(), files: 2 },
+      limits: {
+        fileSize: backstopBytes(),
+        files: 2,
+        ...(textFields !== undefined && {
+          fields: textFields,
+          parts: 2 + textFields,
+        }),
+      },
       abortOnLimit: !truncate,
       responseOnLimit: "File too large.",
     }),
@@ -132,10 +150,20 @@ const CHECKOUT_FILE_PREFIX = "customerUpload:";
  * A file above the instance limit is handed on cut off (`file.truncated`)
  * for the service to answer with its own reason.
  *
+ * A group checkout carries the files of all its bookings: its bound is
+ * `groupCheckoutMaxFiles`, and a file beyond it refuses the request with
+ * `customer_upload_group_limit` rather than being dropped; each booking is
+ * still held to its own limit by the service.
+ *
+ * @param {Object} [options]
+ * @param {boolean} [options.group] Whether the route is the group checkout
  * @returns {import("express").RequestHandler[]}
  */
-function acceptCheckoutFiles() {
+function acceptCheckoutFiles({ group = false } = {}) {
   const instance = customerUploadLimits();
+  const maxFiles = group
+    ? groupCheckoutMaxFiles()
+    : instance.maxFilesPerBooking;
   const multipart = (req) => req.is("multipart/form-data");
   return [
     async (req, res, next) => {
@@ -162,7 +190,9 @@ function acceptCheckoutFiles() {
     fileUpload({
       limits: {
         fileSize: (instance.maxFileSizeMb + 1) * MEGABYTE,
-        files: instance.maxFilesPerBooking + 1,
+        files: maxFiles + 1,
+        fields: UPLOAD_TEXT_FIELDS,
+        parts: maxFiles + 1 + UPLOAD_TEXT_FIELDS,
       },
       abortOnLimit: false,
     }),
@@ -188,6 +218,12 @@ function acceptCheckoutFiles() {
         for (const file of [].concat(value)) {
           files.push({ fieldId, key: fieldId, file });
         }
+      }
+
+      if (group && files.length > maxFiles) {
+        return next(
+          new BadRequestError("customer_upload_group_limit", { maxFiles }),
+        );
       }
 
       req.body = body;
@@ -220,6 +256,9 @@ function acceptSubmissionFiles() {
         limits: {
           fileSize: (customerUploadLimits().maxFileSizeMb + 1) * MEGABYTE,
           files: customerUploadLimits().maxFilesPerBooking + 1,
+          fields: UPLOAD_TEXT_FIELDS,
+          parts:
+            customerUploadLimits().maxFilesPerBooking + 1 + UPLOAD_TEXT_FIELDS,
         },
         abortOnLimit: false,
       })(req, res, next),
@@ -250,6 +289,7 @@ function acceptSubmissionFiles() {
 }
 
 module.exports = {
+  UPLOAD_TEXT_FIELDS,
   CHECKOUT_BODY_FIELD,
   CHECKOUT_FILE_PREFIX,
   acceptCheckoutFiles,

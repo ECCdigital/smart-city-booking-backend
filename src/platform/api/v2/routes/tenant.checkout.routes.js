@@ -26,7 +26,7 @@ router.post(
 router.post(
   "/group",
   publicRoute("checkout", "all"),
-  acceptCheckoutFiles(),
+  acceptCheckoutFiles({ group: true }),
   CheckoutControllerV2.groupCheckout,
 );
 router.get(

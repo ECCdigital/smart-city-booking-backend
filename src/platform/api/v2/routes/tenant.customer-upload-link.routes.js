@@ -2,6 +2,7 @@ const { asyncRouter } = require("../../../../middleware/async-router");
 const { publicRoute } = require("../../../../commons/services/authorization");
 const {
   acceptSingleFile,
+  UPLOAD_TEXT_FIELDS,
   acceptSubmissionFiles,
 } = require("../../../../middleware/file-upload");
 const {
@@ -16,6 +17,7 @@ const accept = () =>
   acceptSingleFile({
     backstopBytes: () => (customerUploadLimits().maxFileSizeMb + 1) * MEGABYTE,
     truncate: true,
+    textFields: UPLOAD_TEXT_FIELDS,
   });
 
 // A guest hands proofs in with the signed link of the booking,

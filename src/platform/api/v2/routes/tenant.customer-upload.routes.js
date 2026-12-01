@@ -2,6 +2,7 @@ const { asyncRouter } = require("../../../../middleware/async-router");
 const { authorize } = require("../../../../commons/services/authorization");
 const {
   acceptSingleFile,
+  UPLOAD_TEXT_FIELDS,
   acceptSubmissionFiles,
 } = require("../../../../middleware/file-upload");
 const {
@@ -19,6 +20,7 @@ const accept = () =>
   acceptSingleFile({
     backstopBytes: () => (customerUploadLimits().maxFileSizeMb + 1) * MEGABYTE,
     truncate: true,
+    textFields: UPLOAD_TEXT_FIELDS,
   });
 
 // Mounted at `/api/v2/:tenant/bookings/:id/customer-uploads`. The booking,

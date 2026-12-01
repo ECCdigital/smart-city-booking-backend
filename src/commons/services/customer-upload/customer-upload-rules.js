@@ -130,6 +130,17 @@ function customerUploadCeilings() {
 }
 
 /**
+ * How many files one group checkout may carry for all its bookings
+ * (`CUSTOMER_UPLOAD_MAX_FILES_PER_GROUP_CHECKOUT`, 100 by default): the
+ * parser's bound on a request, each booking still held to its own limit.
+ *
+ * @returns {number}
+ */
+function groupCheckoutMaxFiles() {
+  return positiveNumber("CUSTOMER_UPLOAD_MAX_FILES_PER_GROUP_CHECKOUT", 100);
+}
+
+/**
  * The limits of the instance: what it stores, held under the ceilings; a
  * limit it does not set is the ceiling. Without stored settings, the
  * ceilings themselves.
@@ -448,6 +459,7 @@ module.exports = {
   MAX_RETENTION_DAYS,
   FILES_PER_FIELD,
   customerUploadCeilings,
+  groupCheckoutMaxFiles,
   VIRUS_SCAN,
   virusScanMode,
   customerUploadLimits,

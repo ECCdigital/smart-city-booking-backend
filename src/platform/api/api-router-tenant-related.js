@@ -482,7 +482,7 @@ router.post(
 router.post(
   "/checkout/group",
   publicRoute(),
-  acceptCheckoutFiles(),
+  acceptCheckoutFiles({ group: true }),
   CheckoutController.groupCheckout,
 );
 router.post(
