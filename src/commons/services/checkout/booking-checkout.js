@@ -38,6 +38,11 @@ const {
 } = require("../../schemas/customerUploadReferenceSchema");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
 const {
+  checkoutPersonOf,
+  logCheckoutCompleted,
+  logCheckoutRefused,
+} = require("./checkout-log");
+const {
   BadRequestError,
   BaseError,
   ForbiddenError,
@@ -549,32 +554,65 @@ async function createSingleBooking({
   checkoutId,
   customerUploadFiles = [],
 }) {
-  await assertSignedInWhereRequired({
+  const checkout = {
     tenantId,
-    user,
-    bookableItems: bookingAttempt?.bookableItems,
-    policy,
-  });
-
-  const booking = await createBooking({
-    tenantId,
-    user,
-    bookingAttempt,
-    simulate,
-    policy,
     checkoutId,
-    customerUploadFiles: checkoutPolicy.runsChecks(policy)
-      ? customerUploadFiles
-      : null,
-    staffUploadFiles: checkoutPolicy.runsChecks(policy)
-      ? null
-      : customerUploadFiles,
-  });
+    simulate: Boolean(simulate),
+    bookableId: bookingAttempt?.bookableItems?.[0]?.bookableId,
+    ...checkoutPersonOf({ user, mail: bookingAttempt?.mail, policy }),
+  };
+
+  let booking;
+  try {
+    await assertSignedInWhereRequired({
+      tenantId,
+      user,
+      bookableItems: bookingAttempt?.bookableItems,
+      policy,
+    });
+
+    booking = await createBooking({
+      tenantId,
+      user,
+      bookingAttempt,
+      simulate,
+      policy,
+      checkoutId,
+      customerUploadFiles: checkoutPolicy.runsChecks(policy)
+        ? customerUploadFiles
+        : null,
+      staffUploadFiles: checkoutPolicy.runsChecks(policy)
+        ? null
+        : customerUploadFiles,
+    });
+
+    if (!simulate) {
+      await admitSingleBooking(tenantId, booking, policy);
+    }
+  } catch (err) {
+    logCheckoutRefused(checkout, err);
+    throw err;
+  }
+
+  // What fails after the admission is no refusal of the checkout.
+  logCheckoutCompleted(checkout, [booking]);
 
   if (simulate) {
     return booking;
   }
 
+  if (!checkoutPolicy.runsChecks(policy)) {
+    await acceptStaffUploads(tenantId, booking, user);
+  }
+
+  return await BookingManager.getBooking(booking.id, tenantId, DOMAIN);
+}
+
+/**
+ * Admits a stored booking to the lifecycle; where the admission aborts,
+ * the booking is rolled back and what caused the abort thrown.
+ */
+async function admitSingleBooking(tenantId, booking, policy) {
   try {
     await bookingLifecycle.admit(tenantId, booking.id, {
       trigger: triggerOf(policy),
@@ -586,12 +624,6 @@ async function createSingleBooking({
     await rollback(tenantId, booking);
     throw causeOf(err);
   }
-
-  if (!checkoutPolicy.runsChecks(policy)) {
-    await acceptStaffUploads(tenantId, booking, user);
-  }
-
-  return await BookingManager.getBooking(booking.id, tenantId, DOMAIN);
 }
 
 async function generateGroupBookingReference(

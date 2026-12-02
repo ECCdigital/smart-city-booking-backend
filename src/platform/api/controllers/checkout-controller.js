@@ -19,6 +19,10 @@ const { scopeOf } = require("../../../commons/services/authorization");
 const {
   CHECKOUT_REASONS,
 } = require("../../../commons/services/checkout/checkout-reasons");
+const {
+  checkoutPersonOf,
+  logCheckoutValidate,
+} = require("../../../commons/services/checkout/checkout-log");
 const logger = createComponentLogger("checkout-controller.js");
 
 /** The refusals of the customer uploads of a checkout. */
@@ -72,18 +76,22 @@ class CheckoutController {
       excludeBookingIds,
     } = request.body;
 
-    if (!bookableId || !amount) {
-      logger.warn(
-        `${tenantId} -- could not validate item by user ${user?.id}. Missing parameters.`,
-      );
-      return response.status(400).send("Missing parameters");
-    }
-
     const { checkoutId, generated } = await resolveCheckoutId(
       requestCheckoutId,
       user?.id,
       tenantId,
     );
+    const validation = {
+      tenantId,
+      checkoutId,
+      bookableId,
+      ...checkoutPersonOf({ user }),
+    };
+
+    if (!bookableId || !amount) {
+      logCheckoutValidate(validation, CHECKOUT_REASONS.MISSING_PARAMETERS);
+      return response.status(400).send("Missing parameters");
+    }
 
     //TODO: Move this to a service
 
@@ -105,9 +113,6 @@ class CheckoutController {
 
       await itemCheckoutService.init();
       await itemCheckoutService.checkAll();
-      logger.info(
-        `${tenantId} -- validated bookable ${bookableId} for user ${user?.id} with amount ${amount} and time ${timeBegin} - ${timeEnd}`,
-      );
 
       let multiplier = parseInt(amount);
       try {
@@ -126,8 +131,7 @@ class CheckoutController {
 
       return response.status(200).json(payload);
     } catch (err) {
-      console.error(err);
-      logger.warn(err);
+      logCheckoutValidate(validation, err);
       return response.status(statusOf(err)).json({
         error: err.message,
         checkoutId,
@@ -167,7 +171,7 @@ class CheckoutController {
         }),
       );
     } catch (err) {
-      logger.error(err);
+      // The checkout wrote its line.
       response.status(statusOf(err)).send(bodyOf(err));
     }
   }

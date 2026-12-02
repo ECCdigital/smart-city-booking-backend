@@ -1,0 +1,236 @@
+/**
+ * The checkout events of the log standard (ECCdigital/tickets#1451):
+ * `checkout.validate` only where a check refuses, `checkout.complete` once
+ * for every real checkout and every simulation, the same lines for v1 and
+ * v2. `reason` is the code the API gives the frontend; a technical failure
+ * is `failed` on error, never `rejected`. The routes run for real over the
+ * lifecycle harness; the lines are caught as objects.
+ */
+
+const { expect } = require("chai");
+const sinon = require("sinon");
+
+const {
+  installHarness,
+  bookable,
+  checkoutBody,
+  TENANT,
+  CUSTOMER,
+  TIME_BEGIN,
+  TIME_END,
+  DAY,
+} = require("./helpers/booking-lifecycle-harness");
+const { captureLogLines } = require("./helpers/log-lines");
+const { personHash } = require("../src/middleware/log-hash");
+
+const HASH_KEY = "checkout-log-test-key";
+
+describe("checkout events in the log", function () {
+  this.timeout(20000);
+
+  let h;
+  let log;
+  let secretBefore;
+
+  beforeEach(async function () {
+    secretBefore = process.env.LOG_HASH_SECRET;
+    process.env.LOG_HASH_SECRET = HASH_KEY;
+    h = await installHarness({
+      bookables: {
+        // At most one hour: the two hours of TIME_BEGIN..TIME_END are too long.
+        "short-room": bookable({
+          id: "short-room",
+          title: "Kurzer Raum",
+          maxBookingDuration: 1,
+        }),
+      },
+    });
+    log = captureLogLines();
+  });
+
+  afterEach(async function () {
+    log.stop();
+    sinon.restore();
+    await h.close();
+    if (secretBefore === undefined) delete process.env.LOG_HASH_SECRET;
+    else process.env.LOG_HASH_SECRET = secretBefore;
+  });
+
+  const linesOf = (logEvent) =>
+    log.lines.filter((line) => line.log_event === logEvent);
+
+  /** The fields of a line that say what happened, without its time and ids. */
+  const gist = (line) =>
+    Object.fromEntries(
+      [
+        "log_event",
+        "level",
+        "tenant_id",
+        "result",
+        "reason",
+        "bookable_id",
+        "checkout_id",
+        "user_hash",
+        "attempt_index",
+        "simulate",
+      ]
+        .filter((field) => field in line)
+        .map((field) => [field, line[field]]),
+    );
+
+  const post = (path, body, userId) => {
+    let req = h.api().post(path);
+    if (userId) req = req.set(h.as(userId));
+    return req.send(body);
+  };
+
+  describe("checkout.validate", function () {
+    it("a booking over the longest duration: one rejected line, the same for v1 and v2", async function () {
+      const v2 = await post(
+        `/api/v2/${TENANT}/checkout/validate/short-room`,
+        {
+          checkoutId: "cid-1",
+          start: TIME_BEGIN,
+          end: TIME_END,
+          amount: 1,
+        },
+        CUSTOMER,
+      );
+      expect(v2.body.success).to.equal(false);
+      const v2Lines = linesOf("checkout.validate");
+      expect(v2Lines).to.have.length(1);
+
+      log.lines.length = 0;
+      const v1 = await post(
+        `/api/${TENANT}/checkout/validateItem`,
+        {
+          checkoutId: "cid-1",
+          bookableId: "short-room",
+          timeBegin: TIME_BEGIN,
+          timeEnd: TIME_END,
+          amount: 1,
+        },
+        CUSTOMER,
+      );
+      expect(v1.status).to.equal(409);
+      const v1Lines = linesOf("checkout.validate");
+      expect(v1Lines).to.have.length(1);
+
+      const expected = {
+        log_event: "checkout.validate",
+        level: 30,
+        tenant_id: TENANT,
+        result: "rejected",
+        reason: "checkout.duration_too_long",
+        bookable_id: "short-room",
+        checkout_id: "cid-1",
+        user_hash: personHash(CUSTOMER),
+      };
+      expect(gist(v2Lines[0])).to.deep.equal(expected);
+      expect(gist(v1Lines[0])).to.deep.equal(expected);
+    });
+
+    it("a check that passes writes no line", async function () {
+      const res = await post(`/api/v2/${TENANT}/checkout/validate/room`, {
+        checkoutId: "cid-1",
+        start: TIME_BEGIN,
+        end: TIME_END,
+        amount: 1,
+      });
+      expect(res.body.success).to.equal(true);
+      expect(linesOf("checkout.validate")).to.deep.equal([]);
+    });
+  });
+
+  describe("checkout.complete", function () {
+    it("a checkout that goes through: no check line, one ok line with the booking, v1 and v2", async function () {
+      const v2 = await post(
+        `/api/v2/${TENANT}/checkout`,
+        checkoutBody("room", { checkoutId: "cid-2" }),
+      );
+      expect(v2.body.success).to.equal(true);
+      const v2Id = v2.body.data.booking.id;
+
+      const v1 = await post(
+        `/api/${TENANT}/checkout`,
+        checkoutBody("room", {
+          checkoutId: "cid-1",
+          timeBegin: TIME_BEGIN + DAY,
+          timeEnd: TIME_END + DAY,
+        }),
+      );
+      expect(v1.status).to.equal(200);
+
+      expect(linesOf("checkout.validate")).to.deep.equal([]);
+      const lines = linesOf("checkout.complete");
+      expect(lines.map(gist)).to.deep.equal([
+        {
+          log_event: "checkout.complete",
+          level: 30,
+          tenant_id: TENANT,
+          result: "ok",
+          bookable_id: "room",
+          checkout_id: "cid-2",
+          user_hash: personHash(CUSTOMER),
+          simulate: false,
+        },
+        {
+          log_event: "checkout.complete",
+          level: 30,
+          tenant_id: TENANT,
+          result: "ok",
+          bookable_id: "room",
+          checkout_id: "cid-1",
+          user_hash: personHash(CUSTOMER),
+          simulate: false,
+        },
+      ]);
+      expect(lines.map((line) => line.booking_id)).to.deep.equal([
+        v2Id,
+        v1.body.id,
+      ]);
+    });
+
+    it("a simulation writes one ok line with simulate and no booking", async function () {
+      const res = await post(
+        `/api/v2/${TENANT}/checkout?simulate=true`,
+        checkoutBody("room", { checkoutId: "cid-3" }),
+      );
+      expect(res.body.success).to.equal(true);
+
+      const lines = linesOf("checkout.complete");
+      expect(lines).to.have.length(1);
+      expect(lines[0]).to.include({
+        result: "ok",
+        simulate: true,
+        checkout_id: "cid-3",
+        bookable_id: "room",
+      });
+      expect(lines[0]).not.to.have.property("booking_id");
+    });
+
+    it("a refused checkout: one rejected line with the reason, the same for v1 and v2", async function () {
+      const body = checkoutBody("short-room", { checkoutId: "cid-4" });
+      const v2 = await post(`/api/v2/${TENANT}/checkout`, body);
+      expect(v2.status).to.equal(200);
+      expect(v2.body.error.reason).to.equal("checkout.duration_too_long");
+      const v1 = await post(`/api/${TENANT}/checkout`, body);
+      expect(v1.status).to.equal(409);
+
+      const lines = linesOf("checkout.complete");
+      const expected = {
+        log_event: "checkout.complete",
+        level: 30,
+        tenant_id: TENANT,
+        result: "rejected",
+        reason: "checkout.duration_too_long",
+        bookable_id: "short-room",
+        checkout_id: "cid-4",
+        user_hash: personHash(CUSTOMER),
+        simulate: false,
+      };
+      expect(lines.map(gist)).to.deep.equal([expected, expected]);
+      expect(log.lines.filter((line) => line.level >= 50)).to.deep.equal([]);
+    });
+  });
+});
