@@ -11,6 +11,7 @@ const ChallengeManager = require("../../../commons/data-managers/challenge-manag
 const PaymentUtils = require("../../../commons/utilities/payment-utils");
 const MembershipService = require("../../../commons/services/membership/membership-service");
 const AccessAppLifecycleService = require("../../../commons/services/access/access-app-lifecycle-service");
+const StoredSecretService = require("../../../commons/services/stored-secret-service");
 const {
   validateMailSnippets,
   validateMailSubjects,
@@ -34,6 +35,10 @@ const {
   getLegalDocumentsError,
 } = require("../../../commons/utilities/legal-documents");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
+const {
+  getCustomerUploadSettingsError,
+  normalizeCustomerUploadSettings,
+} = require("../../../commons/services/customer-upload/customer-upload-rules");
 const {
   BaseError,
   BadRequestError,
@@ -215,8 +220,10 @@ class TenantController {
           tenants.map((tenant) =>
             publicTenants
               ? tenant.exportPublic()
-              : AccessAppLifecycleService.redactBackendState(
-                  tenant.exportWithMedia(),
+              : StoredSecretService.mask(
+                  AccessAppLifecycleService.redactBackendState(
+                    tenant.exportWithMedia(),
+                  ),
                 ),
           ),
         );
@@ -256,8 +263,10 @@ class TenantController {
       response
         .status(200)
         .send(
-          AccessAppLifecycleService.redactBackendState(
-            tenant.exportWithMedia(),
+          StoredSecretService.mask(
+            AccessAppLifecycleService.redactBackendState(
+              tenant.exportWithMedia(),
+            ),
           ),
         );
     } catch (err) {
@@ -380,6 +389,27 @@ class TenantController {
         return response.status(400).send(descriptionError);
       }
 
+      // The settings of customer uploads, checked as at a change: with the
+      // defaults for what the request leaves out.
+      if (
+        Object.prototype.hasOwnProperty.call(request.body, "customerUploads")
+      ) {
+        request.body.customerUploads = normalizeCustomerUploadSettings(
+          request.body.customerUploads,
+        );
+        const customerUploadsError = getCustomerUploadSettingsError(
+          request.body.customerUploads,
+        );
+        if (customerUploadsError) {
+          return response
+            .status(customerUploadsError.statusCode)
+            .send(customerUploadsError.toJSON());
+        }
+      }
+
+      // A new tenant has no stored secret a marker could stand for.
+      StoredSecretService.restore(null, request.body);
+
       // `storeTenant` routes an unknown id here too: both creation paths
       // share the one contract of the creation service.
       const tenant = await TenantCreationService.create({
@@ -453,6 +483,7 @@ class TenantController {
         "notifyOnNewBooking",
         "notifySupervisorsOnBooking",
         "notifyOwnersOnInvitationAccepted",
+        "customerUploads",
         "catalogParticipation",
         "bookableCustomFields",
         "cancellationTemplate",
@@ -527,6 +558,24 @@ class TenantController {
         return response.status(400).send(descriptionError);
       }
 
+      if (
+        Object.prototype.hasOwnProperty.call(request.body, "customerUploads")
+      ) {
+        // What the request leaves out keeps its stored value.
+        request.body.customerUploads = normalizeCustomerUploadSettings({
+          ...tenant.customerUploads,
+          ...request.body.customerUploads,
+        });
+        const customerUploadsError = getCustomerUploadSettingsError(
+          request.body.customerUploads,
+        );
+        if (customerUploadsError) {
+          return response
+            .status(customerUploadsError.statusCode)
+            .send(customerUploadsError.toJSON());
+        }
+      }
+
       // Checked is what the request brings, not what is already stored: a
       // medium that turned `intern` after it was picked must not block the
       // next change to an unrelated field. The scope, on the other hand, is
@@ -551,14 +600,20 @@ class TenantController {
       // Backend-owned access-app state (e.g. Salto IQ activations) is
       // neither written by a tenant update nor sent back in the answer.
       AccessAppLifecycleService.preserveBackendState(previousTenant, tenant);
+      // A secret the answer masked comes back as the marker, or is left out:
+      // it stays, for its own server and account only.
+      StoredSecretService.markOmitted(tenant, request.body);
+      StoredSecretService.restore(previousTenant, tenant);
 
       const updatedTenant = await TenantManager.storeTenant(tenant);
       logger.info(`updated tenant ${tenant.id} by user ${user?.id}`);
       response
         .status(200)
         .send(
-          AccessAppLifecycleService.redactBackendState(
-            updatedTenant.exportWithMedia(),
+          StoredSecretService.mask(
+            AccessAppLifecycleService.redactBackendState(
+              updatedTenant.exportWithMedia(),
+            ),
           ),
         );
     } catch (err) {

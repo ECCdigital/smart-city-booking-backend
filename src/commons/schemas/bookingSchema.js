@@ -2,6 +2,11 @@ const { Double } = require("mongodb");
 const { Schema } = require("mongoose");
 const { mediaReferenceSchema } = require("./mediaSchema");
 const {
+  customerUploadReferenceSchema,
+  customerUploadRequestSchema,
+  customerUploadNoticeSchema,
+} = require("./customerUploadReferenceSchema");
+const {
   STATUSES,
   CANCELLED_FROM_STATUSES,
   WITHDRAWN_FROM_STATUSES,
@@ -37,6 +42,8 @@ const originalCancellationDocumentSchema = new Schema(
 const cancellationAuditSchema = new Schema(
   {
     cancelledAt: { type: Double, required: true },
+    hoursBeforeStart: { type: Number, default: null },
+    // Calendar days of an audit stored before 4.5, with `appliedTierDays`.
     daysBeforeStart: { type: Number, default: null },
     originalAmountEur: { type: Number, required: true, min: 0 },
     suggestedRefundPercentage: {
@@ -53,6 +60,7 @@ const cancellationAuditSchema = new Schema(
     },
     refundAmountEur: { type: Number, required: true, min: 0 },
     cancellationFeeEur: { type: Number, required: true, min: 0 },
+    appliedTierHours: { type: Number, default: null, min: 0 },
     appliedTierDays: { type: Number, default: null, min: 0 },
     origin: {
       type: String,
@@ -60,6 +68,9 @@ const cancellationAuditSchema = new Schema(
       enum: ["user", "admin", "system"],
     },
     adminOverride: { type: Boolean, required: true },
+    // A request the administration or the system turned down: refunded in
+    // full, outside the tiers. Absent on audits written before.
+    rejection: { type: Boolean, default: undefined },
     cancelledByUserId: { type: String, default: null },
     // The state the booking was cancelled or withdrawn from; `reinstate`
     // returns a cancelled one to it and the entity derives `isPayed` of
@@ -200,6 +211,19 @@ const bookingSchemaDefinition = {
     default: { userCancellable: true, contactHint: "" },
   },
   cancellationRefund: { type: cancellationRefundSchema, default: undefined },
+  // The customer uploads handed in for the upload fields of the booked
+  // offers. Written by the customer upload service
+  // alone; the state of each field is derived, never stored.
+  customerUploads: { type: [customerUploadReferenceSchema], default: [] },
+  // „Erneut anfordern“ of checked upload fields.
+  customerUploadRequests: { type: [customerUploadRequestSchema], default: [] },
+  // What the job of customer uploads sent for the booking, so a second run
+  // sends nothing twice.
+  customerUploadNotices: { type: [customerUploadNoticeSchema], default: [] },
+  // When the job first found the booking cancelled, withdrawn or rejected:
+  // its end for the deletion deadline of its customer uploads. Taken off
+  // again when the booking is live once more.
+  customerUploadEndedAt: { type: Double, default: null },
 };
 
 module.exports = {

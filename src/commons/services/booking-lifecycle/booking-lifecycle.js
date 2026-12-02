@@ -451,10 +451,12 @@ function createBookingLifecycle(adapters) {
    * (glossary "Wiederherstellung" returns to it) and, where a refund is
    * due, the open refund state (glossary "Erstattungsstand"), and drops the
    * hook of a cancellation request; then the access is revoked, the cancellation
-   * document issued for a priced booking unless the caller leaves it out,
+   * document issued for a priced booking unless the caller leaves it out or
+   * it is a rejection (a rejected request costs nothing, so has no document),
    * with the bank details of a paid one (`refundBankDetails`), the workflow
    * told and the customer mailed - the rejection of a request
-   * the administration or the system turned down, the cancellation
+   * the administration or the system turned down, free of charge (a full
+   * refund, whatever the tiers or an admin override say), the cancellation
    * otherwise (a request the customer withdrew, directly or through a hook,
    * reads as a cancellation).
    *
@@ -491,6 +493,11 @@ function createBookingLifecycle(adapters) {
       booking.removeHook(hookId);
     }
 
+    const rejection =
+      booking.status === STATUS.REJECTED &&
+      trigger !== TRIGGER.CUSTOMER &&
+      !hookId;
+
     const refund = CancellationRefundService.calculate({
       tenant,
       booking,
@@ -498,16 +505,12 @@ function createBookingLifecycle(adapters) {
       origin: REFUND_ORIGIN[trigger],
       refundPercentage,
       cancelledByUserId,
+      rejection,
     });
     booking.cancellationRefund = CancellationRefundService.toBookingAudit(
       refund,
       { status: booking.status, cancelledFrom: from },
     );
-
-    const rejection =
-      booking.status === STATUS.REJECTED &&
-      trigger !== TRIGGER.CUSTOMER &&
-      !hookId;
     const files = [];
 
     const notice = noticeOf(tenantId, bookingId);
@@ -539,7 +542,7 @@ function createBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => withDocument && isPriced(booking) },
+        { when: () => withDocument && !rejection && isPriced(booking) },
       ),
       step(
         PHASE.NOTIFY,
@@ -694,9 +697,9 @@ function createBookingLifecycle(adapters) {
    * booking to be in, and is written on the condition that the stored one
    * still is (spec part 2, section 5): a booking that moved in between - a
    * payment webhook, say - is the guard's `ConflictError`, and the plan
-   * the caller made no longer applies. The refund audit and the hooks - an
-   * open cancellation request (glossary "Stornoanfrage") - are the stored
-   * booking's, whatever the form says; they belong to the lifecycle. Then the
+   * the caller made no longer applies. The refund audit, the hooks - an
+   * open cancellation request (glossary "Stornoanfrage") - and the customer
+   * uploads are the stored booking's, whatever the form says; they belong to the lifecycle. Then the
    * access follows the content: moved along at `confirmed`, the
    * compartments held anew at `requested | payment_due` (`holdForBooking`
    * never holds one twice and drops the held ones beyond what is booked
@@ -726,6 +729,13 @@ function createBookingLifecycle(adapters) {
       delete booking.cancellationRefund;
     }
     booking.hooks = current.hooks || [];
+    // The customer uploads are the customer's and their service's, never
+    // the form's.
+    booking.customerUploads = current.customerUploads || [];
+    booking.customerUploadRequests = current.customerUploadRequests || [];
+    // What the job of customer uploads remembers is the job's.
+    booking.customerUploadNotices = current.customerUploadNotices || [];
+    booking.customerUploadEndedAt = current.customerUploadEndedAt ?? null;
     const bookingId = booking.id;
     const confirmed = () => booking.status === STATUS.CONFIRMED;
     const unpaid = () =>

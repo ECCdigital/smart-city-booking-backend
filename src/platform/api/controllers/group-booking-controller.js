@@ -1,4 +1,5 @@
 const GroupBookingManager = require("../../../commons/data-managers/group-booking-manager");
+const BookingManager = require("../../../commons/data-managers/booking-manager");
 const bunyan = require("bunyan");
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
@@ -14,10 +15,12 @@ const {
 const {
   groupBookingLifecycle,
   bookingDeletion,
+  assertDeletionConfirmed,
   TRANSITION,
   TRIGGER,
 } = require("../../../commons/services/booking-lifecycle");
 const { answerTransitionError } = require("./transition-error-answer");
+const { withMemberCustomerUploadState } = require("./customer-upload-answer");
 const {
   BadRequestError,
   ConflictError,
@@ -77,6 +80,7 @@ class GroupBookingController {
       if (!groupBooking) {
         return GroupBookingController._notFound(res, groupBookingId);
       }
+      await withMemberCustomerUploadState(groupBooking, req);
 
       logger.info(
         { tenantId: tenantId, user: user.id },
@@ -107,6 +111,7 @@ class GroupBookingController {
       if (!groupBooking) {
         return res.status(200).json(null);
       }
+      await withMemberCustomerUploadState(groupBooking, req);
 
       logger.info(
         { tenantId: tenantId, user: user.id },
@@ -696,13 +701,31 @@ class GroupBookingController {
       if (!groupBooking) {
         return GroupBookingController._notFound(res, groupBookingId);
       }
+      // Every member is checked here, before anything is deleted: a
+      // confirmed or paid one makes the series go only with
+      // `?confirmed=true`, whatever the client has loaded.
+      const members = await BookingManager.getBookings(
+        tenantId,
+        groupBooking.bookingIds,
+        scopeOf(req),
+      );
+      assertDeletionConfirmed(members, req.query.confirmed === "true");
       for (const bookingId of groupBooking.bookingIds) {
-        await bookingDeletion.remove(tenantId, bookingId);
+        try {
+          await bookingDeletion.remove(tenantId, bookingId);
+        } catch (error) {
+          // A member deleted on its own before is gone already; the
+          // series still goes.
+          if (!(error instanceof NotFoundError)) throw error;
+        }
         await WorkflowService.removeTask(tenantId, bookingId);
       }
       await GroupBookingManager.deleteGroupBooking(tenantId, groupBookingId);
       res.status(200).send(groupBooking);
     } catch (error) {
+      if (error instanceof ConflictError) {
+        return ApiResponse.fail(res, error);
+      }
       res.status(500).send({ message: error.message });
     }
   }
