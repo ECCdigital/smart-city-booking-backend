@@ -227,6 +227,26 @@ describe("checkout events in the log", function () {
       ]);
     });
 
+    it("a cart whose second item is refused names that item", async function () {
+      await post(
+        `/api/v2/${TENANT}/checkout`,
+        checkoutBody("room", {
+          bookableItems: [
+            { bookableId: "room", amount: 1 },
+            { bookableId: "short-room", amount: 1 },
+          ],
+        }),
+      );
+
+      const lines = linesOf("checkout.complete");
+      expect(lines).to.have.length(1);
+      expect(lines[0]).to.include({
+        result: "rejected",
+        reason: "checkout.duration_too_long",
+        bookable_id: "short-room",
+      });
+    });
+
     it("a simulation writes one ok line with simulate and no booking", async function () {
       const res = await post(
         `/api/v2/${TENANT}/checkout?simulate=true`,

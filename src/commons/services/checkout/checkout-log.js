@@ -48,7 +48,12 @@ const written = new WeakSet();
  * @returns {T}
  */
 function noteRefusedBookable(err, bookableId) {
-  if (err && typeof err === "object" && !(REFUSED_BOOKABLE in err)) {
+  if (
+    err &&
+    typeof err === "object" &&
+    Object.isExtensible(err) &&
+    !(REFUSED_BOOKABLE in err)
+  ) {
     Object.defineProperty(err, REFUSED_BOOKABLE, { value: bookableId });
   }
   return err;
