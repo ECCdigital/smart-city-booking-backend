@@ -3,6 +3,7 @@ const Tenant = require("../../../commons/entities/tenant/tenant");
 const UserManager = require("../../../commons/data-managers/user-manager");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
 const createComponentLogger = require("../../../middleware/logger");
+const { personHash } = require("../../../middleware/log-hash");
 const { v4: uuidv4 } = require("uuid");
 const { RoleManager } = require("../../../commons/data-managers/role-manager");
 const Membership = require("../../../commons/entities/tenant/membership");
@@ -165,6 +166,28 @@ function validateLegalDocumentsField(body) {
 const logger = createComponentLogger("tenant-controller.js");
 
 /**
+ * Writes a change of a membership or its roles by the tenant's user
+ * management (`membership.roles`): the tenant, the member as `user_hash`
+ * and the one who acts as `actor_hash`. What changed is the message.
+ *
+ * @param {import("express").Request} request The request that changed it
+ * @param {string} userId The member
+ * @param {string} msg What changed, without any person
+ */
+function logMembership(request, userId, msg) {
+  logger.info(
+    {
+      logEvent: "membership.roles",
+      result: "ok",
+      tenantId: request.params.tenant,
+      userHash: personHash(userId),
+      actorHash: personHash(request.user?.id),
+    },
+    msg,
+  );
+}
+
+/**
  * Web Controller for the tenants. The right is the router's (`tenant.*`
  * for the tenant the route names, `tenantUser.*` for its members); a
  * handler hands `scopeOf(req)` on and never branches over rights. Left to
@@ -246,7 +269,6 @@ class TenantController {
 
   static async getTenant(request, response) {
     try {
-      const user = request.user;
       const id = request.params.tenant;
 
       const tenant = await TenantManager.getTenant(id, scopeOf(request));
@@ -254,9 +276,6 @@ class TenantController {
         return TenantController._notFound(response, id);
       }
 
-      logger.info(
-        `Sending tenant ${tenant.id} to user ${user?.id} with details`,
-      );
       response
         .status(200)
         .send(
@@ -415,7 +434,7 @@ class TenantController {
         creatorIsInstanceOwner: request.principal?.isInstanceOwner === true,
         reaches: reachesOf(request),
       });
-      logger.info(`created tenant ${tenant.id} by user ${user?.id}`);
+      logger.info({ tenantId: tenant.id }, "Tenant created");
 
       response.sendStatus(201);
     } catch (err) {
@@ -431,7 +450,6 @@ class TenantController {
 
   static async updateTenant(request, response) {
     try {
-      const user = request.user;
       const tenant = await TenantManager.getTenant(
         request.body.id,
         scopeOf(request),
@@ -603,7 +621,7 @@ class TenantController {
       StoredSecretService.restore(previousTenant, tenant);
 
       const updatedTenant = await TenantManager.storeTenant(tenant);
-      logger.info(`updated tenant ${tenant.id} by user ${user?.id}`);
+      logger.info({ tenantId: tenant.id }, "Tenant updated");
       response
         .status(200)
         .send(
@@ -627,7 +645,6 @@ class TenantController {
 
   static async removeTenant(request, response) {
     try {
-      const user = request.user;
       const id = request.params.tenant;
 
       const tenant = await TenantManager.getTenant(id, scopeOf(request));
@@ -636,7 +653,7 @@ class TenantController {
       }
 
       await TenantManager.removeTenant(id);
-      logger.info(`removed tenant ${id} by user ${user?.id}`);
+      logger.info({ tenantId: id }, "Tenant removed");
       response.sendStatus(200);
     } catch (err) {
       logger.error(err);
@@ -738,9 +755,6 @@ class TenantController {
         filteredPaymentApps.push({ id: app.id, title: app.title });
       }
 
-      logger.info(
-        `${tenantId} -- sending ${filteredPaymentApps.length} payment apps to user ${user?.id}`,
-      );
       response.status(200).send(filteredPaymentApps);
     } catch (err) {
       logger.error(err);
@@ -846,6 +860,11 @@ class TenantController {
           userId,
         );
       }
+      logMembership(
+        request,
+        userId,
+        type === "manually" ? "Member added" : "Member invited",
+      );
 
       const memberships =
         await MembershipManager.getMembershipsByTenantID(tenantId);
@@ -885,6 +904,7 @@ class TenantController {
       }
 
       await MembershipService.endMembership(tenantId, userId);
+      logMembership(request, userId, "Membership ended");
 
       const updatedMemberships =
         await MembershipManager.getMembershipsByTenantID(tenantId);
@@ -907,7 +927,6 @@ class TenantController {
     try {
       const tenantId = request.params.tenant;
       const { userId, roleId } = request.body;
-      const user = request.user;
 
       await MembershipManager.removeRoleFromMembership(
         tenantId,
@@ -922,9 +941,7 @@ class TenantController {
         updatedMemberships.map((m) => m.userId),
       );
 
-      logger.info(
-        `${tenantId} - User ${user?.id} removed role ${roleId} from user ${userId}`,
-      );
+      logMembership(request, userId, "Role removed");
 
       response.status(200).send({
         users: updatedMemberships,
@@ -940,7 +957,6 @@ class TenantController {
     try {
       const tenantId = request.params.tenant;
       const { userId, roles } = request.body;
-      const user = request.user;
 
       const tenantRoles = await RoleManager.getTenantRoles(tenantId);
       const mappedRoles = tenantRoles.map((role) => role.id);
@@ -960,9 +976,7 @@ class TenantController {
         updatedMemberships.map((m) => m.userId),
       );
 
-      logger.info(
-        `${tenantId} - User ${user?.id} edit roles from user ${userId}`,
-      );
+      logMembership(request, userId, "Roles set");
 
       response.status(200).send({
         users: updatedMemberships,
@@ -1005,6 +1019,7 @@ class TenantController {
           owner: true,
         });
       }
+      logMembership(request, userId, "Owner added");
 
       const updatedMemberships =
         await MembershipManager.getMembershipsByTenantID(tenantId);
@@ -1052,6 +1067,7 @@ class TenantController {
       await MembershipManager.updateMembership(tenantId, userId, {
         owner: false,
       });
+      logMembership(request, userId, "Owner removed");
 
       const updatedMemberships =
         await MembershipManager.getMembershipsByTenantID(tenantId);
@@ -1074,7 +1090,6 @@ class TenantController {
     try {
       const tenantId = request.params.tenant;
       const { userId, status } = request.body;
-      const user = request.user;
 
       // The update of the manager writes without the schema's validation;
       // a status the membership does not know (`suspended` is gone)
@@ -1096,9 +1111,7 @@ class TenantController {
         updatedMemberships.map((m) => m.userId),
       );
 
-      logger.info(
-        `${tenantId} - User ${user?.id} updated status for user ${userId} to ${status}`,
-      );
+      logMembership(request, userId, "Membership status set");
 
       response.status(200).send({
         users: updatedMemberships,
@@ -1114,7 +1127,6 @@ class TenantController {
     try {
       const tenantId = request.params.tenant;
       const { userId, bookingNotificationRecipients } = request.body;
-      const user = request.user;
 
       if (!userId) {
         return response.status(400).send("User ID is required");
@@ -1137,9 +1149,6 @@ class TenantController {
             bookingNotificationRecipients,
           );
       } catch (error) {
-        logger.warn(
-          `${tenantId} - Invalid booking notification recipients provided by user ${user?.id}: ${error.message}`,
-        );
         return response.status(400).send(error.message);
       }
 
@@ -1152,10 +1161,6 @@ class TenantController {
 
       const userDetails = await UserManager.getUsersById(
         updatedMemberships.map((m) => m.userId),
-      );
-
-      logger.info(
-        `${tenantId} - User ${user?.id} updated booking notification recipients for user ${userId}`,
       );
 
       response.status(200).send({

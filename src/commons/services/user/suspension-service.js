@@ -8,6 +8,28 @@ const {
   NotFoundError,
 } = require("../../../errors/BaseError");
 
+const createComponentLogger = require("../../../middleware/logger");
+const { personHash } = require("../../../middleware/log-hash");
+
+const logger = createComponentLogger("suspension-service.js");
+
+/**
+ * Writes a suspension set or lifted (`account.suspend`, `account.unsuspend`)
+ * with the person concerned as `user_hash` and, where known, the one who
+ * acts as `actor_hash`. Never the reason: it is free text.
+ */
+function logSuspension(logEvent, userId, by, msg) {
+  logger.info(
+    {
+      logEvent,
+      result: "ok",
+      userHash: personHash(userId),
+      actorHash: personHash(by),
+    },
+    msg,
+  );
+}
+
 // Required on use: the blacklist suspends through this service in turn.
 const BlacklistService = () => require("../blacklist/blacklist-service");
 // Required on use: settling reports by a suspension calls back here.
@@ -84,6 +106,7 @@ class SuspensionService {
         if (error.code !== "blacklist_entry_exists") throw error;
       }
     }
+    logSuspension("account.suspend", user.id, by, "Account suspended");
     return await UserManager.getUserForInstance(user.id);
   }
 
@@ -96,14 +119,16 @@ class SuspensionService {
    * @param {string} userId The user
    * @param {Object} [options]
    * @param {boolean} [options.removeBlacklistEntry=false]
+   * @param {string} [options.by] The instance owner who lifts it, for the log
    * @returns {Promise<Object>} The user as `GET /users/:id` shows them
    */
-  static async unsuspend(userId, { removeBlacklistEntry = false } = {}) {
+  static async unsuspend(userId, { removeBlacklistEntry = false, by } = {}) {
     const user = await SuspensionService._existingUser(userId);
     await SuspensionService._lift(user.id);
     if (removeBlacklistEntry) {
       await BlacklistService().removeAddressEntry(user.id);
     }
+    logSuspension("account.unsuspend", user.id, by, "Suspension lifted");
     return await UserManager.getUserForInstance(user.id);
   }
 
@@ -142,6 +167,12 @@ class SuspensionService {
         suspension: { ...suspension, reportIds },
       });
     }
+    logSuspension(
+      "account.suspend",
+      userId,
+      entry.createdBy,
+      "Account suspended by a blacklist entry",
+    );
   }
 
   /**
@@ -163,6 +194,12 @@ class SuspensionService {
       return false;
     }
     await SuspensionService._lift(user.id);
+    logSuspension(
+      "account.unsuspend",
+      user.id,
+      undefined,
+      "Suspension by a blacklist entry lifted",
+    );
     return true;
   }
 

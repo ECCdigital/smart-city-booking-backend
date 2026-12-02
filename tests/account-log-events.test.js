@@ -31,6 +31,7 @@ const MembershipManager = require("../src/commons/data-managers/membership-manag
 const InvitationManager = require("../src/commons/data-managers/invitation-manager");
 const UserModel = require("../src/commons/data-managers/models/userModel");
 const BlacklistManager = require("../src/commons/data-managers/blacklist-manager");
+const mailService = require("../src/commons/mail-service");
 const MailerService = require("../src/commons/mail-service/mail-service");
 const { whenIdle } = require("../src/commons/services/user/after-answer");
 const {
@@ -759,8 +760,56 @@ describe("account events (ECCdigital/tickets#1453)", function () {
           OWNER_H,
         );
 
-        expect(rolesLines()).to.have.length(2);
-        expect(rolesLines()[0]).to.deep.equal(expected);
+        expect(rolesLines()).to.deep.equal([expected, expected]);
+      });
+
+      it("names a membership taken up by an invitation, without an actor and without its token", async function () {
+        let membership = null;
+        const invitation = {
+          tenantId: TENANT,
+          token: "tok-link-0815",
+          type: "multi",
+          status: "active",
+          intendedUserId: null,
+          roles: ["role-a"],
+          challenges: [],
+          usedCount: 0,
+          maxUses: null,
+          expiresAt: null,
+        };
+        const copy = (value) => JSON.parse(JSON.stringify(value));
+        MembershipManager.getMembershipByTenantAndUserID.callsFake(
+          async (tenantId, userId) =>
+            userId === CUSTOMER && membership ? copy(membership) : null,
+        );
+        MembershipManager.addMembership.callsFake(async (tenantId, added) => {
+          membership = { tenantId, roles: [], owner: false, ...copy(added) };
+        });
+        MembershipManager.updateMembership.callsFake(
+          async (tenantId, userId, patch) => {
+            Object.assign(membership, copy(patch));
+          },
+        );
+        sinon
+          .stub(InvitationManager, "getInvitationByToken")
+          .callsFake(async () => copy(invitation));
+        sinon
+          .stub(InvitationManager, "consumeUse")
+          .callsFake(async () => copy(invitation));
+        sinon.stub(InvitationManager, "updateInvitation").resolves();
+        sinon.stub(mailService, "notify").resolves([]);
+
+        const res = await h
+          .api()
+          .post(`/api/${TENANT}/invitations/tok-link-0815/accept`)
+          .set(h.as(CUSTOMER))
+          .send({});
+
+        expect(res.status).to.equal(200);
+        expect(rolesLines()).to.deep.equal([
+          { ...expected, actor_hash: undefined },
+        ]);
+        expect(JSON.stringify(log.lines)).to.not.include("tok-link-0815");
       });
     });
   });
