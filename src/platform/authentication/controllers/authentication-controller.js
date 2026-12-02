@@ -23,8 +23,6 @@ const {
 const CardAuthService = require("../../../commons/services/card-auth/card-auth-service");
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
-const { personHash } = require("../../../middleware/log-hash");
-const { failRequestWith } = require("../../../middleware/logger");
 
 const logger = createComponentLogger("authentication-controller.js");
 

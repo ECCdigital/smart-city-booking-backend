@@ -44,7 +44,7 @@ const {
 const FavoriteManager = require("../src/commons/data-managers/favorite-manager");
 const { RoleManager } = require("../src/commons/data-managers/role-manager");
 const MembershipService = require("../src/commons/services/membership/membership-service");
-const { captureLogLines, logLineProblems } = require("./helpers/log-lines");
+const { captureLogLines } = require("./helpers/log-lines");
 const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
@@ -82,25 +82,6 @@ function installTransport() {
   };
   sinon.stub(MailerService, "getTransporter").returns(transport);
   return transport;
-}
-
-/**
- * Ends the capture and holds every caught line against the field schema,
- * except those of the mail service: `mail.send` and its address in
- * `mail_to` are ECCdigital/tickets#1449's.
- */
-function stopAndCheck(log) {
-  try {
-    log.stop();
-  } catch {
-    // Checked below, without the mail service's lines.
-  }
-  const problems = log.lines
-    .filter((line) => line.component !== "mail-service.js")
-    .flatMap((line) =>
-      logLineProblems(line).map((p) => `${p}: ${JSON.stringify(line)}`),
-    );
-  expect(problems).to.deep.equal([]);
 }
 
 let secretBefore;
@@ -147,7 +128,7 @@ describe("account events (ECCdigital/tickets#1453)", function () {
     afterEach(async function () {
       await whenIdle();
       sinon.restore();
-      stopAndCheck(log);
+      log.stop();
     });
 
     const signup = (id, extra = {}) =>
@@ -575,7 +556,7 @@ describe("account events (ECCdigital/tickets#1453)", function () {
     afterEach(async function () {
       sinon.restore();
       await h.close();
-      stopAndCheck(log);
+      log.stop();
     });
 
     const post = (path, body, by = ADMIN) =>
