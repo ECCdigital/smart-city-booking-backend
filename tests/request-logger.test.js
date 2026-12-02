@@ -323,7 +323,25 @@ describe("request lines of the REST API", function () {
     expect(log.lines[0].http_route).to.equal(
       "/api/:tenant/bookings/:id/customer-uploads/:uploadId",
     );
-    expect(JSON.stringify(log.lines)).not.to.match(/tenant-a|b-17|u-3/);
+    expect(JSON.stringify(log.lines)).not.to.match(/b-17|u-3/);
+  });
+
+  it("names the tenant of the route in tenant_id", async function () {
+    const app = appWith((router) => {
+      router.post("/bookings", (req, res) => res.status(201).json({}));
+      router.get("/bookings/:id", (req, res) => res.sendStatus(404));
+    });
+    app.post("/api/instance/media", (req, res) => res.status(201).json({}));
+
+    await supertest(app).post(`/api/${TENANT}/bookings`).expect(201);
+    await supertest(app).get(`/api/${TENANT}/bookings/b-17`).expect(404);
+    await supertest(app).post("/api/instance/media").expect(201);
+
+    expect(log.lines.map((line) => line.tenant_id)).to.deep.equal([
+      TENANT,
+      TENANT,
+      undefined,
+    ]);
   });
 
   it("writes a request no route answers under the route unmatched", async function () {

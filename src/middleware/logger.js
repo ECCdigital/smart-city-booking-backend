@@ -285,12 +285,15 @@ const UNMATCHED_ROUTE = "unmatched";
  * values (`/api/:tenant`), and the path of the route (`/bookings/:id`).
  * Express sets `req.route` when it hands the request to a route, at a moment
  * `req.baseUrl` still holds the mount path; on `finish` it no longer does.
+ * The tenant the route names in `:tenant` is kept with it.
  *
- * @return {() => string} The template, `unmatched` if no route was found.
+ * @return {() => { httpRoute: string, tenantId?: string }} The template,
+ *   `unmatched` if no route was found, and the tenant of the route.
  */
 function watchRoute(req) {
   let route;
-  let template = UNMATCHED_ROUTE;
+  let httpRoute = UNMATCHED_ROUTE;
+  let tenantId;
   Object.defineProperty(req, "route", {
     configurable: true,
     enumerable: true,
@@ -298,11 +301,12 @@ function watchRoute(req) {
     set: (value) => {
       route = value;
       if (typeof value?.path === "string") {
-        template = mountTemplate(req, value.path) + value.path;
+        httpRoute = mountTemplate(req, value.path) + value.path;
+        tenantId = req.params?.tenant;
       }
     },
   });
-  return () => template;
+  return () => ({ httpRoute, tenantId });
 }
 
 /** `req.baseUrl` with the value of each param of a router named as `:param`. */
@@ -331,7 +335,7 @@ function safeDecode(segment) {
 
 /**
  * The line `http.request` of a request, once its response has finished:
- * method, route template, status and duration. Only where it says something:
+ * method, route template, status, duration and the tenant of the route. Only where it says something:
  * for a writing request (POST, PUT, PATCH, DELETE), a status of 400 and more
  * and a request slower than 2 s. A successful GET writes nothing.
  */
@@ -349,9 +353,10 @@ function logRequestLine(req, res) {
     ) {
       return;
     }
-    const httpRoute = routeOf();
+    const { httpRoute, tenantId } = routeOf();
     const line = {
       logEvent: "http.request",
+      tenantId,
       httpMethod: req.method,
       httpRoute,
       httpStatus: status,
