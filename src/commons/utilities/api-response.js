@@ -1,3 +1,5 @@
+const { failRequestWith } = require("../../middleware/logger");
+
 class ApiResponse {
   static ok(res, data = {}) {
     return res.status(200).json({ success: true, ...data });
@@ -38,12 +40,14 @@ class ApiResponse {
   /**
    * Answers a `BaseError` in the one JSON form the central error handler
    * uses (`{ error, code, statusCode, params }`), for a handler that answers
-   * itself instead of passing the error to `next`.
+   * itself instead of passing the error to `next`. The request line names
+   * the error (`failRequestWith`).
    * @param {import("express").Response} res Response to send
    * @param {import("../../errors/BaseError").BaseError} error The error
    * @returns {import("express").Response} The sent response
    */
   static fail(res, error) {
+    failRequestWith(res, error);
     const retryAfterSeconds = error.params?.retryAfterSeconds;
     if (Number.isFinite(retryAfterSeconds)) {
       res.set("Retry-After", String(Math.ceil(retryAfterSeconds)));
