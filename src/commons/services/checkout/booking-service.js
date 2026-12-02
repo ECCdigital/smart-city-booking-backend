@@ -38,7 +38,7 @@ const {
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("booking-service.js");
+const logger = createComponentLogger("booking-service");
 const { logIntervention } = require("../booking-lifecycle/booking-log");
 
 class BookingService {

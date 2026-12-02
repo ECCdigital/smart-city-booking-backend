@@ -4,7 +4,7 @@ const createComponentLogger = require("../../../../middleware/logger");
 const BaseAccessApiClient = require("./base-access-api-client");
 const IfbsApiError = require("./ifbs-api-error");
 
-const logger = createComponentLogger("ifbs-api-client.js");
+const logger = createComponentLogger("ifbs-api-client");
 
 /**
  * The iFBS bike box API: one GET per command, the API key as a query

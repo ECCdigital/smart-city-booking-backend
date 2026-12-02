@@ -20,7 +20,7 @@ const {
   normalizeCustomerUploadSettings,
 } = require("../services/customer-upload/customer-upload-rules");
 
-const logger = createComponentLogger("mail-recipients.js");
+const logger = createComponentLogger("mail-recipients");
 
 /**
  * Resolves the recipient entries of a membership
@@ -66,7 +66,7 @@ async function resolveRecipientEmails(
         const existingUser = await UserManager.getUser(entry.value);
         if (!existingUser) {
           logger.warn(
-            `${tenantId} -- Skipping booking notification recipient, user not found: ${entry.value}`,
+            `${tenantId} -- Skipping booking notification recipient, user not found`,
           );
           continue;
         }

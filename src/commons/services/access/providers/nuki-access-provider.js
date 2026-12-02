@@ -76,7 +76,7 @@ function openActionChoice(openAction, openActionOrigin) {
   };
 }
 
-const logger = createComponentLogger("nuki-access-provider.js");
+const logger = createComponentLogger("nuki-access-provider");
 
 class NukiAccessProvider extends AccessProvider {
   /**

@@ -17,7 +17,7 @@ const { customerViewOf } = require("../booking/booking-customer-view");
 const { DOMAIN } = require("../authorization/reach");
 const { REACH } = require("../authorization/policy");
 
-const logger = createComponentLogger("access-service.js");
+const logger = createComponentLogger("access-service");
 
 // What an entry records when the provider took the grant back but could not
 // remove its external principal.

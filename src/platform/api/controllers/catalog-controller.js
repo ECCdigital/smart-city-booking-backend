@@ -1,5 +1,4 @@
 const CatalogService = require("../../../commons/services/catalog-service");
-const createComponentLogger = require("../../../middleware/logger");
 const InstanceManager = require("../../../commons/data-managers/instance-manager");
 const {
   BaseError,
@@ -14,8 +13,6 @@ const ApiResponse = require("../../../commons/utilities/api-response");
 const {
   assertCatalogSlugAccess,
 } = require("../../../commons/utilities/catalog-participation-utils");
-
-const logger = createComponentLogger("catalog-controller.js");
 
 /**
  * Whether the client's `If-None-Match` names the tag of the answer. The
@@ -89,10 +86,6 @@ class CatalogController {
   // tenant owner).
   static async getCatalogByTenant(request, response) {
     const tenantId = request.params.tenant;
-
-    logger.info(
-      `Sending catalog for tenant ${tenantId} to user ${request.user?.id} with details`,
-    );
 
     const catalog = await CatalogService.getCatalogByTenant(tenantId);
 

@@ -10,7 +10,7 @@ const {
 } = require("../../../../commons/services/booking/booking-customer-view");
 const { scopeOf } = require("../../../../commons/services/authorization");
 
-const logger = createComponentLogger("booking-status.controller.v2.js");
+const logger = createComponentLogger("booking-status-controller-v2");
 
 class BookingStatusControllerV2 {
   /**

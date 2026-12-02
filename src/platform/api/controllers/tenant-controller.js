@@ -3,6 +3,7 @@ const Tenant = require("../../../commons/entities/tenant/tenant");
 const UserManager = require("../../../commons/data-managers/user-manager");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 const { v4: uuidv4 } = require("uuid");
 const { RoleManager } = require("../../../commons/data-managers/role-manager");
@@ -163,7 +164,7 @@ function validateLegalDocumentsField(body) {
   return getLegalDocumentsError(body.legalDocuments);
 }
 
-const logger = createComponentLogger("tenant-controller.js");
+const logger = createComponentLogger("tenant-controller");
 
 /**
  * Writes a change of a membership or its roles by the tenant's user
@@ -251,7 +252,7 @@ class TenantController {
       if (error instanceof BaseError) {
         return ApiResponse.fail(response, error);
       }
-      logger.error(error);
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -262,7 +263,7 @@ class TenantController {
       const publicTenants = tenants.map((tenant) => tenant.exportPublic());
       response.status(200).send(publicTenants);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get public tenants");
     }
   }
@@ -286,7 +287,7 @@ class TenantController {
           ),
         );
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get tenant");
     }
   }
@@ -304,7 +305,7 @@ class TenantController {
       if (err instanceof BaseError) {
         return ApiResponse.fail(response, err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not compute readiness");
     }
   }
@@ -348,6 +349,7 @@ class TenantController {
         try {
           validateMailSnippets(request.body.mailSnippets);
         } catch (error) {
+          failRequestWith(response, error);
           return response.status(400).send(error.message);
         }
       }
@@ -356,6 +358,7 @@ class TenantController {
         try {
           validateMailSubjects(request.body.mailSubjects);
         } catch (error) {
+          failRequestWith(response, error);
           return response.status(400).send(error.message);
         }
       }
@@ -417,6 +420,7 @@ class TenantController {
           request.body.customerUploads,
         );
         if (customerUploadsError) {
+          failRequestWith(response, customerUploadsError);
           return response
             .status(customerUploadsError.statusCode)
             .send(customerUploadsError.toJSON());
@@ -443,7 +447,7 @@ class TenantController {
         return ApiResponse.fail(response, err);
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not create tenant");
     }
   }
@@ -516,6 +520,7 @@ class TenantController {
         try {
           validateMailSnippets(request.body.mailSnippets);
         } catch (error) {
+          failRequestWith(response, error);
           return response.status(400).send(error.message);
         }
       }
@@ -524,6 +529,7 @@ class TenantController {
         try {
           validateMailSubjects(request.body.mailSubjects);
         } catch (error) {
+          failRequestWith(response, error);
           return response.status(400).send(error.message);
         }
       }
@@ -585,6 +591,7 @@ class TenantController {
           request.body.customerUploads,
         );
         if (customerUploadsError) {
+          failRequestWith(response, customerUploadsError);
           return response
             .status(customerUploadsError.statusCode)
             .send(customerUploadsError.toJSON());
@@ -635,10 +642,11 @@ class TenantController {
       // A refused media reference has to reach the admin UI with its code — the
       // blanket 500 below would hide why the save was rejected.
       if (err instanceof BaseError) {
+        failRequestWith(response, err);
         return response.status(err.statusCode).send(err.toJSON());
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not update tenant");
     }
   }
@@ -656,7 +664,7 @@ class TenantController {
       logger.info({ tenantId: id }, "Tenant removed");
       response.sendStatus(200);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not remove tenant");
     }
   }
@@ -719,7 +727,7 @@ class TenantController {
       );
       response.status(200).send(pdfData.buffer);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not generate PDF preview");
     }
   }
@@ -757,7 +765,7 @@ class TenantController {
 
       response.status(200).send(filteredPaymentApps);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get payment apps");
     }
   }
@@ -766,7 +774,7 @@ class TenantController {
       const isCreateAllowed = await TenantManager.checkTenantCount();
       response.status(200).send(isCreateAllowed);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not check if creation is possible");
     }
   }
@@ -787,7 +795,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get users");
     }
   }
@@ -878,7 +886,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not add user to tenant");
@@ -918,7 +926,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not remove user from tenant");
     }
   }
@@ -948,7 +956,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not remove user role from tenant");
     }
   }
@@ -983,7 +991,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not remove user from tenant");
     }
   }
@@ -1033,7 +1041,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not add owner to tenant");
     }
   }
@@ -1081,7 +1089,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not remove owner from tenant");
     }
   }
@@ -1118,7 +1126,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not update user status in tenant");
     }
   }
@@ -1149,6 +1157,7 @@ class TenantController {
             bookingNotificationRecipients,
           );
       } catch (error) {
+        failRequestWith(response, error);
         return response.status(400).send(error.message);
       }
 
@@ -1168,7 +1177,7 @@ class TenantController {
         userDetails: userDetails,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(500)
         .send("Could not update booking notification recipients");
@@ -1184,7 +1193,7 @@ class TenantController {
         await ChallengeManager.getChallengesByTenantID(tenantId);
       response.status(200).send(challenges);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get challenges for tenant");
     }
   }
@@ -1199,7 +1208,7 @@ class TenantController {
       const challenge = await ChallengeManager.createChallenge(tenantId, body);
       response.status(201).send(challenge);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not create challenge for tenant");
     }
   }
@@ -1216,7 +1225,7 @@ class TenantController {
       );
       response.status(200).send(challenge);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not update challenge for tenant");
     }
   }
@@ -1229,7 +1238,7 @@ class TenantController {
       await ChallengeManager.deleteChallenge(tenantId, challengeID);
       response.sendStatus(200);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not delete challenge for tenant");
     }
   }

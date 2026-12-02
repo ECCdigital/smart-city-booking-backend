@@ -20,7 +20,7 @@ const {
   CancellationRefundService,
 } = require("../services/payment/cancellation-refund-service");
 
-const logger = createComponentLogger("pdf-service.js");
+const logger = createComponentLogger("pdf-service");
 
 /**
  * Pagination rules injected into every document before rendering. They only

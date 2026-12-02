@@ -24,7 +24,7 @@ const {
 } = require("../../../../commons/services/media/media-reference");
 const MediaRights = require("../../../../commons/services/media/media-rights");
 
-const logger = createComponentLogger("media.controller.v2.js");
+const logger = createComponentLogger("media-controller-v2");
 
 const PATCHABLE_FIELDS = ["title", "altText", "tags", "visibility"];
 
@@ -182,10 +182,7 @@ class MediaControllerV2 {
       uploadedBy: req.user?.id,
     });
 
-    logger.info(
-      { tenantId, mediaId: media.id, userId: req.user?.id },
-      "Media uploaded",
-    );
+    logger.info({ tenantId, mediaId: media.id }, "Media uploaded");
 
     return res.status(201).json(MediaControllerV2._toResponse(media));
   }
@@ -425,10 +422,7 @@ class MediaControllerV2 {
 
     await MediaService.deleteMedia(media);
 
-    logger.info(
-      { tenantId, mediaId: media.id, userId: req.user?.id },
-      "Media deleted",
-    );
+    logger.info({ tenantId, mediaId: media.id }, "Media deleted");
 
     return res.status(204).end();
   }

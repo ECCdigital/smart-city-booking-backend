@@ -13,7 +13,7 @@ const createComponentLogger = require("../../middleware/logger");
 
 const { personHash } = require("../../middleware/log-hash");
 
-const logger = createComponentLogger("invitation-service.js");
+const logger = createComponentLogger("invitation-service");
 
 /**
  * Writes a membership taken up by an invitation (`membership.roles`): the

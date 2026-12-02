@@ -188,9 +188,7 @@ class JwtHelper {
         userId,
         reason,
       );
-      logger.info(`Revoked ${count} refresh tokens for user ${userId}`, {
-        reason,
-      });
+      logger.info({ reason }, `Revoked ${count} refresh tokens`);
       return count;
     } catch (error) {
       logger.error("Error revoking all user tokens:", error);

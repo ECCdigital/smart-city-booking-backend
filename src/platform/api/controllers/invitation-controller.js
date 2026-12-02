@@ -3,8 +3,9 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { normalizeUserId } = require("../../../commons/utilities/user-id-utils");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = createComponentLogger("invitation-controller.js");
+const logger = createComponentLogger("invitation-controller");
 
 class InvitationController {
   static async getInvitationsByTenantID(request, response) {
@@ -16,7 +17,7 @@ class InvitationController {
 
       response.status(200).send(invitations);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not fetch invitations");
@@ -31,7 +32,7 @@ class InvitationController {
 
       response.status(200).send(invitations);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not fetch invitations");
@@ -70,7 +71,7 @@ class InvitationController {
 
       response.status(201).send(invitation);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not create invitation");
@@ -90,7 +91,7 @@ class InvitationController {
         response.status(404).send({ error: "Invitation not found." });
       }
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not delete invitation");
@@ -108,7 +109,7 @@ class InvitationController {
 
       return response.status(200).send({ ok: true, tenantName: tenant.name });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       return response
         .status(error.code || 500)
         .send(error.message || "Could not verify invitation token");
@@ -153,7 +154,7 @@ class InvitationController {
         roles: result.roles,
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       return response
         .status(error.code || 500)
         .send(error.message || "Could not accept invitation token");
@@ -170,7 +171,7 @@ class InvitationController {
 
       return response.status(200).send({ ok: true });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
 
       return response
         .status(error.code || 500)
@@ -194,7 +195,7 @@ class InvitationController {
         .status(200)
         .send({ message: "Invitation email resent successfully." });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send(error.message);
     }
   }
@@ -235,7 +236,7 @@ class InvitationController {
         .status(200)
         .send({ message: "Challenge approved successfully." });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not approve challenge");
@@ -278,7 +279,7 @@ class InvitationController {
         .status(200)
         .send({ message: "Challenge rejected successfully." });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not reject challenge");
@@ -297,7 +298,7 @@ class InvitationController {
         .status(200)
         .send({ message: "User invitation deleted successfully." });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.code || 500)
         .send(error.message || "Could not delete user invitation");

@@ -4,7 +4,7 @@ const { STORAGE_PROVIDER } = require("../../schemas/mediaSchema");
 const { NextcloudStorageProvider } = require("./nextcloud-storage-provider");
 const { S3StorageProvider } = require("./s3-storage-provider");
 
-const logger = createComponentLogger("storage/index.js");
+const logger = createComponentLogger("storage");
 
 const DEFAULT_PROVIDER = STORAGE_PROVIDER.NEXTCLOUD;
 

@@ -1,4 +1,5 @@
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const AccessInfoService = require("../../../commons/services/access/access-info-service");
 const SaltoKsIqActivationService = require("../../../commons/services/access/salto-ks-iq-activation-service");
 const {
@@ -7,7 +8,7 @@ const {
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
 
-const logger = createComponentLogger("access-app-controller.js");
+const logger = createComponentLogger("access-app-controller");
 
 /**
  * The access apps of a tenant: what a provider knows and what it is
@@ -22,7 +23,7 @@ class AccessAppController {
       const providers = await AccessInfoService.getActiveProviders(tenant);
       return response.status(200).send(providers);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get access providers");
     }
   }
@@ -44,7 +45,7 @@ class AccessAppController {
         return ApiResponse.fail(response, err);
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get access points");
     }
   }
@@ -52,7 +53,6 @@ class AccessAppController {
   static async testConnection(request, response) {
     try {
       const { tenant, provider } = request.params;
-      const user = request.user;
 
       if (!hasTestHandler(provider)) {
         return response
@@ -66,11 +66,11 @@ class AccessAppController {
         { tenantId: tenant },
       );
       logger.info(
-        `${tenant} -- ${provider} access connection test by user ${user?.id}: ${result.success}`,
+        `${tenant} -- ${provider} access connection test: ${result.success}`,
       );
       return response.status(200).send(result);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not test access connection");
     }
   }
@@ -90,7 +90,7 @@ class AccessAppController {
       );
       return response.status(200).send(result);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not register access webhook");
     }
   }
@@ -106,7 +106,7 @@ class AccessAppController {
       );
       return response.status(200).send(result);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not unregister access webhook");
     }
   }
@@ -189,10 +189,11 @@ class AccessAppController {
       return response.status(200).send(result);
     } catch (err) {
       if (err instanceof BaseError) {
+        failRequestWith(response, err);
         return response.status(err.statusCode).send(err.toJSON());
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send(errorMessage);
     }
   }

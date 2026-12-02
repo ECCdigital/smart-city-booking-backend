@@ -29,7 +29,7 @@ const { CustomerUploadReview } = require("./customer-upload-review");
 // An event whose read failed: its tickets have no known end this run.
 const EVENT_UNREAD = Symbol("event unread");
 
-const logger = createComponentLogger("customer-upload-jobs.js");
+const logger = createComponentLogger("customer-upload-jobs");
 
 const DAY = 24 * 60 * 60 * 1000;
 

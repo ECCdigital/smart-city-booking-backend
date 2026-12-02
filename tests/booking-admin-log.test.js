@@ -108,7 +108,7 @@ describe("the administration's interventions in the log", function () {
       .send({ reason: REASON });
 
     expect(
-      log.lines.filter((line) => line.component === "booking-controller.js"),
+      log.lines.filter((line) => line.component === "booking-controller"),
     ).to.deep.equal([]);
   });
 

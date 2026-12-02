@@ -20,7 +20,7 @@ const createComponentLogger = require("../../../middleware/logger");
 const RateLimiter = require("../rate-limit/rate-limiter");
 const { ServiceUnavailableError } = require("../../../errors/BaseError");
 
-const logger = createComponentLogger("geo-provider-rules.js");
+const logger = createComponentLogger("geo-provider-rules");
 
 /**
  * Counts one attempt against a limit of the geo services.

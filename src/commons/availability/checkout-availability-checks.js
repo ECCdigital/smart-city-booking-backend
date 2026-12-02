@@ -20,7 +20,7 @@ const {
   isTimePeriodBookingValid,
 } = require("./availability-rules");
 
-const logger = createComponentLogger("checkout-availability-checks.js");
+const logger = createComponentLogger("checkout-availability-checks");
 
 /**
  * @template T

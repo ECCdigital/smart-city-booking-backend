@@ -42,8 +42,9 @@ const INTERNAL_ERROR = "internal_error";
 /**
  * The one serializer for `err`: its code (`internal_error` where the error
  * has none, a library error by its class from `LibraryErrors`), its message
- * cut to 500 characters and its stack on one line, frames parted by ` | `. Nothing else of the error: provider errors carry
- * their whole request, auth header included.
+ * cut to 500 characters and its stack on one line, frames parted by ` | `
+ * (kept by `toLogLine` only from error up). Nothing else of the error:
+ * provider errors carry their whole request, auth header included.
  */
 function errFields(error) {
   const err = asLoggableError(error);
@@ -118,7 +119,8 @@ function putField(line, field, value, seen = new WeakSet()) {
  * Turns a bunyan record into the line of the field schema
  * (ECCdigital/tickets#1419): one flat JSON object, field names in snake_case,
  * no value over more than one line. Every line carries `level`, `log_event`,
- * `msg`, `version` and, within a request, its `request_id`.
+ * `msg`, `version` and, within a request, its `request_id`; `err_stack` only
+ * a line on error or fatal.
  *
  * @param {Object} record The record bunyan hands a raw stream
  * @return {Object}
@@ -138,6 +140,7 @@ function toLogLine(record) {
   for (const [key, value] of Object.entries(fields)) {
     putField(line, snakeCase(key), value);
   }
+  if (level < bunyan.ERROR) delete line.err_stack;
   return line;
 }
 
@@ -248,7 +251,7 @@ function isDevelopment() {
 
 const withoutQuery = (url) => (url || "").split("?")[0];
 
-const requestLineLogger = createComponentLogger("RequestLogger");
+const requestLineLogger = createComponentLogger("request-logger");
 
 /** The healthchecks of the platform: polled every few seconds, never logged. */
 const HEALTHCHECK = /^\/healthz\/(live|ready)\/?$/;
@@ -257,8 +260,8 @@ const HEALTHCHECK = /^\/healthz\/(live|ready)\/?$/;
  * Request logging middleware: the line `http.request` of each request that
  * says something (see `logRequestLine`), never one for the healthchecks. In
  * development it also logs method, URL, query parameters, body, and headers
- * when the request comes in; the URL of a geo route without its query, and
- * that of a tile without its coordinates.
+ * (never IP or user agent) when the request comes in; the URL of a geo route
+ * without its query, and that of a tile without its coordinates.
  */
 function requestLogger(req, res, next) {
   if (isDevelopment()) logInFull(req);
@@ -282,12 +285,15 @@ const UNMATCHED_ROUTE = "unmatched";
  * values (`/api/:tenant`), and the path of the route (`/bookings/:id`).
  * Express sets `req.route` when it hands the request to a route, at a moment
  * `req.baseUrl` still holds the mount path; on `finish` it no longer does.
+ * The tenant the route names in `:tenant` is kept with it.
  *
- * @return {() => string} The template, `unmatched` if no route was found.
+ * @return {() => { httpRoute: string, tenantId?: string }} The template,
+ *   `unmatched` if no route was found, and the tenant of the route.
  */
 function watchRoute(req) {
   let route;
-  let template = UNMATCHED_ROUTE;
+  let httpRoute = UNMATCHED_ROUTE;
+  let tenantId;
   Object.defineProperty(req, "route", {
     configurable: true,
     enumerable: true,
@@ -295,11 +301,12 @@ function watchRoute(req) {
     set: (value) => {
       route = value;
       if (typeof value?.path === "string") {
-        template = mountTemplate(req, value.path) + value.path;
+        httpRoute = mountTemplate(req, value.path) + value.path;
+        tenantId = req.params?.tenant;
       }
     },
   });
-  return () => template;
+  return () => ({ httpRoute, tenantId });
 }
 
 /** `req.baseUrl` with the value of each param of a router named as `:param`. */
@@ -328,7 +335,7 @@ function safeDecode(segment) {
 
 /**
  * The line `http.request` of a request, once its response has finished:
- * method, route template, status and duration. Only where it says something:
+ * method, route template, status, duration and the tenant of the route. Only where it says something:
  * for a writing request (POST, PUT, PATCH, DELETE), a status of 400 and more
  * and a request slower than 2 s. A successful GET writes nothing.
  */
@@ -346,9 +353,10 @@ function logRequestLine(req, res) {
     ) {
       return;
     }
-    const httpRoute = routeOf();
+    const { httpRoute, tenantId } = routeOf();
     const line = {
       logEvent: "http.request",
+      tenantId,
       httpMethod: req.method,
       httpRoute,
       httpStatus: status,
@@ -356,7 +364,6 @@ function logRequestLine(req, res) {
     };
     const err = requestErrors.get(res);
     if (status >= 500) {
-      // `err` becomes err_code, err_message and err_stack.
       line.err = err ?? { code: INTERNAL_ERROR, message: "" };
       requestLineLogger.error(line, `${req.method} ${httpRoute} ${status}`);
       return;
@@ -400,7 +407,6 @@ function failRequestWith(res, err) {
 }
 
 function logInFull(req) {
-  const requestLogger = baseLogger.child({ component: "RequestLogger" });
   const unlogged = UNLOGGED_QUERY.test(withoutQuery(req.originalUrl));
   const tile = TILE_PATH.test(withoutQuery(req.originalUrl));
   const shown = (url) => {
@@ -420,11 +426,9 @@ function logInFull(req) {
     params: tile ? "[REDACTED]" : req.params,
     headers: {
       host: req.headers.host,
-      "user-agent": req.headers["user-agent"],
       "content-type": req.headers["content-type"],
       authorization: req.headers.authorization ? "[PRESENT]" : undefined,
     },
-    ip: req.ip,
     timestamp: new Date().toISOString(),
   };
 
@@ -437,7 +441,7 @@ function logInFull(req) {
     logData.body = sanitizedBody;
   }
 
-  requestLogger.info(logData, `${req.method} ${shown(req.originalUrl)}`);
+  requestLineLogger.info(logData, `${req.method} ${shown(req.originalUrl)}`);
 }
 
 /** How often the heartbeat says the instance is still running. */
@@ -461,7 +465,7 @@ function startHeartbeat() {
   return timer;
 }
 
-const processLogger = createComponentLogger("Process");
+const processLogger = createComponentLogger("process");
 
 /**
  * The listener for `uncaughtException` or `unhandledRejection`: one line on

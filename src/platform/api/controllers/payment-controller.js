@@ -2,6 +2,8 @@ const BookingManager = require("../../../commons/data-managers/booking-manager")
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
+const ApiResponse = require("../../../commons/utilities/api-response");
 const PaymentUtils = require("../../../commons/utilities/payment-utils");
 const AccessService = require("../../../commons/services/access/access-service");
 const { BaseError } = require("../../../errors/BaseError");
@@ -13,11 +15,15 @@ const {
 } = require("../../../commons/services/payment/providers/payment-service");
 const {
   PAYMENT_RESULT,
+  groupIdOf,
   logPaymentNotification,
   logPaymentStart,
+  noBookingOutcome,
+  notificationFailureOf,
+  paymentOf,
 } = require("../../../commons/services/payment/payment-log");
 
-const logger = createComponentLogger("payment-controller.js");
+const logger = createComponentLogger("payment-controller");
 
 class PaymentController {
   /**
@@ -48,7 +54,7 @@ class PaymentController {
     if (!(error instanceof BaseError)) {
       return false;
     }
-    response.status(error.statusCode).json(error.toJSON());
+    ApiResponse.fail(response, error);
     return true;
   }
 
@@ -62,21 +68,11 @@ class PaymentController {
       `Create payment request received for tenant ${tenantId}, bookingIds ${bookingIds}, aggregated ${aggregated}`,
     );
 
-    // One line `payment.start` per booking of this start.
     let bookings = null;
     let groupBookingId = null;
     const logStart = (outcome) =>
       logPaymentStart(
-        {
-          tenantId,
-          paymentProvider: bookings?.[0]?.paymentProvider,
-          bookingIds: bookings
-            ? bookings.map((booking) => booking.id)
-            : Array.isArray(bookingIds)
-              ? bookingIds
-              : [],
-          groupId: groupBookingId,
-        },
+        paymentOf({ tenantId, bookings, bookingIds, groupId: groupBookingId }),
         outcome,
       );
 
@@ -130,6 +126,7 @@ class PaymentController {
         reason: "locker_unavailable",
         err,
       });
+      failRequestWith(response, err);
       response.status(409).send({
         message: "Locker not available anymore.",
         code: 3,
@@ -191,6 +188,7 @@ class PaymentController {
       response.status(200).send({ paymentData: data, bookings });
     } catch (error) {
       logStart({ result: PAYMENT_RESULT.FAILED, reason, err: error });
+      failRequestWith(response, error);
       response.sendStatus(400);
     }
   }
@@ -247,18 +245,13 @@ class PaymentController {
     let current = isAggregated ? bookings : [];
     const logOutcome = async (of, outcome) =>
       logPaymentNotification(
-        {
+        paymentOf({
           tenantId,
-          paymentProvider: of[0]?.paymentProvider,
-          bookingIds: of.map((booking) => booking.id),
+          bookings: of,
           groupId: isAggregated
-            ? await PaymentController._groupIdOf(
-                tenantId,
-                aggregatedBookingIds,
-                of,
-              )
+            ? await groupIdOf(tenantId, aggregatedBookingIds, of)
             : null,
-        },
+        }),
         outcome,
       );
 
@@ -286,12 +279,7 @@ class PaymentController {
           await logOutcome(current, outcome);
         }
         if (bookings.length === 0) {
-          await logOutcome([], {
-            result: PAYMENT_RESULT.REJECTED,
-            reason: aggregatedBookingIds.length
-              ? "booking_not_found"
-              : "missing_parameters",
-          });
+          await logOutcome([], noBookingOutcome(aggregatedBookingIds));
         }
       }
 
@@ -301,11 +289,10 @@ class PaymentController {
         current,
         err instanceof PaymentNotificationRejected
           ? err.outcome
-          : PaymentController._failureOf(
-              err,
+          : notificationFailureOf(
+              PaymentController._paymentErrorOf(err, isAggregated),
               bookings,
               aggregatedBookingIds,
-              isAggregated,
             ),
       );
       // The lifecycle's guard, e.g. a second notification for a booking
@@ -314,45 +301,8 @@ class PaymentController {
       if (PaymentController._answerPaymentError(err, response, isAggregated)) {
         return;
       }
+      failRequestWith(response, err);
       response.sendStatus(400);
-    }
-  }
-
-  /**
-   * The result of a notification that threw: a booking the query names
-   * that is not there, or a failure with the code of the error.
-   */
-  static _failureOf(err, bookings, ids, aggregated) {
-    if (bookings.length === 0) {
-      return {
-        result: PAYMENT_RESULT.REJECTED,
-        reason: ids.length ? "booking_not_found" : "missing_parameters",
-      };
-    }
-    const error = PaymentController._paymentErrorOf(err, aggregated);
-    return {
-      result: PAYMENT_RESULT.FAILED,
-      reason: error instanceof BaseError ? error.code : "internal_error",
-      err: error,
-    };
-  }
-
-  /**
-   * The group of an aggregated payment, for its lines: the group the query
-   * names, else the one its bookings form. Logging never fails the
-   * notification: where the lookup fails, the lines go without a group.
-   */
-  static async _groupIdOf(tenantId, ids, bookings) {
-    const named = ids.find((id) => id.startsWith("G-"));
-    if (named) return named;
-    if (bookings.length === 0) return null;
-    try {
-      return await BookingService.getGroupBookingIdOf(
-        tenantId,
-        bookings.map((booking) => booking.id),
-      );
-    } catch {
-      return null;
     }
   }
 
@@ -424,7 +374,7 @@ class PaymentController {
         response.redirect(302, url);
       }
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.sendStatus(400);
     }
   }
@@ -450,7 +400,7 @@ class PaymentController {
       const statusCode = result.success ? 200 : 503;
       response.status(statusCode).send(result);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send({
         success: false,
         message: error.message,

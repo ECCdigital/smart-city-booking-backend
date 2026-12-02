@@ -211,7 +211,7 @@ class CardAuthService {
 
     await UserService.singUpUser(user, nextUrl, verifyUrl);
 
-    logger.info(`Card registration (new user): user=${user.id}, app=${appId}`);
+    logger.info(`Card registration (new user): app=${appId}`);
 
     return { status: "registered", userId: user.id };
   }
@@ -288,7 +288,7 @@ class CardAuthService {
     user.releaseHook(hookId);
     await UserManager.updateUser(user);
 
-    logger.info(`Card linked to existing user: ${user.id}`);
+    logger.info("Card linked to an existing user");
 
     return { user };
   }

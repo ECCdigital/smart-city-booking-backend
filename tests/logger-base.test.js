@@ -171,6 +171,17 @@ describe("logger base", function () {
       expect(line).not.to.have.property("err");
     });
 
+    it("leaves err_stack out of a line below error", function () {
+      serviceLogger.warn({ err: longError() }, "Booking effect recorded");
+      serviceLogger.info({ err: longError() }, "Booking effect recorded");
+
+      expect(log.lines).to.have.length(2);
+      for (const line of log.lines) {
+        expect(line).to.include({ err_code: "internal_error" });
+        expect(line).not.to.have.property("err_stack");
+      }
+    });
+
     it("takes the code of an error class into err_code", function () {
       serviceLogger.warn({ err: new NotFoundError("booking_not_found") }, "x");
 
@@ -243,6 +254,45 @@ describe("logger base", function () {
         return entry.name.endsWith(".js") ? [full] : [];
       });
     }
+
+    /**
+     * The text of every call of a logger under `src/`, from `logger.info(`
+     * to its closing parenthesis, with the place it stands.
+     */
+    function loggerCalls() {
+      const CALL = /\b\w*[lL]ogger\.(trace|debug|info|warn|error|fatal)\(/g;
+      return sourceFiles().flatMap((file) => {
+        const text = fs.readFileSync(file, "utf8");
+        return [...text.matchAll(CALL)].map((match) => {
+          let depth = 0;
+          let end = match.index + match[0].length - 1;
+          do {
+            if (text[end] === "(") depth++;
+            if (text[end] === ")") depth--;
+            end++;
+          } while (depth > 0 && end < text.length);
+          const line = text.slice(0, match.index).split("\n").length;
+          return {
+            at: `${path.relative(path.join(__dirname, ".."), file)}:${line}`,
+            call: text.slice(match.index, end),
+          };
+        });
+      });
+    }
+
+    it("names no person in plain text: no user id or mail address in any call", function () {
+      // A user id is the person's mail address. `personHash(…)` is the one
+      // way to name them; `mailTo` the one address (`mail.send`).
+      const PERSON =
+        /\$\{[^}]*\b(user|principal)\??\.(id|mail)\b[^}]*\}|\$\{[^}]*\b(userId|targetUserId|mail|email|address)\b[^}]*\}|\b(userId|mail|email|address)\s*[:,}]/;
+      const named = loggerCalls()
+        .filter(({ call }) =>
+          PERSON.test(call.replace(/personHash\([^)]*\)/g, "")),
+        )
+        .map(({ at }) => at);
+
+      expect(named).to.deep.equal([]);
+    });
 
     it("is the only bunyan logger under src", function () {
       const own = path.join(__dirname, "../src/middleware/logger.js");

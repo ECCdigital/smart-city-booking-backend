@@ -28,7 +28,7 @@ const {
   isImportPending,
 } = require("../../../commons/services/media/media-import-status");
 
-const logger = createComponentLogger("file-controller.js");
+const logger = createComponentLogger("file-controller");
 
 /**
  * The permanent resolver of legacy file addresses (§4.10 of the media spec).

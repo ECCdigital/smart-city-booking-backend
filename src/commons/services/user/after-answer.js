@@ -1,6 +1,6 @@
 const createComponentLogger = require("../../../middleware/logger");
 
-const logger = createComponentLogger("after-answer.js");
+const logger = createComponentLogger("after-answer");
 
 /** The work under way; `whenIdle` lets a test wait for it. */
 const inFlight = new Set();

@@ -34,13 +34,14 @@ const {
   logPaymentStart,
 } = require("../../../../commons/services/payment/payment-log");
 const {
-  checkoutPersonOf,
+  checkoutContext,
   logCheckoutRefused,
   logCheckoutValidate,
 } = require("../../../../commons/services/checkout/checkout-log");
 const createComponentLogger = require("../../../../middleware/logger");
+const { failRequestWith } = require("../../../../middleware/logger");
 
-const logger = createComponentLogger("checkout-controller.v2.js");
+const logger = createComponentLogger("checkout-controller-v2");
 
 class CheckoutControllerV2 {
   /**
@@ -72,12 +73,12 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
-    const validation = {
+    const validation = checkoutContext({
       tenantId,
       checkoutId,
       bookableId,
-      ...checkoutPersonOf({ user }),
-    };
+      user,
+    });
 
     if (!bookableId || !amount) {
       logCheckoutValidate(validation, CHECKOUT_REASONS.MISSING_PARAMETERS);
@@ -201,13 +202,14 @@ class CheckoutControllerV2 {
     } catch (err) {
       // The checkout wrote its line; what failed before it, writes it here.
       logCheckoutRefused(
-        {
+        checkoutContext({
           tenantId,
           simulate,
           checkoutId: req.body.checkoutId,
           bookableId: req.body.bookableItems?.[0]?.bookableId,
-          ...checkoutPersonOf({ user, mail: req.body.mail }),
-        },
+          user,
+          mail: req.body.mail,
+        }),
         err,
       );
       return CheckoutControllerV2._respondWithError(res, err, {
@@ -266,14 +268,14 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
-    const validation = {
+    const validation = checkoutContext({
       tenantId,
       checkoutId,
       bookableId: Array.isArray(rawBookableItems)
         ? rawBookableItems[0]?.bookableId
         : undefined,
-      ...checkoutPersonOf({ user }),
-    };
+      user,
+    });
 
     const resolved = await CheckoutControllerV2._resolveGroupCheckoutRequest({
       scope: scopeOf(req),
@@ -401,15 +403,16 @@ class CheckoutControllerV2 {
       customerUploadTargets,
     } = req.body;
 
-    const checkout = {
+    const checkout = checkoutContext({
       tenantId,
       simulate,
       checkoutId: requestCheckoutId,
       bookableId: Array.isArray(rawBookableItems)
         ? rawBookableItems[0]?.bookableId
         : undefined,
-      ...checkoutPersonOf({ user, mail }),
-    };
+      user,
+      mail,
+    });
 
     let groupBooking;
     try {
@@ -578,14 +581,15 @@ class CheckoutControllerV2 {
           }).toJSON(),
         );
       }
-      return CheckoutControllerV2._respondWithError(res, err, {
-        logMessage: "checkoutPermissions: failed",
-        context: {
-          tenantId: req.params.tenant,
-          userId: req.user?.id,
-          bookableId: req.params.id,
-        },
-      });
+      // A permission check that could not be made answers 200 like a
+      // refusal, so its request line names nothing: the error stands here.
+      if (!(err instanceof BaseError)) {
+        logger.error(
+          { err, tenantId: req.params.tenant, bookableId: req.params.id },
+          "Checkout permissions could not be checked",
+        );
+      }
+      return CheckoutControllerV2._respondWithError(res, err);
     }
   }
 
@@ -1028,26 +1032,15 @@ class CheckoutControllerV2 {
    * one exception is the completion (`loginRefusalAs401`, single and
    * group): it refuses a customer who is not signed in to an offer behind
    * a login with 401 (ECCdigital/tickets#123), so a client offers the
-   * sign-in; the pre-check answers the same reason with 200.
+   * sign-in; the pre-check answers the same reason with 200. The error goes
+   * to the request line, which names it from 400 up.
    */
-  static _respondWithError(
-    res,
-    err,
-    { logMessage, context = {}, loginRefusalAs401 = false } = {},
-  ) {
+  static _respondWithError(res, err, { loginRefusalAs401 = false } = {}) {
     const normalized = CheckoutControllerV2._toCheckoutError(err);
     const reason = normalized?.reason || CHECKOUT_REASONS.UNKNOWN;
     const checkType = normalized?.checkType || null;
     const params = normalized?.params || {};
-
-    // The checkout and the payment write their own lines; only a caller
-    // that names a message asks for one here.
-    if (logMessage) {
-      logger.error(
-        { err: normalized, reason, checkType, params, ...context },
-        logMessage,
-      );
-    }
+    failRequestWith(res, normalized);
 
     const status =
       loginRefusalAs401 && reason === CHECKOUT_REASONS.LOGIN_REQUIRED

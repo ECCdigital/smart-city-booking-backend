@@ -4,6 +4,7 @@ const TenantManager = require("../../../data-managers/tenant-manager");
 const issuance = require("../../documents/document-issuance");
 const mailService = require("../../../mail-service");
 const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 const { DOMAIN } = require("../../authorization/reach");
 
 const logger = createComponentLogger("invoice-payment-service");
@@ -96,7 +97,10 @@ class InvoicePaymentService extends PaymentService {
    * notification to process.
    */
   async paymentNotification() {
-    return { result: "skipped", reason: "no_provider_notification" };
+    return {
+      result: PAYMENT_RESULT.SKIPPED,
+      reason: "no_provider_notification",
+    };
   }
 
   /** The group of an aggregated payment, looked up where it was not named. */

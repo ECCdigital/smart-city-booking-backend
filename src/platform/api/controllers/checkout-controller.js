@@ -2,7 +2,7 @@ const {
   ItemCheckoutService,
   CheckoutPermissions,
 } = require("../../../commons/services/checkout/item-checkout-service");
-const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const { BaseError } = require("../../../errors/BaseError");
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
@@ -20,11 +20,11 @@ const {
   CHECKOUT_REASONS,
 } = require("../../../commons/services/checkout/checkout-reasons");
 const {
-  checkoutPersonOf,
+  checkoutContext,
+  checkoutErrorOf,
   logCheckoutRefused,
   logCheckoutValidate,
 } = require("../../../commons/services/checkout/checkout-log");
-const logger = createComponentLogger("checkout-controller.js");
 
 /** The refusals of the customer uploads of a checkout. */
 const CUSTOMER_UPLOAD_REFUSALS = [
@@ -82,15 +82,19 @@ class CheckoutController {
       user?.id,
       tenantId,
     );
-    const validation = {
+    const validation = checkoutContext({
       tenantId,
       checkoutId,
       bookableId,
-      ...checkoutPersonOf({ user }),
-    };
+      user,
+    });
 
     if (!bookableId || !amount) {
       logCheckoutValidate(validation, CHECKOUT_REASONS.MISSING_PARAMETERS);
+      failRequestWith(
+        response,
+        checkoutErrorOf(CHECKOUT_REASONS.MISSING_PARAMETERS),
+      );
       return response.status(400).send("Missing parameters");
     }
 
@@ -133,6 +137,7 @@ class CheckoutController {
       return response.status(200).json(payload);
     } catch (err) {
       logCheckoutValidate(validation, err);
+      failRequestWith(response, checkoutErrorOf(err));
       return response.status(statusOf(err)).json({
         error: err.message,
         checkoutId,
@@ -173,6 +178,7 @@ class CheckoutController {
       );
     } catch (err) {
       // The checkout wrote its line.
+      failRequestWith(response, checkoutErrorOf(err));
       response.status(statusOf(err)).send(bodyOf(err));
     }
   }
@@ -193,16 +199,18 @@ class CheckoutController {
       user?.id,
       tenantId,
     );
-    const checkout = {
+    const checkout = checkoutContext({
       tenantId,
       checkoutId,
       simulate,
       bookableId: bookableItem?.id,
-      ...checkoutPersonOf({ user, mail: req.body.contactData?.mail }),
-    };
+      user,
+      mail: req.body.contactData?.mail,
+    });
     /** A refusal before the checkout, logged as the checkout would. */
     const refuse = (status, text, reasonOrErr) => {
       logCheckoutRefused(checkout, reasonOrErr);
+      failRequestWith(res, checkoutErrorOf(reasonOrErr));
       return res.status(status).send(text);
     };
 
@@ -294,6 +302,7 @@ class CheckoutController {
       return res.status(200).json(groupBooking);
     } catch (err) {
       // The checkout wrote its line.
+      failRequestWith(res, checkoutErrorOf(err));
       return res.status(statusOf(err)).send(bodyOf(err));
     }
   }
@@ -336,9 +345,10 @@ class CheckoutController {
       return response.status(200).send("OK");
     } catch (err) {
       if (err instanceof BaseError) {
+        failRequestWith(response, err);
         return response.status(err.statusCode).send(err.message);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Internal server error");
     }
   }

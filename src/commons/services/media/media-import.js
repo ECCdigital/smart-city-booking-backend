@@ -25,7 +25,7 @@ const {
 } = require("./legacy-path");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("media-import.js");
+const logger = createComponentLogger("media-import");
 
 /**
  * Lists one tree of the legacy storage. A tree that was never created is not a

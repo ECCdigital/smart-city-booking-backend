@@ -33,7 +33,7 @@ const {
 const { NotFoundError } = require("../../errors/BaseError");
 const createComponentLogger = require("../../middleware/logger");
 
-const logger = createComponentLogger("calendar-service-v2.js");
+const logger = createComponentLogger("calendar-service-v2");
 
 class CalendarServiceV2 {
   /**

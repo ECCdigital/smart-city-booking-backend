@@ -36,7 +36,7 @@ Handlebars.registerPartial(
 `,
 );
 
-const logger = createComponentLogger("mail-service.js");
+const logger = createComponentLogger("mail-service");
 
 const TRANSPORTER_MAX_AGE = 30 * 60 * 1000;
 const MAX_TEMPLATE_CACHE_SIZE = 100;

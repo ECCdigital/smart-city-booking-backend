@@ -138,7 +138,7 @@ const UUID_RE =
 // in-flight requests never run into a token that just became invalid.
 const TOKEN_REFRESH_SKEW_MS = 60000;
 
-const logger = createComponentLogger("salto-ks-api-client.js");
+const logger = createComponentLogger("salto-ks-api-client");
 
 /**
  * Client for the Salto KS Connect API.

@@ -32,7 +32,7 @@ const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
 
-const logger = createComponentLogger("group-booking-controller.js");
+const logger = createComponentLogger("group-booking-controller");
 
 /** The fields `PUT /group-bookings/:id` writes: the comment alone. */
 const UPDATABLE_FIELDS = ["internalComments"];
@@ -56,6 +56,7 @@ class GroupBookingController {
 
       res.status(200).send(groupBookings);
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -86,6 +87,7 @@ class GroupBookingController {
       );
       res.status(200).send(groupBooking);
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -117,6 +119,7 @@ class GroupBookingController {
       );
       res.status(200).send(groupBooking);
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -160,10 +163,7 @@ class GroupBookingController {
 
       return res.status(200).send(updatedGroupBooking);
     } catch (error) {
-      logger.error(
-        { tenantId: tenantId, error: error.message },
-        "Error updating group booking",
-      );
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -327,7 +327,7 @@ class GroupBookingController {
       );
       return res.status(200).send(preview);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(res, error);
       return res
         .status(error.statusCode || 500)
         .send(error.message || "Could not calculate cancellation refund");
@@ -352,6 +352,7 @@ class GroupBookingController {
         try {
           CancellationRefundService.validateRefundPercentage(refundPercentage);
         } catch (error) {
+          failRequestWith(res, error);
           return res.status(400).send(error.code);
         }
       }
@@ -529,6 +530,7 @@ class GroupBookingController {
         errors: [],
       });
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -605,6 +607,7 @@ class GroupBookingController {
         errors: [],
       });
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }

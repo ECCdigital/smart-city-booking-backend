@@ -7,7 +7,7 @@ const {
 } = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 const { logTokenRefusal } = require("../../../middleware/auth-middleware");
-const { logSignin } = require("../signin-log");
+const { SIGNIN_RESULT, logSignin } = require("../signin-log");
 const SsoService = require("../../../commons/services/sso/sso-service");
 const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
@@ -24,7 +24,7 @@ const CardAuthService = require("../../../commons/services/card-auth/card-auth-s
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 
-const logger = createComponentLogger("authentication-controller.js");
+const logger = createComponentLogger("authentication-controller");
 
 /**
  * Writes the refusal of an account request (`account.*`) with its code in
@@ -122,7 +122,11 @@ function cardRefusal(error) {
  */
 function logSigninFailure(method, error, refusalOf, response) {
   if (typeof error?.status === "number" && error.status < 500) {
-    logSignin({ method, result: "rejected", reason: refusalOf(error) });
+    logSignin({
+      method,
+      result: SIGNIN_RESULT.REJECTED,
+      reason: refusalOf(error),
+    });
   } else {
     failRequestWith(response, error);
   }
@@ -151,7 +155,11 @@ class AuthenticationController {
         context,
       );
 
-      logSignin({ method: "password", result: "ok", address: user.id });
+      logSignin({
+        method: "password",
+        result: SIGNIN_RESULT.OK,
+        address: user.id,
+      });
       response.status(200).json({
         user: requestedUser,
         permissions,
@@ -177,7 +185,7 @@ class AuthenticationController {
 
       const user = await SsoService.handleLogin(token);
 
-      logSignin({ method: "sso", result: "ok", address: user.id });
+      logSignin({ method: "sso", result: SIGNIN_RESULT.OK, address: user.id });
 
       response.status(200).json({
         success: true,
@@ -191,6 +199,7 @@ class AuthenticationController {
         error.status === 404
           ? "User not found. Registration required."
           : error.message || "SSO authentication failed";
+      failRequestWith(response, error);
       response.status(error.status || 401).json({
         success: false,
         message,
@@ -218,7 +227,7 @@ class AuthenticationController {
         authType: "keycloak",
       });
     } catch (error) {
-      logger.error("SSO verify failed:", error.message);
+      failRequestWith(response, error);
       response.status(error.status || 401).json({
         success: false,
         message: error.message || "Token verification failed",
@@ -408,6 +417,7 @@ class AuthenticationController {
       response.sendStatus(201);
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
+      failRequestWith(response, error);
       response.status(error.status).send(error.message);
     }
   }
@@ -461,7 +471,8 @@ class AuthenticationController {
       const requestedUser = await UserManager.getUser(user.id, false);
 
       response.status(200).send({ user: requestedUser, permissions });
-    } catch {
+    } catch (error) {
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -532,6 +543,7 @@ class AuthenticationController {
       return response.status(200).send("Password reset successfully");
     } catch (error) {
       logRefusedOrFail(response, RESET_CONFIRM, error, id);
+      failRequestWith(response, error);
       return response
         .status(error.status || 500)
         .send(error.message || "Password reset failed");
@@ -641,6 +653,7 @@ class AuthenticationController {
       });
     } catch (error) {
       logRefusedOrFail(response, VERIFY_CONFIRM, error, id);
+      failRequestWith(response, error);
       return response
         .status(error.status || 500)
         .send(error.message || "Email verification failed");
@@ -652,7 +665,7 @@ class AuthenticationController {
       const methods = await CardAuthService.getAvailableCardAuthMethods();
       response.status(200).json({ methods });
     } catch (error) {
-      logger.error("Failed to get card auth methods", error);
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -690,7 +703,7 @@ class AuthenticationController {
       const accessToken = await JwtHelper.generateToken(user, context);
       const refreshToken = await JwtHelper.generateRefreshToken(user, context);
 
-      logSignin({ method: "card", result: "ok", address: user.id });
+      logSignin({ method: "card", result: SIGNIN_RESULT.OK, address: user.id });
 
       return response.status(200).json({
         requiresRegistration: false,
@@ -703,6 +716,7 @@ class AuthenticationController {
       });
     } catch (error) {
       logSigninFailure("card", error, cardRefusal, response);
+      failRequestWith(response, error);
       response.status(error.status || 500).json({
         message: error.message || "Card authentication failed",
         reason: error.reason || undefined,
@@ -765,7 +779,7 @@ class AuthenticationController {
       });
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
-      logger.error("Card signup failed:", error);
+      failRequestWith(response, error);
       response.status(error.status || 500).json({
         message: error.message || "Card registration failed",
         reason: error.reason || undefined,
@@ -786,7 +800,7 @@ class AuthenticationController {
         `${process.env.FRONTEND_URL}/auth/card/link-success`,
       );
     } catch (error) {
-      logger.error("Card link confirmation failed:", error);
+      logger.error({ err: error }, "Card link confirmation failed");
       return response.redirect(
         `${process.env.FRONTEND_URL}/auth/card/link-failed?reason=${encodeURIComponent(
           error.reason || error.message || "unknown",
@@ -806,7 +820,7 @@ class AuthenticationController {
 
       return response.status(200).json({ success: true });
     } catch (error) {
-      logger.error("Card link confirmation failed:", error);
+      failRequestWith(response, error);
       return response.status(error.status || 500).json({
         message: "Card link confirmation failed",
         reason: error.reason || error.message || "unknown",

@@ -2,7 +2,7 @@ const { createClient } = require("webdav");
 const createComponentLogger = require("../../middleware/logger");
 const { posix } = require("node:path");
 
-const logger = createComponentLogger("file-manager.js");
+const logger = createComponentLogger("file-manager");
 
 /**
  * Custom error class for Nextcloud-related errors

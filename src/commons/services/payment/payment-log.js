@@ -10,6 +10,7 @@
 
 const createComponentLogger = require("../../../middleware/logger");
 const { BaseError } = require("../../../errors/BaseError");
+const BookingService = require("../checkout/booking-service");
 
 const logger = createComponentLogger("payment");
 
@@ -98,4 +99,86 @@ function logPaymentNotification(payment, outcome) {
   write("payment.notification", payment, outcome);
 }
 
-module.exports = { PAYMENT_RESULT, logPaymentStart, logPaymentNotification };
+/**
+ * The payment a line names: the provider of its first booking, the
+ * bookings found - else the ids asked for - and the group where there is
+ * one.
+ *
+ * @param {{ tenantId: string, bookings?: Object[]|null, bookingIds?: string[], groupId?: string|null }} params
+ * @returns {{ tenantId: string, paymentProvider?: string, bookingIds: string[], groupId?: string|null }}
+ */
+function paymentOf({ tenantId, bookings, bookingIds, groupId }) {
+  let ids = [];
+  if (bookings) ids = bookings.map((booking) => booking.id);
+  else if (Array.isArray(bookingIds)) ids = bookingIds;
+  return {
+    tenantId,
+    paymentProvider: bookings?.[0]?.paymentProvider,
+    bookingIds: ids,
+    groupId,
+  };
+}
+
+/**
+ * The outcome of a notification about no booking: `booking_not_found`
+ * where the query names one, `missing_parameters` where it names none.
+ *
+ * @param {string[]} ids The booking ids the query names
+ */
+function noBookingOutcome(ids) {
+  return {
+    result: PAYMENT_RESULT.REJECTED,
+    reason: ids.length ? "booking_not_found" : "missing_parameters",
+  };
+}
+
+/**
+ * The outcome of a notification that threw: a notification about no
+ * booking, or a failure with the code of the error.
+ *
+ * @param {Error} error What it threw, as the answer names it
+ * @param {Object[]} bookings The bookings found
+ * @param {string[]} ids The booking ids the query names
+ */
+function notificationFailureOf(error, bookings, ids) {
+  if (bookings.length === 0) return noBookingOutcome(ids);
+  return {
+    result: PAYMENT_RESULT.FAILED,
+    reason: error instanceof BaseError ? error.code : "internal_error",
+    err: error,
+  };
+}
+
+/**
+ * The group of an aggregated payment, for its lines: the group the query
+ * names, else the one its bookings form. Logging never fails the
+ * notification: where the lookup fails, the lines go without a group.
+ *
+ * @param {string} tenantId
+ * @param {string[]} ids The ids the query names, a group's among them
+ * @param {Object[]} bookings The bookings of the notification
+ * @returns {Promise<string|null>}
+ */
+async function groupIdOf(tenantId, ids, bookings) {
+  const named = ids.find((id) => id.startsWith("G-"));
+  if (named) return named;
+  if (bookings.length === 0) return null;
+  try {
+    return await BookingService.getGroupBookingIdOf(
+      tenantId,
+      bookings.map((booking) => booking.id),
+    );
+  } catch {
+    return null;
+  }
+}
+
+module.exports = {
+  PAYMENT_RESULT,
+  groupIdOf,
+  logPaymentNotification,
+  logPaymentStart,
+  noBookingOutcome,
+  notificationFailureOf,
+  paymentOf,
+};

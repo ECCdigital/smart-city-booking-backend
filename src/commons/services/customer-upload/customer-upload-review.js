@@ -35,7 +35,7 @@ const REQUESTABLE_STATES = new Set([
   FIELD_STATE.OVERDUE,
 ]);
 
-const logger = createComponentLogger("customer-upload-review.js");
+const logger = createComponentLogger("customer-upload-review");
 
 const R = CUSTOMER_UPLOAD_REASONS;
 

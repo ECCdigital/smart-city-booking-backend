@@ -44,7 +44,7 @@ const { prepareMailAttachments } = require("./mail-attachments");
 const { render, renderShellNotice } = require("./render");
 const { DOMAIN } = require("../services/authorization/reach");
 
-const logger = createComponentLogger("mail-compose.js");
+const logger = createComponentLogger("mail-compose");
 
 function unique(values) {
   return [...new Set(values.filter((value) => value != null))];

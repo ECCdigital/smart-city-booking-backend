@@ -5,7 +5,7 @@ const {
   StorageNotFoundError,
 } = require("../../../errors/StorageError");
 
-const logger = createComponentLogger("storage-provider.js");
+const logger = createComponentLogger("storage-provider");
 
 /**
  * The storage provider contract — exactly seven operations, deliberately no

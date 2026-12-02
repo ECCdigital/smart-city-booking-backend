@@ -6,6 +6,7 @@ const axios = require("axios");
 const qs = require("qs");
 const crypto = require("crypto");
 const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 const { DOMAIN } = require("../../authorization/reach");
 
 const logger = createComponentLogger("pm-payment-service");
@@ -215,14 +216,20 @@ class PmPaymentService extends PaymentService {
             "OTHER",
         });
 
-        return { result: "ok", providerStatus: response.data?.status };
+        return {
+          result: PAYMENT_RESULT.OK,
+          providerStatus: response.data?.status,
+        };
       } else {
         // TODO: remove booking?
         logger.debug(
           { providerStatus: response.data?.status },
           "pmPayment status API: not paid",
         );
-        return { result: "not_paid", providerStatus: response.data?.status };
+        return {
+          result: PAYMENT_RESULT.NOT_PAID,
+          providerStatus: response.data?.status,
+        };
       }
     } catch (error) {
       // Without the transaction the status API has nothing to answer.

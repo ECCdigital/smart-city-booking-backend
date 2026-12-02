@@ -14,7 +14,7 @@ const request = require("supertest");
 const sinon = require("sinon");
 const axios = require("axios");
 
-const { requestContext } = require("../src/middleware/logger");
+const { requestContext, requestLogger } = require("../src/middleware/logger");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
 const TenantModel = require("../src/commons/data-managers/models/tenantModel");
@@ -72,6 +72,7 @@ function booking(id, paymentProvider, overrides = {}) {
 function app() {
   const a = express();
   a.use(requestContext);
+  a.use(requestLogger);
   a.use(express.urlencoded({ extended: true }));
   a.use(express.json());
   a.use(
@@ -620,6 +621,36 @@ describe("payment events in the log", function () {
         },
       ]);
       expect(paymentLines()[0]).to.include({ err_code: "invalid_transition" });
+    });
+
+    it("an aborted pay names set_booking_payed_failed in the one error line, the request line", async function () {
+      const {
+        LifecycleError,
+      } = require("../src/commons/services/booking-lifecycle");
+      bookings.set("B-1", booking("B-1", "giroCockpit"));
+      bookingLifecycle.pay.rejects(
+        new LifecycleError(
+          "pay",
+          { adapter: "store", op: "save" },
+          {},
+          new Error("write refused"),
+        ),
+      );
+
+      const res = await request(app())
+        .get(`/api/${TENANT}/payments/notify`)
+        .query({ ids: "B-1", ...giroNotification("B-1", "4000") })
+        .expect(500);
+
+      expect(res.body.code).to.equal("set_booking_payed_failed");
+      const errorLines = log.lines.filter((line) => line.level >= 50);
+      expect(errorLines).to.have.length(1);
+      expect(errorLines[0]).to.include({
+        log_event: "http.request",
+        http_status: 500,
+        tenant_id: TENANT,
+        err_code: "set_booking_payed_failed",
+      });
     });
   });
 

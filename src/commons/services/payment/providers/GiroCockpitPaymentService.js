@@ -6,6 +6,7 @@ const axios = require("axios");
 const qs = require("qs");
 const crypto = require("crypto");
 const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 const { DOMAIN } = require("../../authorization/reach");
 
 const logger = createComponentLogger("giro-cockpit-payment-service");
@@ -269,10 +270,13 @@ class GiroCockpitPaymentService extends PaymentService {
           paymentMethod: paymentMapping[gcPaymethod] || "OTHER",
         });
 
-        return { result: "ok", providerStatus: gcResultPayment };
+        return { result: PAYMENT_RESULT.OK, providerStatus: gcResultPayment };
       } else {
         // TODO: remove booking?
-        return { result: "not_paid", providerStatus: gcResultPayment };
+        return {
+          result: PAYMENT_RESULT.NOT_PAID,
+          providerStatus: gcResultPayment,
+        };
       }
     } catch (error) {
       throw error;

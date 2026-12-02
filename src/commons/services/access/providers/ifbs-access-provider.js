@@ -21,7 +21,7 @@ const APP_TYPE = "access";
 // How long iFBS keeps a box after `getBox` before it releases it again.
 const HOLD_TTL_MS = 2 * 60 * 1000;
 
-const logger = createComponentLogger("ifbs-access-provider.js");
+const logger = createComponentLogger("ifbs-access-provider");
 
 /**
  * iFBS bike boxes: an access point is a location, and iFBS chooses the box

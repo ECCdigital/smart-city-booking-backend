@@ -6,7 +6,7 @@ const {
 } = require("../media/booking-documents");
 const createComponentLogger = require("../../../middleware/logger");
 
-const logger = createComponentLogger("cancellation-service.js");
+const logger = createComponentLogger("cancellation-service");
 
 /**
  * The cancellation document: rendered for the issuance

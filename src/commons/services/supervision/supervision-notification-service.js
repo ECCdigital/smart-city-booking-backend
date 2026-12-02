@@ -8,7 +8,7 @@ const {
   NOTIFICATION_STATUS,
 } = require("./supervision-constants");
 
-const logger = createComponentLogger("supervision-notification-service.js");
+const logger = createComponentLogger("supervision-notification-service");
 
 /**
  * How long a dispatch holds its row. The transport gives up after three

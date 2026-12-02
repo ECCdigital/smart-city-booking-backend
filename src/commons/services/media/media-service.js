@@ -36,7 +36,7 @@ const {
   encryptUpload,
 } = require("../customer-upload/customer-upload-crypto");
 
-const logger = createComponentLogger("media-service.js");
+const logger = createComponentLogger("media-service");
 
 /**
  * Reduces a file name to something a `Content-Disposition` header can carry

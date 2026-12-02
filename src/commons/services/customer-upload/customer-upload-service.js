@@ -49,7 +49,7 @@ const {
   verifyCustomerUploadLink,
 } = require("./customer-upload-link");
 
-const logger = createComponentLogger("customer-upload-service.js");
+const logger = createComponentLogger("customer-upload-service");
 
 const MEGABYTE = 1024 * 1024;
 

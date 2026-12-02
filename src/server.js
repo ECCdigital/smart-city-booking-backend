@@ -52,7 +52,7 @@ applySharpConcurrency();
 
 const dbm = DatabaseManager.getInstance();
 
-const logger = createComponentLogger("server.js");
+const logger = createComponentLogger("server");
 
 const app = express();
 

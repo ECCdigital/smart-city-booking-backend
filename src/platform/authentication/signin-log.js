@@ -1,7 +1,10 @@
 const createComponentLogger = require("../../middleware/logger");
 const { personHash } = require("../../middleware/log-hash");
 
-const logger = createComponentLogger("signin-log.js");
+const logger = createComponentLogger("signin-log");
+
+/** The results of a sign-in. */
+const SIGNIN_RESULT = Object.freeze({ OK: "ok", REJECTED: "rejected" });
 
 /**
  * Writes the line `auth.signin` of one sign-in (ECCdigital/tickets#1425): its
@@ -26,8 +29,8 @@ function logSignin({ method, result, reason, address }) {
       reason,
       userHash: personHash(address),
     },
-    result === "ok" ? "Signed in" : "Sign-in refused",
+    result === SIGNIN_RESULT.OK ? "Signed in" : "Sign-in refused",
   );
 }
 
-module.exports = { logSignin };
+module.exports = { SIGNIN_RESULT, logSignin };

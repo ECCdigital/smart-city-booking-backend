@@ -2,7 +2,7 @@ const createComponentLogger = require("../../../middleware/logger");
 
 const MediaManager = require("../../data-managers/media-manager");
 
-const logger = createComponentLogger("media-import-status.js");
+const logger = createComponentLogger("media-import-status");
 
 /**
  * Whether the media import has run on this installation (§4.10 of the media
