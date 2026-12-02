@@ -205,6 +205,7 @@ class CheckoutControllerV2 {
           tenantId,
           simulate,
           checkoutId: req.body.checkoutId,
+          bookableId: req.body.bookableItems?.[0]?.bookableId,
           ...checkoutPersonOf({ user, mail: req.body.mail }),
         },
         err,
