@@ -42,8 +42,9 @@ const INTERNAL_ERROR = "internal_error";
 /**
  * The one serializer for `err`: its code (`internal_error` where the error
  * has none, a library error by its class from `LibraryErrors`), its message
- * cut to 500 characters and its stack on one line, frames parted by ` | `. Nothing else of the error: provider errors carry
- * their whole request, auth header included.
+ * cut to 500 characters and its stack on one line, frames parted by ` | `
+ * (kept by `toLogLine` only from error up). Nothing else of the error:
+ * provider errors carry their whole request, auth header included.
  */
 function errFields(error) {
   const err = asLoggableError(error);
@@ -118,7 +119,8 @@ function putField(line, field, value, seen = new WeakSet()) {
  * Turns a bunyan record into the line of the field schema
  * (ECCdigital/tickets#1419): one flat JSON object, field names in snake_case,
  * no value over more than one line. Every line carries `level`, `log_event`,
- * `msg`, `version` and, within a request, its `request_id`.
+ * `msg`, `version` and, within a request, its `request_id`; `err_stack` only
+ * a line on error or fatal.
  *
  * @param {Object} record The record bunyan hands a raw stream
  * @return {Object}
@@ -138,6 +140,7 @@ function toLogLine(record) {
   for (const [key, value] of Object.entries(fields)) {
     putField(line, snakeCase(key), value);
   }
+  if (level < bunyan.ERROR) delete line.err_stack;
   return line;
 }
 

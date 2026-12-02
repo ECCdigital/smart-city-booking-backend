@@ -171,6 +171,17 @@ describe("logger base", function () {
       expect(line).not.to.have.property("err");
     });
 
+    it("leaves err_stack out of a line below error", function () {
+      serviceLogger.warn({ err: longError() }, "Booking effect recorded");
+      serviceLogger.info({ err: longError() }, "Booking effect recorded");
+
+      expect(log.lines).to.have.length(2);
+      for (const line of log.lines) {
+        expect(line).to.include({ err_code: "internal_error" });
+        expect(line).not.to.have.property("err_stack");
+      }
+    });
+
     it("takes the code of an error class into err_code", function () {
       serviceLogger.warn({ err: new NotFoundError("booking_not_found") }, "x");
 
