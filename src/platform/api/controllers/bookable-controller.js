@@ -6,6 +6,8 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const { Bookable } = require("../../../commons/entities/bookable/bookable");
 const { v4: uuidv4 } = require("uuid");
 const AccessPointManager = require("../../../commons/data-managers/access-point-manager");
+const MembershipManager = require("../../../commons/data-managers/membership-manager");
+const { userIdsMatch } = require("../../../commons/utilities/user-id-utils");
 const { ValidationError } = require("../../../errors/ValidationError");
 const { BaseError, BadRequestError } = require("../../../errors/BaseError");
 const { answerMetaValues } = require("./meta-values-answer");
@@ -299,7 +301,8 @@ class BookableController {
    * If an error occurs during the process, it logs the error and sends a 500 status code with an error message.
    *
    * The route carries the create marker (`POST /:tenant/bookables`); the
-   * picker right of the media references is its second question.
+   * picker right of the media references is its second question, the right
+   * to name the owner (`_ownerOnCreate`) its third.
    *
    * @param {Object} request - The HTTP request object, containing the parameters and body.
    * @param {Object} response - The HTTP response object, used to send the response back to the client.
@@ -308,13 +311,12 @@ class BookableController {
   static async createBookable(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const bookable = new Bookable(request.body);
       bookable.id = uuidv4();
       // The rights were asked of the tenant of the route, not of the body.
       bookable.tenantId = tenant;
-      bookable.ownerUserId = user.id;
+      bookable.ownerUserId = await BookableController._ownerOnCreate(request);
       // The review is the review service's alone (supervision spec §3).
       bookable.review = emptyReview();
       bookable.isListedInCatalog = settledCatalogSwitch(request.body);
@@ -357,6 +359,58 @@ class BookableController {
       }
       response.status(500).send("Could not create bookable");
     }
+  }
+
+  /**
+   * The owner of a bookable that is being created: the caller, unless the
+   * body names another account and both hold:
+   *
+   *   - the caller could hand the bookable on with a second request anyway:
+   *     `bookable.update` with the reach `any`, the route's second decision
+   *     (`also: ["update"]`);
+   *   - the named account is an active member of the tenant of the route.
+   *
+   * A copy (`?duplicateOf=<id>`) belongs to whoever makes it: the Admin UI
+   * posts it with all fields of the original, its owner included.
+   *
+   * A named owner that is not taken over is no error: the request is
+   * answered as before, with the caller as owner, and the answer shows it.
+   * The owner is stored as the membership spells the account, since `own`
+   * compares the owner key exactly.
+   *
+   * @param {Object} request
+   * @returns {Promise<string>} The `ownerUserId` to store
+   */
+  static async _ownerOnCreate(request) {
+    const tenant = request.params.tenant;
+    const callerId = request.user.id;
+    const namedOwner = request.body.ownerUserId;
+
+    if (
+      request.query?.duplicateOf !== undefined ||
+      typeof namedOwner !== "string" ||
+      namedOwner.trim() === "" ||
+      userIdsMatch(namedOwner, callerId)
+    ) {
+      return callerId;
+    }
+    if (request.reaches?.update !== "any") {
+      logger.warn(
+        `${tenant} -- Owner named for a new bookable not taken over: the caller may not update any bookable.`,
+      );
+      return callerId;
+    }
+    const membership = await MembershipManager.getMembershipByTenantAndUserID(
+      tenant,
+      namedOwner,
+    );
+    if (membership?.status !== "active") {
+      logger.warn(
+        `${tenant} -- Owner named for a new bookable not taken over: no active member of the tenant.`,
+      );
+      return callerId;
+    }
+    return membership.userId;
   }
 
   /**
