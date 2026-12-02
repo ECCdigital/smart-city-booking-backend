@@ -28,6 +28,8 @@ const BookingManager = require("../src/commons/data-managers/booking-manager");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const IfbsApiClient = require("../src/commons/services/access/clients/ifbs-api-client");
 const PaymentUtils = require("../src/commons/utilities/payment-utils");
+const CouponManager = require("../src/commons/data-managers/coupon-manager");
+const { Coupon } = require("../src/commons/entities/coupon/coupon");
 const { personHash } = require("../src/middleware/log-hash");
 
 const HASH_KEY = "checkout-log-test-key";
@@ -106,6 +108,7 @@ describe("checkout events in the log", function () {
         "user_hash",
         "attempt_index",
         "simulate",
+        "coupon_code",
       ]
         .filter((field) => field in line)
         .map((field) => [field, line[field]]),
@@ -535,6 +538,70 @@ describe("checkout events in the log", function () {
           logged: "checkout.invalid_manual_price",
         });
       });
+    });
+  });
+
+  describe("coupon.validate", function () {
+    const coupons = {
+      SOMMER: new Coupon({
+        id: "SOMMER",
+        tenantId: TENANT,
+        type: "percentage",
+        discount: 10,
+        validTo: new Date(Date.UTC(2020, 0, 1)),
+      }),
+      WINTER: new Coupon({
+        id: "WINTER",
+        tenantId: TENANT,
+        type: "percentage",
+        discount: 10,
+      }),
+    };
+
+    beforeEach(function () {
+      sinon
+        .stub(CouponManager, "getCoupon")
+        .callsFake(async (id) => coupons[id] ?? null);
+    });
+
+    const validate = (code) =>
+      h.api().get(`/api/v2/${TENANT}/coupon/validate/${code}`).send();
+
+    it("an expired coupon: one rejected line with its code and reason", async function () {
+      const res = await validate("SOMMER");
+      expect(res.body.success).to.equal(false);
+
+      expect(linesOf("coupon.validate").map(gist)).to.deep.equal([
+        {
+          log_event: "coupon.validate",
+          level: 30,
+          tenant_id: TENANT,
+          result: "rejected",
+          reason: "coupon.expired",
+          coupon_code: "SOMMER",
+        },
+      ]);
+    });
+
+    it("an unknown coupon is rejected as not found", async function () {
+      await validate("HERBST");
+
+      expect(linesOf("coupon.validate").map(gist)).to.deep.equal([
+        {
+          log_event: "coupon.validate",
+          level: 30,
+          tenant_id: TENANT,
+          result: "rejected",
+          reason: "coupon.not_found",
+          coupon_code: "HERBST",
+        },
+      ]);
+    });
+
+    it("a valid coupon writes no line", async function () {
+      const res = await validate("WINTER");
+      expect(res.body.success).to.equal(true);
+      expect(linesOf("coupon.validate")).to.deep.equal([]);
     });
   });
 });
