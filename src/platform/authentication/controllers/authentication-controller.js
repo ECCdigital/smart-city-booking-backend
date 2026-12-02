@@ -471,7 +471,8 @@ class AuthenticationController {
       const requestedUser = await UserManager.getUser(user.id, false);
 
       response.status(200).send({ user: requestedUser, permissions });
-    } catch {
+    } catch (error) {
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
