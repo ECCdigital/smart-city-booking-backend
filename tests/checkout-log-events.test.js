@@ -15,6 +15,7 @@ const {
   bookable,
   checkoutBody,
   TENANT,
+  ADMIN,
   CUSTOMER,
   TIME_BEGIN,
   TIME_END,
@@ -26,6 +27,7 @@ const { captureLogLines } = require("./helpers/log-lines");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const IfbsApiClient = require("../src/commons/services/access/clients/ifbs-api-client");
+const PaymentUtils = require("../src/commons/utilities/payment-utils");
 const { personHash } = require("../src/middleware/log-hash");
 
 const HASH_KEY = "checkout-log-test-key";
@@ -47,6 +49,19 @@ describe("checkout events in the log", function () {
           id: "short-room",
           title: "Kurzer Raum",
           maxBookingDuration: 1,
+        }),
+        // Bookable only with a lead time of about two years, around the clock.
+        "lead-room": bookable({
+          id: "lead-room",
+          title: "Raum mit Vorlauf",
+          preparationLeadTimeMinutes: 1000000,
+          serviceHours: [
+            {
+              weekdays: [0, 1, 2, 3, 4, 5, 6],
+              startTime: "00:00",
+              endTime: "23:59",
+            },
+          ],
         }),
         // A bike box priced and counted by iFBS.
         "ifbs-box": bookable({
@@ -431,6 +446,95 @@ describe("checkout events in the log", function () {
       result: "failed",
       bookable_id: "room",
       err_message: "connection lost",
+    });
+  });
+
+  describe("every known refusal has its own code, never checkout.unknown", function () {
+    /** The v2 checkout of a body: its answer's reason and its one line. */
+    const refusalOf = async (body, userId) => {
+      const res = await post(`/api/v2/${TENANT}/checkout`, body, userId);
+      const lines = linesOf("checkout.complete");
+      expect(lines).to.have.length(1);
+      expect(lines[0]).to.include({ level: 30, result: "rejected" });
+      return { answer: res.body.error.reason, logged: lines[0].reason };
+    };
+
+    it("a booking within the lead time", async function () {
+      const res = await post(`/api/v2/${TENANT}/checkout/validate/lead-room`, {
+        start: TIME_BEGIN,
+        end: TIME_END,
+        amount: 1,
+      });
+      expect(res.body.error.reason).to.equal("checkout.insufficient_lead_time");
+      expect(linesOf("checkout.validate")[0]).to.include({
+        result: "rejected",
+        reason: "checkout.insufficient_lead_time",
+        bookable_id: "lead-room",
+      });
+    });
+
+    it("paying by invoice without the permission", async function () {
+      PaymentUtils.checkInvoicePermission.resolves(false);
+
+      expect(
+        await refusalOf(checkoutBody("room", { paymentProvider: "invoice" })),
+      ).to.deep.equal({
+        answer: "checkout.invoice_payment_not_permitted",
+        logged: "checkout.invoice_payment_not_permitted",
+      });
+    });
+
+    describe("the manual booking of the administration, its answer unchanged", function () {
+      const manual = async (changes) => {
+        const res = await post(
+          `/api/${TENANT}/bookings`,
+          checkoutBody("room", changes),
+          ADMIN,
+        );
+        const lines = linesOf("checkout.complete");
+        expect(lines).to.have.length(1);
+        expect(lines[0]).to.include({
+          level: 30,
+          result: "rejected",
+          user_hash: personHash(CUSTOMER),
+          actor_hash: personHash(ADMIN),
+        });
+        return {
+          status: res.status,
+          code: res.body.code,
+          logged: lines[0].reason,
+        };
+      };
+
+      it("a state a booking cannot be born in", async function () {
+        expect(await manual({ status: "cancelled" })).to.deep.equal({
+          status: 400,
+          code: "invalid_status",
+          logged: "checkout.invalid_status",
+        });
+      });
+
+      it("confirmed with a price and no payment named", async function () {
+        expect(await manual({ status: "confirmed" })).to.deep.equal({
+          status: 400,
+          code: "missing_payment_details",
+          logged: "checkout.missing_payment_details",
+        });
+      });
+
+      it("a manual price that is no number of 0 or more", async function () {
+        expect(
+          await manual({
+            bookableItems: [
+              { bookableId: "room", amount: 1, manualPriceEur: -5 },
+            ],
+          }),
+        ).to.deep.equal({
+          status: 400,
+          code: "invalid_manual_price",
+          logged: "checkout.invalid_manual_price",
+        });
+      });
     });
   });
 });

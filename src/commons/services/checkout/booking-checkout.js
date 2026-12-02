@@ -268,7 +268,6 @@ async function createBooking({
   staffUploadFiles = null,
 }) {
   checkoutPolicy.assertCheckoutPolicy(policy);
-  const checkoutId = providedCheckoutId || uuidV4();
 
   const {
     timeBegin,
@@ -304,13 +303,6 @@ async function createBooking({
     bookableItems,
     customFieldValues: rawCustomFieldValues,
   });
-
-  logger.info(
-    `${tenantId}, cid ${checkoutId} -- checkout request by user ${user?.id} with simulate=${simulate}`,
-  );
-  logger.debug(
-    `${tenantId}, cid ${checkoutId} -- Checkout Details: timeBegin=${timeBegin}, timeEnd=${timeEnd}, bookableItems=${bookableItems}, couponCode=${couponCode}, name=${name}, company=${company}, street=${street}, zipCode=${zipCode}, location=${location}, email=${mail}, phone=${phone}, comment=${comment}`,
-  );
 
   await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
@@ -377,12 +369,6 @@ async function createBooking({
 
   booking.validate();
 
-  logger.debug(
-    `${tenantId}, cid ${checkoutId} -- Booking prepared: ${JSON.stringify(
-      booking,
-    )}`,
-  );
-
   if (simulate === false) {
     const references =
       customerUploadFiles !== null
@@ -404,11 +390,6 @@ async function createBooking({
       throw err;
     }
     await CouponService.incrementCouponUsage(couponCode, tenantId);
-    logger.info(
-      `${tenantId}, cid ${checkoutId} -- Booking ${booking.id} stored by user ${user?.id} as ${booking.status}`,
-    );
-  } else {
-    logger.info(`${tenantId}, cid ${checkoutId} -- Simulated booking`);
   }
   return booking;
 }
@@ -618,9 +599,6 @@ async function admitSingleBooking(tenantId, booking, policy) {
       trigger: triggerOf(policy),
     });
   } catch (err) {
-    logger.error(
-      `${tenantId} -- admission of booking ${booking.id} aborted, rolling back: ${err.message}`,
-    );
     await rollback(tenantId, booking);
     throw causeOf(err);
   }
@@ -811,11 +789,6 @@ async function bookGroup(
         )
       : [];
 
-  const { checkoutId } = checkout;
-  logger.info(
-    `${tenantId}, cid ${checkoutId} -- multiple checkout request by user ${user?.id}, simulate=${simulate}`,
-  );
-
   const allBookings = [];
   const bookingOfAttempt = new Map();
 
@@ -867,9 +840,6 @@ async function bookGroup(
         booking.customerUploads = references.get(booking.id) ?? [];
       }
     } catch (err) {
-      logger.error(
-        `${tenantId} -- customer uploads of a group checkout not stored, rolling back: ${err.message}`,
-      );
       for (const booking of allBookings) {
         await rollback(tenantId, booking);
       }
@@ -889,9 +859,6 @@ async function bookGroup(
   try {
     uniqueId = await generateGroupBookingReference(tenantId);
   } catch (err) {
-    logger.error(
-      `${tenantId} -- no reference for a group booking, rolling back: ${err.message}`,
-    );
     await rollbackMembers();
     throw err;
   }
@@ -914,9 +881,6 @@ async function bookGroup(
   try {
     await GroupBookingManager.storeGroupBooking(groupBooking);
   } catch (err) {
-    logger.error(
-      `${tenantId} -- group booking ${uniqueId} not stored, rolling back: ${err.message}`,
-    );
     await rollbackMembers();
     throw err;
   }
@@ -926,9 +890,6 @@ async function bookGroup(
       trigger: triggerOf(policy),
     });
   } catch (err) {
-    logger.error(
-      `${tenantId} -- admission of group booking ${uniqueId} aborted, rolling back: ${err.message}`,
-    );
     for (const booking of allBookings) {
       await rollback(tenantId, booking);
     }

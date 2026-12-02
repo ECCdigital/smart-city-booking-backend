@@ -19,6 +19,7 @@ const {
 } = require("../../../../commons/services/checkout/normalize-check-error");
 const {
   CHECKOUT_REASONS,
+  REASON_BY_ERROR_CODE,
 } = require("../../../../commons/services/checkout/checkout-reasons");
 const {
   BundleCheckoutService,
@@ -980,12 +981,17 @@ class CheckoutControllerV2 {
    * shape with a reason code.
    */
   static _toCheckoutError(err) {
-    // The compartment shortage the access hold throws at the admission
-    // (AccessService._assertCompartmentCapacity): a plain BaseError carries
-    // no reason, so the storefront would read it as checkout.unknown.
-    if (err instanceof BaseError && err.code === "compartments_unavailable") {
+    // A refusal raised as a plain BaseError - the compartment shortage of
+    // the access hold at the admission, paying by invoice without the
+    // permission, … - carries no reason, so the storefront would read it as
+    // checkout.unknown: it is answered with the code of the checkout.
+    if (
+      err instanceof BaseError &&
+      !(err instanceof CheckoutError) &&
+      REASON_BY_ERROR_CODE[err.code]
+    ) {
       return new CheckoutError({
-        reason: CHECKOUT_REASONS.COMPARTMENTS_UNAVAILABLE,
+        reason: REASON_BY_ERROR_CODE[err.code],
         statusCode: 409,
         params: err.params,
       });
