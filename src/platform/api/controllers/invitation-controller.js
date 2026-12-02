@@ -222,12 +222,10 @@ class InvitationController {
       });
 
       try {
-        const finalizeResults =
-          await InvitationService.tryFinalizePendingInvitationsForUser(
-            tenantID,
-            userId,
-          );
-        logger.info({ finalizeResults }, "Finalize after manual approval");
+        await InvitationService.tryFinalizePendingInvitationsForUser(
+          tenantID,
+          userId,
+        );
       } catch (e) {
         logger.warn({ err: e }, "Finalize after approval failed");
       }
@@ -267,12 +265,10 @@ class InvitationController {
       });
 
       try {
-        const finalizeResults =
-          await InvitationService.tryFinalizePendingInvitationsForUser(
-            tenantID,
-            userId,
-          );
-        logger.info({ finalizeResults }, "Finalize after manual approval");
+        await InvitationService.tryFinalizePendingInvitationsForUser(
+          tenantID,
+          userId,
+        );
       } catch (e) {
         logger.warn({ err: e }, "Finalize after approval failed");
       }
