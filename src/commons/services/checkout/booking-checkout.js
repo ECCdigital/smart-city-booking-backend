@@ -578,6 +578,7 @@ async function createSingleBooking({
   try {
     await bookingLifecycle.admit(tenantId, booking.id, {
       trigger: triggerOf(policy),
+      actorId: user?.id,
     });
   } catch (err) {
     logger.error(
@@ -825,6 +826,7 @@ async function createGroupBooking({
   try {
     await groupBookingLifecycle.admit(tenantId, uniqueId, {
       trigger: triggerOf(policy),
+      actorId: user?.id,
     });
   } catch (err) {
     logger.error(
@@ -854,21 +856,26 @@ async function createGroupBooking({
  */
 async function runUpdateTransition(tenantId, transition, { booking, userId }) {
   const trigger = TRIGGER.ADMIN;
+  const actorId = userId;
   switch (transition) {
     case TRANSITION.AMEND:
-      await bookingLifecycle.amend(tenantId, booking, { trigger });
+      await bookingLifecycle.amend(tenantId, booking, { trigger, actorId });
       return;
     case TRANSITION.CONFIRM: {
       const errors = BookingService.transitionErrors(transition, [booking]);
       if (errors.length > 0) {
         throw new BadRequestError(errors[0].code, { errors });
       }
-      await bookingLifecycle.confirm(tenantId, booking.id, { trigger });
+      await bookingLifecycle.confirm(tenantId, booking.id, {
+        trigger,
+        actorId,
+      });
       return;
     }
     case TRANSITION.PAY:
       await bookingLifecycle.pay(tenantId, booking.id, {
         trigger,
+        actorId,
         paymentMethod: booking.paymentMethod,
         timePaid: booking.timePaid,
       });
@@ -876,13 +883,17 @@ async function runUpdateTransition(tenantId, transition, { booking, userId }) {
     case TRANSITION.CANCEL:
       await bookingLifecycle.cancel(tenantId, booking.id, {
         trigger,
+        actorId,
         reason: booking.rejectionReason,
         refundPercentage: 100,
         cancelledByUserId: userId,
       });
       return;
     case TRANSITION.REINSTATE:
-      await bookingLifecycle.reinstate(tenantId, booking.id, { trigger });
+      await bookingLifecycle.reinstate(tenantId, booking.id, {
+        trigger,
+        actorId,
+      });
       return;
     default:
       throw new Error(`updateBooking: no way to run ${transition}`);

@@ -8,6 +8,10 @@
  * the person the booking is for (`userHash`); a transition the
  * administration sets off names the staff member as `actorHash`. Free text
  * - the reason of a cancellation - never reaches a line.
+ *
+ * Beside the lifecycle, the interventions of the administration stand in
+ * the life of a booking: `booking.delete`, `booking.refund_state` and
+ * `document.issue` (`logIntervention`).
  */
 
 const createComponentLogger = require("../../../middleware/logger");
@@ -111,10 +115,48 @@ function logEffect(ctx, bookingIds, row) {
   }
 }
 
+/**
+ * One line of an intervention of the administration per booking, with the
+ * staff member as `actorHash`: on info, `failed` on error with its `err`.
+ *
+ * @param {string} logEvent `booking.delete`, `booking.refund_state`, `document.issue`
+ * @param {Object} fields
+ * @param {string} fields.tenantId
+ * @param {string[]} fields.bookingIds
+ * @param {string|null} [fields.groupBookingId]
+ * @param {string|null} [fields.actorId] The staff member
+ * @param {string} fields.result `ok` or `failed`
+ * @param {Error} [fields.err] Of a failed one
+ * @param {Object} [fields.rest] The event's own fields (`refundState`,
+ *   `documentNumber`)
+ */
+function logIntervention(
+  logEvent,
+  { tenantId, bookingIds, groupBookingId, actorId, result, err, ...rest },
+) {
+  const failed = result === TRANSITION_RESULT.FAILED;
+  for (const bookingId of bookingIds) {
+    logger[failed ? "error" : "info"](
+      {
+        logEvent,
+        tenantId,
+        bookingId,
+        groupId: groupBookingId ?? undefined,
+        actorHash: actorId ? personHash(actorId) : undefined,
+        ...rest,
+        result,
+        err,
+      },
+      `${logEvent}: ${result}`,
+    );
+  }
+}
+
 module.exports = {
   TRANSITION_RESULT,
   FAILURE_REASON,
   actorHashOf,
   logTransition,
   logEffect,
+  logIntervention,
 };

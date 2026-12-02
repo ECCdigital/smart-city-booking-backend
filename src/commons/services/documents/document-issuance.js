@@ -21,6 +21,7 @@ const {
 const { DOMAIN } = require("../authorization/reach");
 
 const logger = createComponentLogger("document-issuance.js");
+const { logIntervention } = require("../booking-lifecycle/booking-log");
 
 /** Width the counter of a document number is padded to. */
 const NUMBER_WIDTH = 4;
@@ -247,6 +248,37 @@ async function issue({
 }
 
 /**
+ * The issue the administration asks for directly - a reprint, an invoice
+ * made by hand -, not as an effect of a transition: `issue`, and the line
+ * `document.issue` per booking with the number and the staff member,
+ * `failed` on error.
+ *
+ * @param {Object} params What `issue` takes
+ * @param {{ actorId?: string|null }} by The staff member
+ * @returns {Promise<{ attachment: Object, number: string, file: Object }>}
+ */
+async function issueByAdministration(params, { actorId = null } = {}) {
+  const line = {
+    tenantId: params.tenantId,
+    bookingIds: params.bookingIds,
+    groupBookingId: params.groupBookingId,
+    actorId,
+  };
+  try {
+    const issued = await issue(params);
+    logIntervention("document.issue", {
+      ...line,
+      documentNumber: issued.number,
+      result: "ok",
+    });
+    return issued;
+  } catch (err) {
+    logIntervention("document.issue", { ...line, result: "failed", err });
+    throw err;
+  }
+}
+
+/**
  * Removes the documents of a booking: every document loses the booking's
  * reference, and with its last reference the medium and its bytes go. No
  * number logic - the numbers stay drawn.
@@ -347,6 +379,7 @@ function fieldsOf(attachmentFields, bookingId) {
 
 module.exports = {
   issue,
+  issueByAdministration,
   remove,
   groupBookingIdOf,
   mailAttachments,
