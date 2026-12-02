@@ -8,6 +8,7 @@ const { Agent } = require("node:https");
 const forge = require("node-forge");
 const { createSecureContext } = require("node:tls");
 const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 const { DOMAIN } = require("../../authorization/reach");
 
 const logger = createComponentLogger("epaybl-payment-service");
@@ -353,7 +354,7 @@ class EPayBLPaymentService extends PaymentService {
 
       if (status === "notify") {
         return {
-          result: "skipped",
+          result: PAYMENT_RESULT.SKIPPED,
           reason: "interim_notification",
           providerStatus: status,
         };
@@ -544,11 +545,14 @@ class EPayBLPaymentService extends PaymentService {
         });
 
         return {
-          result: "ok",
+          result: PAYMENT_RESULT.OK,
           providerStatus: apiConfirmedPaid ? verifiedStatus : status,
         };
       } else {
-        return { result: "not_paid", providerStatus: verifiedStatus ?? status };
+        return {
+          result: PAYMENT_RESULT.NOT_PAID,
+          providerStatus: verifiedStatus ?? status,
+        };
       }
     } catch (error) {
       throw error;

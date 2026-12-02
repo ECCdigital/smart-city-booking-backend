@@ -15,8 +15,12 @@ const {
 } = require("../../../commons/services/payment/providers/payment-service");
 const {
   PAYMENT_RESULT,
+  groupIdOf,
   logPaymentNotification,
   logPaymentStart,
+  noBookingOutcome,
+  notificationFailureOf,
+  paymentOf,
 } = require("../../../commons/services/payment/payment-log");
 
 const logger = createComponentLogger("payment-controller.js");
@@ -69,16 +73,7 @@ class PaymentController {
     let groupBookingId = null;
     const logStart = (outcome) =>
       logPaymentStart(
-        {
-          tenantId,
-          paymentProvider: bookings?.[0]?.paymentProvider,
-          bookingIds: bookings
-            ? bookings.map((booking) => booking.id)
-            : Array.isArray(bookingIds)
-              ? bookingIds
-              : [],
-          groupId: groupBookingId,
-        },
+        paymentOf({ tenantId, bookings, bookingIds, groupId: groupBookingId }),
         outcome,
       );
 
@@ -251,18 +246,13 @@ class PaymentController {
     let current = isAggregated ? bookings : [];
     const logOutcome = async (of, outcome) =>
       logPaymentNotification(
-        {
+        paymentOf({
           tenantId,
-          paymentProvider: of[0]?.paymentProvider,
-          bookingIds: of.map((booking) => booking.id),
+          bookings: of,
           groupId: isAggregated
-            ? await PaymentController._groupIdOf(
-                tenantId,
-                aggregatedBookingIds,
-                of,
-              )
+            ? await groupIdOf(tenantId, aggregatedBookingIds, of)
             : null,
-        },
+        }),
         outcome,
       );
 
@@ -290,12 +280,7 @@ class PaymentController {
           await logOutcome(current, outcome);
         }
         if (bookings.length === 0) {
-          await logOutcome([], {
-            result: PAYMENT_RESULT.REJECTED,
-            reason: aggregatedBookingIds.length
-              ? "booking_not_found"
-              : "missing_parameters",
-          });
+          await logOutcome([], noBookingOutcome(aggregatedBookingIds));
         }
       }
 
@@ -305,11 +290,10 @@ class PaymentController {
         current,
         err instanceof PaymentNotificationRejected
           ? err.outcome
-          : PaymentController._failureOf(
-              err,
+          : notificationFailureOf(
+              PaymentController._paymentErrorOf(err, isAggregated),
               bookings,
               aggregatedBookingIds,
-              isAggregated,
             ),
       );
       // The lifecycle's guard, e.g. a second notification for a booking
@@ -320,44 +304,6 @@ class PaymentController {
       }
       failRequestWith(response, err);
       response.sendStatus(400);
-    }
-  }
-
-  /**
-   * The result of a notification that threw: a booking the query names
-   * that is not there, or a failure with the code of the error.
-   */
-  static _failureOf(err, bookings, ids, aggregated) {
-    if (bookings.length === 0) {
-      return {
-        result: PAYMENT_RESULT.REJECTED,
-        reason: ids.length ? "booking_not_found" : "missing_parameters",
-      };
-    }
-    const error = PaymentController._paymentErrorOf(err, aggregated);
-    return {
-      result: PAYMENT_RESULT.FAILED,
-      reason: error instanceof BaseError ? error.code : "internal_error",
-      err: error,
-    };
-  }
-
-  /**
-   * The group of an aggregated payment, for its lines: the group the query
-   * names, else the one its bookings form. Logging never fails the
-   * notification: where the lookup fails, the lines go without a group.
-   */
-  static async _groupIdOf(tenantId, ids, bookings) {
-    const named = ids.find((id) => id.startsWith("G-"));
-    if (named) return named;
-    if (bookings.length === 0) return null;
-    try {
-      return await BookingService.getGroupBookingIdOf(
-        tenantId,
-        bookings.map((booking) => booking.id),
-      );
-    } catch {
-      return null;
     }
   }
 

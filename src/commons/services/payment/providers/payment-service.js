@@ -1,4 +1,5 @@
 const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 
 const logger = createComponentLogger("payment-service");
 
@@ -25,7 +26,7 @@ class PaymentNotificationRejected extends Error {
   /** The result of the notification, as `paymentNotification` answers one. */
   get outcome() {
     return {
-      result: "rejected",
+      result: PAYMENT_RESULT.REJECTED,
       reason: this.reason,
       providerStatus: this.providerStatus,
     };
@@ -65,7 +66,7 @@ class PaymentService {
    * refuses throws `PaymentNotificationRejected`.
    *
    * @param {Object} notification The query or body the provider sent
-   * @returns {Promise<{ result: "ok" | "not_paid" | "skipped", reason?: string, providerStatus?: string|number }>}
+   * @returns {Promise<{ result: PAYMENT_RESULT.OK | "not_paid" | "skipped", reason?: string, providerStatus?: string|number }>}
    */
   // eslint-disable-next-line no-unused-vars
   paymentNotification(notification) {
