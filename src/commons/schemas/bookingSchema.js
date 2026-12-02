@@ -224,6 +224,13 @@ const bookingSchemaDefinition = {
   // its end for the deletion deadline of its customer uploads. Taken off
   // again when the booking is live once more.
   customerUploadEndedAt: { type: Double, default: null },
+  // When an admin edit last changed `timeBegin`, `timeEnd` or `priceEur`,
+  // and when an admin last answered „Keine neue Rechnung“ to the notice
+  // that the invoice no longer fits. Written by the
+  // amendment and the dismiss routes alone, never by a form. No default:
+  // a booking never edited or never dismissed has none.
+  invoiceRelevantChangedAt: { type: Double },
+  invoiceNoticeDismissedAt: { type: Double },
 };
 
 module.exports = {

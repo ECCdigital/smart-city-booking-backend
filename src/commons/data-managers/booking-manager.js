@@ -899,6 +899,22 @@ class BookingManager {
   }
 
   /**
+   * Records that an admin answered „Keine neue Rechnung“ to the notice that
+   * the invoice no longer fits, on each of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} dismissedAt
+   * @returns {Promise<void>}
+   */
+  static async setInvoiceNoticeDismissedAt(tenantId, bookingIds, dismissedAt) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { invoiceNoticeDismissedAt: dismissedAt } },
+    );
+  }
+
+  /**
    * Remove a booking
    * @param {string} id Booking ID
    * @param {string} tenantId Tenant ID

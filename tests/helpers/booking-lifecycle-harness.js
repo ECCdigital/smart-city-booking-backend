@@ -662,6 +662,18 @@ async function installHarness({
       doc.cancellationRefund = refund;
       return entityFor(doc, scope);
     });
+  // The atomic write of the dismissed invoice notice, a `$set` per member.
+  sinon
+    .stub(BookingManager, "setInvoiceNoticeDismissedAt")
+    .callsFake(async (tenantId, ids, dismissedAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.invoiceNoticeDismissedAt = dismissedAt;
+          record("store.dismissInvoiceNotice", label(id));
+        }
+      }
+    });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {
     store.set(document.id, clone(document));
     record("store.restore", `${label(document.id)} ${stateOf(document)}`);

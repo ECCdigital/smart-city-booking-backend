@@ -137,6 +137,10 @@ class Booking {
     // booking without one stays without.
     delete defaults.bookedVia;
     delete defaults.isBusiness;
+    // Nor have the moments of the invoice notice: a write of the whole
+    // booking that did not read them leaves them as stored.
+    delete defaults.invoiceRelevantChangedAt;
+    delete defaults.invoiceNoticeDismissedAt;
     Object.assign(this, defaults, fields);
 
     defineStateAccessors(this);

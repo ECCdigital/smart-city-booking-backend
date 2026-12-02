@@ -1312,6 +1312,43 @@ class BookingController {
     }
   }
 
+  /**
+   * „Keine neue Rechnung“: the admin keeps the invoice although period or
+   * price changed after it; the notice stays away until they change again.
+   * Answers the booking.
+   */
+  static async dismissInvoiceNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info(
+        `${tenantId} -- invoice notice of booking ${bookingId} dismissed by user ${request.user?.id}`,
+      );
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async getCancellationReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, cancellationReceiptId },

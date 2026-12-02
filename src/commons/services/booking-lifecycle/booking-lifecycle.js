@@ -65,6 +65,17 @@ const REFUND_ORIGIN = Object.freeze({
   [TRIGGER.SYSTEM]: CANCELLATION_ORIGINS.SYSTEM,
 });
 
+/** The fields of a booking whose change makes its invoice outdated. */
+const INVOICE_RELEVANT_FIELDS = Object.freeze([
+  "timeBegin",
+  "timeEnd",
+  "priceEur",
+]);
+
+/** Whether two stored numbers are the same, none counting as one value. */
+const sameValue = (a, b) =>
+  a == null || b == null ? a == null && b == null : Number(a) === Number(b);
+
 /** A withdrawal costs nothing: what was paid is refunded in full. */
 const FULL_REFUND_PERCENTAGE = 100;
 
@@ -209,6 +220,31 @@ function createBookingLifecycle(adapters) {
       throw new NotFoundError("booking_not_found", { bookingId });
     }
     return booking;
+  }
+
+  /**
+   * The moments of the invoice notice on an amended booking:
+   * the stored ones, whatever the form says, and the change stamp anew
+   * when the amendment changes the period or the total price - what an
+   * invoice states. Changes the booking in place.
+   */
+  function keepInvoiceNotice(current, booking) {
+    const changed = INVOICE_RELEVANT_FIELDS.some(
+      (field) => !sameValue(current[field], booking[field]),
+    );
+    const moments = {
+      invoiceRelevantChangedAt: changed
+        ? clock()
+        : current.invoiceRelevantChangedAt,
+      invoiceNoticeDismissedAt: current.invoiceNoticeDismissedAt,
+    };
+    for (const [field, value] of Object.entries(moments)) {
+      if (value == null) {
+        delete booking[field];
+      } else {
+        booking[field] = value;
+      }
+    }
   }
 
   async function loadTenant(tenantId) {
@@ -736,6 +772,10 @@ function createBookingLifecycle(adapters) {
     // What the job of customer uploads remembers is the job's.
     booking.customerUploadNotices = current.customerUploadNotices || [];
     booking.customerUploadEndedAt = current.customerUploadEndedAt ?? null;
+    // The moments of the invoice notice are the lifecycle's too: the
+    // change stamp moves when the edit changes what the invoice states,
+    // the dismissal is the dismiss route's.
+    keepInvoiceNotice(current, booking);
     const bookingId = booking.id;
     const confirmed = () => booking.status === STATUS.CONFIRMED;
     const unpaid = () =>

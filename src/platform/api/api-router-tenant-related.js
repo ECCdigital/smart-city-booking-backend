@@ -372,6 +372,11 @@ router.post(
   BookingController.createInvoice,
 );
 router.post(
+  "/bookings/:id/invoice-notice/dismiss",
+  authorize("booking", "invoice"),
+  BookingController.dismissInvoiceNotice,
+);
+router.post(
   "/bookings/:id/cancellation-receipt",
   authorize("booking", "reprint"),
   BookingController.createCancellationReceipt,
@@ -462,6 +467,11 @@ router.post(
   "/group-bookings/:id/invoice",
   authorize("groupBooking", "invoice"),
   GroupBookingController.createGroupBookingInvoice,
+);
+router.post(
+  "/group-bookings/:id/invoice-notice/dismiss",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.dismissGroupBookingInvoiceNotice,
 );
 router.post(
   "/group-bookings/:id/cancellation-receipt",

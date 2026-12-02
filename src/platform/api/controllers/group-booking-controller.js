@@ -1,4 +1,5 @@
 const GroupBookingManager = require("../../../commons/data-managers/group-booking-manager");
+const BookingManager = require("../../../commons/data-managers/booking-manager");
 const bunyan = require("bunyan");
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
@@ -612,6 +613,47 @@ class GroupBookingController {
       });
     } catch (error) {
       res.status(500).send({ message: error.message });
+    }
+  }
+
+  /**
+   * „Keine neue Rechnung“ for the aggregated invoice: the notice of every
+   * member stays away until its period or price changes again. Answers
+   * the group with its members.
+   */
+  static async dismissGroupBookingInvoiceNotice(req, res, next) {
+    try {
+      const tenantId = req.params.tenant;
+      const groupBookingId = req.params.id;
+
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        groupBooking.bookingIds,
+        Date.now(),
+      );
+      logger.info(
+        `${tenantId} -- invoice notice of group booking ${groupBookingId} dismissed by user ${req.user?.id}`,
+      );
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      next(error);
     }
   }
 
