@@ -26,12 +26,18 @@ const SECRET_FIELD = /authorization|cookie|password|passwd|token/;
 const REDACTED = "[REDACTED]";
 const JWT = /eyJ[\w-]+\.eyJ[\w-]+\.[\w-]+/;
 const BEARER = /bearer\s+(?!\[REDACTED\])\S+/i;
+const PERSON_HASH_FIELD = /^(user|actor)_hash$/;
+const PERSON_HASH = /^[0-9a-f]{64}$/;
+/** The events that never name the person as subject, only an actor. */
+const NO_USER_HASH_EVENT = /^(booking|payment)\./;
 
 /**
  * The problems of one line against the field schema, empty if it holds: it
  * has `level` as a number and `log_event`, its field names are snake_case,
  * no value spans lines, no mail address stands outside `mail_to`, no field
  * names an IP or user agent, and no token or password is left unredacted.
+ * `user_hash` and `actor_hash` are 64 lower-case hex characters, and
+ * `booking.*` and `payment.*` carry no `user_hash`.
  *
  * @param {Object} line One log line as an object
  * @return {string[]}
@@ -40,9 +46,15 @@ function logLineProblems(line) {
   const problems = [];
   if (typeof line.level !== "number") problems.push("level is not a number");
   if (!line.log_event) problems.push("log_event is missing");
+  if ("user_hash" in line && NO_USER_HASH_EVENT.test(line.log_event)) {
+    problems.push(`field user_hash is not allowed on ${line.log_event}`);
+  }
   for (const [field, value] of Object.entries(line)) {
     if (!SNAKE_CASE.test(field)) {
       problems.push(`field ${field} is not snake_case`);
+    }
+    if (PERSON_HASH_FIELD.test(field) && !PERSON_HASH.test(value)) {
+      problems.push(`field ${field} is not 64 lower-case hex characters`);
     }
     if (IP_OR_USER_AGENT.test(field)) {
       problems.push(`field ${field} names an IP or user agent`);

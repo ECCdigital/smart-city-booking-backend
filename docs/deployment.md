@@ -41,6 +41,8 @@ Outside the tab, the backend needs to reach the Keycloak-URL entered there: it i
 ```bash
 NODE_ENV=production
 LOG_LEVEL=info
+# Key of user_hash and actor_hash in the log, each instance its own
+LOG_HASH_SECRET=<openssl rand -hex 32>
 DISABLE_EMAIL_CHECK=false
 PORT=8081
 # The reverse proxy and the Storefront server, as the backend sees them
@@ -48,6 +50,8 @@ TRUSTED_PROXIES=10.0.1.5, 10.0.2.0/24
 ```
 
 `TRUSTED_PROXIES` names the proxies whose `X-Forwarded-For` the backend believes; without it the per-IP rate limits count the proxy's address. See [docs/migrations/v4.3.1-upgrade.md](migrations/v4.3.1-upgrade.md).
+
+`LOG_HASH_SECRET` is the key with which the log names a person as `user_hash` or `actor_hash` instead of the mail address; without it the log names no person and the backend writes an error line at boot. See [docs/migrations/v4.6-upgrade.md](migrations/v4.6-upgrade.md#persons-in-the-log-as-a-hash-log_hash_secret).
 
 See `.env-example` for the full list of configuration options.
 

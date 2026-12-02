@@ -90,6 +90,22 @@ logger.error({ err, bookingId }, "Booking could not be stored");
 
 Each line is one flat JSON object of the field schema (ECCdigital/tickets#1419): fields stay camelCase in the code and are written in snake_case (`bookingId` → `booking_id`, a nested object flattened), no value spans lines. Every line carries `level`, `log_event` (`app.log` where the call names none), `msg`, `version` and, within a request, `request_id` (from `x-request-id` or a new UUID, also in services without `req`). `err` (or any `Error` value) becomes `err_code`, `err_message` (at most 500 characters) and `err_stack` (one line). Fields named like authorization, cookie, password or token are written as `[REDACTED]`. No mail address outside `mail_to`, no IP, no user agent. `LOG_LEVEL` defaults to `info`.
 
+A person is named only as `userHash` (the person is the subject: `auth.*`, `account.*`, `checkout.validate`, `checkout.complete`, `mail.send`, never `booking.*` or `payment.*`) or `actorHash` (the staff member who acts), from `personHash(address)` in `src/middleware/log-hash.js`. Without `LOG_HASH_SECRET` it gives `undefined` and the field stays out of the line; never log the address instead.
+
+```javascript
+const { personHash } = require("../../middleware/log-hash");
+
+logger.info(
+  {
+    logEvent: "account.suspend",
+    result: "ok",
+    userHash: personHash(user.id),
+    actorHash: personHash(req.user.id),
+  },
+  "Account suspended",
+);
+```
+
 ## Data access
 
 - Use **managers** (`src/commons/data-managers/`) for DB operations — don't query Mongoose models directly from controllers
