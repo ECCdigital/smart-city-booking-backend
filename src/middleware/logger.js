@@ -260,8 +260,8 @@ const HEALTHCHECK = /^\/healthz\/(live|ready)\/?$/;
  * Request logging middleware: the line `http.request` of each request that
  * says something (see `logRequestLine`), never one for the healthchecks. In
  * development it also logs method, URL, query parameters, body, and headers
- * when the request comes in; the URL of a geo route without its query, and
- * that of a tile without its coordinates.
+ * (never IP or user agent) when the request comes in; the URL of a geo route
+ * without its query, and that of a tile without its coordinates.
  */
 function requestLogger(req, res, next) {
   if (isDevelopment()) logInFull(req);
@@ -428,11 +428,9 @@ function logInFull(req) {
     params: tile ? "[REDACTED]" : req.params,
     headers: {
       host: req.headers.host,
-      "user-agent": req.headers["user-agent"],
       "content-type": req.headers["content-type"],
       authorization: req.headers.authorization ? "[PRESENT]" : undefined,
     },
-    ip: req.ip,
     timestamp: new Date().toISOString(),
   };
 

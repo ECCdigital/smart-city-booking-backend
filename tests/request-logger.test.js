@@ -425,7 +425,7 @@ describe("requestLogger in development", function () {
   });
 
   for (const env of ["development", "dev"]) {
-    it(`logs in full when the request comes in with NODE_ENV=${env}, as before`, function () {
+    it(`logs in full when the request comes in with NODE_ENV=${env}, without IP or user agent`, function () {
       process.env.NODE_ENV = env;
 
       requestLogger(
@@ -433,13 +433,15 @@ describe("requestLogger in development", function () {
           method: "POST",
           url: `/api/${TENANT}/checkout?step=2`,
           body: { name: "Erika Mustermann", password: "hunter2" },
+          headers: { "user-agent": "Mozilla/5.0 (X11; Linux x86_64)" },
         }),
         response(),
         () => {},
       );
 
       expect(lines).to.have.length(1);
-      expect(lines[0]).to.include({ method: "POST", ip: "203.0.113.7" });
+      expect(lines[0]).to.include({ method: "POST" });
+      expect(JSON.stringify(lines[0])).not.to.match(/203\.0\.113\.7|Mozilla/);
       expect(lines[0].query).to.deep.equal({ step: "2" });
       expect(lines[0].body).to.deep.equal({
         name: "Erika Mustermann",
