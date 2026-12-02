@@ -1,6 +1,7 @@
 const BaseCheckoutProvider = require("./base-checkout-provider");
 const createComponentLogger = require("../../../../middleware/logger");
 const { CHECKOUT_REASONS } = require("../checkout-reasons");
+const { asTechnicalFailure } = require("../checkout-log");
 
 const logger = createComponentLogger("ifbs-checkout-provider.js");
 
@@ -104,11 +105,16 @@ class IfbsCheckoutProvider extends BaseCheckoutProvider {
       logger.error(
         `IFBS availability check failed: ${this.locationId} - ${err.message}`,
       );
-      throw {
-        checkType: "availability",
-        available: false,
-        message: `IFBS-Verfügbarkeitsprüfung fehlgeschlagen: ${err.message}`,
-      };
+      // iFBS could not be asked: the answer is the refusal of before, the
+      // log of a checkout says `failed` with the cause.
+      throw asTechnicalFailure(
+        {
+          checkType: "availability",
+          available: false,
+          message: `IFBS-Verfügbarkeitsprüfung fehlgeschlagen: ${err.message}`,
+        },
+        err,
+      );
     }
   }
 

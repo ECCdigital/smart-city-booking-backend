@@ -23,6 +23,9 @@ const {
 
 const HOUR = 60 * 60 * 1000;
 const { captureLogLines } = require("./helpers/log-lines");
+const BookingManager = require("../src/commons/data-managers/booking-manager");
+const TenantManager = require("../src/commons/data-managers/tenant-manager");
+const IfbsApiClient = require("../src/commons/services/access/clients/ifbs-api-client");
 const { personHash } = require("../src/middleware/log-hash");
 
 const HASH_KEY = "checkout-log-test-key";
@@ -44,6 +47,19 @@ describe("checkout events in the log", function () {
           id: "short-room",
           title: "Kurzer Raum",
           maxBookingDuration: 1,
+        }),
+        // A bike box priced and counted by iFBS.
+        "ifbs-box": bookable({
+          id: "ifbs-box",
+          title: "Fahrradbox",
+          externalProviders: [
+            {
+              provider: "ifbs",
+              active: true,
+              handles: ["availability"],
+              config: { locationId: "L1" },
+            },
+          ],
         }),
       },
     });
@@ -337,6 +353,84 @@ describe("checkout events in the log", function () {
           simulate: false,
         });
       }
+    });
+  });
+
+  describe("a technical failure is failed on error, never rejected", function () {
+    const IFBS_APP = {
+      type: "access",
+      id: "ifbs",
+      active: true,
+      serverUrl: "https://ifbs.example.test",
+      apiKey: "key",
+      secretPhrase: "secret-phrase",
+    };
+
+    const expectFailed = (lines) => {
+      expect(lines).to.have.length(1);
+      expect(lines[0]).to.include({
+        log_event: "checkout.complete",
+        level: 50,
+        result: "failed",
+        bookable_id: "ifbs-box",
+      });
+      expect(lines[0]).to.have.property("err_code");
+      expect(lines[0]).not.to.have.property("reason");
+    };
+
+    it("iFBS not reachable: the checkout is failed, the answer unchanged", async function () {
+      sinon.stub(TenantManager, "getTenantAppById").resolves(IFBS_APP);
+      // iFBS answers its prices, but not the boxes and bookings of the
+      // location the availability asks for.
+      sinon
+        .stub(IfbsApiClient.prototype, "_get")
+        .callsFake(async (endpoint) => {
+          if (endpoint === "getPrice.php") return { Preis_1h: "2" };
+          throw Object.assign(new Error("connect ECONNREFUSED"), {
+            isAxiosError: true,
+            code: "ECONNREFUSED",
+          });
+        });
+
+      const res = await post(
+        `/api/v2/${TENANT}/checkout`,
+        checkoutBody("ifbs-box"),
+      );
+      expect(res.body.success).to.equal(false);
+      expect(res.body.error.reason).to.equal("checkout.bookable_unavailable");
+
+      expectFailed(linesOf("checkout.complete"));
+      expect(h.store.size).to.equal(0);
+    });
+
+    it("a provider without an active app: the checkout is failed", async function () {
+      sinon
+        .stub(TenantManager, "getTenantAppById")
+        .resolves({ ...IFBS_APP, active: false });
+
+      const res = await post(
+        `/api/${TENANT}/checkout`,
+        checkoutBody("ifbs-box"),
+      );
+      expect(res.status).to.not.equal(200);
+
+      expectFailed(linesOf("checkout.complete"));
+    });
+  });
+
+  it("a store write that fails: the checkout is failed on error", async function () {
+    BookingManager.storeBooking.rejects(new Error("connection lost"));
+
+    const res = await post(`/api/v2/${TENANT}/checkout`, checkoutBody("room"));
+    expect(res.body.success).to.equal(false);
+
+    const lines = linesOf("checkout.complete");
+    expect(lines).to.have.length(1);
+    expect(lines[0]).to.include({
+      level: 50,
+      result: "failed",
+      bookable_id: "room",
+      err_message: "connection lost",
     });
   });
 });
