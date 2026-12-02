@@ -198,6 +198,8 @@ _Response headers:_ `X-Availability-Engine: v2`
 
 _Response body:_ `{ title, availability: [{ timeBegin, timeEnd, available }], _metrics? }`
 
+Outside the validity period of the bookable (`validFrom`, `validUntil`) nothing is available, in V1, the block periods (`reason: "validity-period"`) and the occupancy (`reason: "validity-period"`) too.
+
 ### GET /api/:tenant/bookables/:id/availability/v2
 
 Alias for the primary `/availability` endpoint (same V2 engine). Optional auth.
