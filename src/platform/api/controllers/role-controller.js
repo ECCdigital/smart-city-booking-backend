@@ -4,6 +4,7 @@ const { Role } = require("../../../commons/entities/role/role");
 const { v4: uuidv4 } = require("uuid");
 const { NotFoundError } = require("../../../errors/BaseError");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 
 const logger = createComponentLogger("role-controller.js");
 
@@ -42,7 +43,7 @@ class RoleController {
       logger.info(`Sending ${allowedRoles.length} roles to user ${user?.id}`);
       response.status(200).send(allowedRoles);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get roles");
     }
   }
@@ -81,7 +82,7 @@ class RoleController {
       logger.info(`Sending ${allowedRoles.length} roles to user ${userId}`);
       return res.status(200).json(allowedRoles);
     } catch (err) {
-      logger.error("Error in getUserRolesByTenant:", err);
+      failRequestWith(res, err);
       return res.status(500).json({ error: "Could not get user roles" });
     }
   }
@@ -104,7 +105,7 @@ class RoleController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get role");
     }
   }
@@ -123,7 +124,7 @@ class RoleController {
       logger.info(`Created role ${role.id} by user ${user?.id}`);
       response.sendStatus(201);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not create role");
     }
   }
@@ -143,7 +144,7 @@ class RoleController {
       logger.info(`Updated role ${role.id} by user ${user?.id}`);
       response.sendStatus(201);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not update role");
     }
   }
@@ -166,7 +167,7 @@ class RoleController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not remove role");
     }
   }

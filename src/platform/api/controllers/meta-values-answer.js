@@ -6,6 +6,7 @@
  * for the public, the tenant's whole for the staff.
  */
 
+const { failRequestWith } = require("../../../middleware/logger");
 const createComponentLogger = require("../../../middleware/logger");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { BaseError } = require("../../../errors/BaseError");
@@ -44,7 +45,7 @@ async function answerMetaValues(
     if (err instanceof BaseError) {
       return next(err);
     }
-    logger.error(err);
+    failRequestWith(response, err);
     response.status(500).send(`Could not get ${name}`);
   }
 }

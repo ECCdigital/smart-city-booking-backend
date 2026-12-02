@@ -1,4 +1,4 @@
-const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const {
   DEFAULT_MAIL_SNIPPETS,
 } = require("../../../commons/mail-service/templates/default-mail-snippets");
@@ -6,8 +6,6 @@ const {
   OVERRIDABLE_SNIPPETS,
   templateVariableCatalog,
 } = require("../../../commons/mail-service/templates/mail-snippet-overrides");
-
-const logger = createComponentLogger("mail-template-controller.js");
 
 /**
  * Web Controller for the mail templates. The right is the router's
@@ -24,7 +22,7 @@ class MailTemplateController {
         }),
       });
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get default mail templates");
     }
   }

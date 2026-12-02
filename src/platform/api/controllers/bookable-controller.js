@@ -84,7 +84,7 @@ class BookableController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send(`Could not get bookables`);
     }
   }
@@ -117,7 +117,7 @@ class BookableController {
         .status(200)
         .send(await withLockerDetails(tenant, allowedBookables));
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send(`Could not get bookables`);
     }
   }
@@ -175,7 +175,7 @@ class BookableController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(`${tenant} -- ${err.message}`);
+      failRequestWith(response, err);
       response.status(500).send(`Could not get bookable`);
     }
   }
@@ -263,7 +263,7 @@ class BookableController {
       const [withDetails] = await withLockerDetails(tenant, [bookable]);
       response.status(200).send(withDetails);
     } catch (err) {
-      logger.error(`${tenant} -- ${err.message}`);
+      failRequestWith(response, err);
       response.status(500).send(`Could not get bookable`);
     }
   }
@@ -569,7 +569,7 @@ class BookableController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not remove bookable");
     }
   }
@@ -648,7 +648,7 @@ class BookableController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get opening hours");
     }
   }
@@ -700,7 +700,7 @@ class BookableController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get bookable occupancy");
     }
   }
@@ -797,7 +797,7 @@ class BookableController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get bookable price categories");
     }
   }
@@ -819,7 +819,7 @@ class BookableController {
 
       response.status(200).send(template);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get bookable template");
     }
   }
@@ -843,7 +843,7 @@ class BookableController {
         await BookableManager.checkPublicBookableCount(tenant);
       response.status(200).send(isCreateAllowed);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not check if creation is possible");
     }
   }

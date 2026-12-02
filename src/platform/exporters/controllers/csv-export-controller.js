@@ -7,9 +7,7 @@ const {
 const {
   BOOKING_STATE,
 } = require("../../../commons/services/customer-upload/customer-upload-state");
-const createComponentLogger = require("../../../middleware/logger");
-
-const logger = createComponentLogger("csv-export-controller.js");
+const { failRequestWith } = require("../../../middleware/logger");
 
 /**
  * The column "Nachweise": the least favourable
@@ -121,7 +119,7 @@ class CsvExportController {
       response.setHeader("Content-Type", "text/csv");
       response.status(200).send(csvResult);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get event bookings");
     }
   }

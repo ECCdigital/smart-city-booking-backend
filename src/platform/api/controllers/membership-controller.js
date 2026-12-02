@@ -1,9 +1,7 @@
 const MembershipService = require("../../../commons/services/membership/membership-service");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
 
-const createComponentLogger = require("../../../middleware/logger");
-
-const logger = createComponentLogger("membership-controller.js");
+const { failRequestWith } = require("../../../middleware/logger");
 
 /**
  * Web Controller for the memberships. The right is the router's
@@ -17,7 +15,7 @@ class MembershipController {
 
       response.status(200).send(memberships);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       return response
         .status(error.code || 500)
         .send(error.message || "Could not retrieve memberships");
@@ -34,7 +32,7 @@ class MembershipController {
 
       response.status(200).send(memberships);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       return response
         .status(error.code || 500)
         .send(error.message || "Could not retrieve memberships");
@@ -50,7 +48,7 @@ class MembershipController {
 
       response.status(200).send(pendingApprovalMemberships);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       return response
         .status(error.code || 500)
         .send(error.message || "Could not retrieve pending memberships");

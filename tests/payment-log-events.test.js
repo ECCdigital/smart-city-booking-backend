@@ -14,10 +14,7 @@ const request = require("supertest");
 const sinon = require("sinon");
 const axios = require("axios");
 
-const {
-  requestContext,
-  requestLogger,
-} = require("../src/middleware/logger");
+const { requestContext, requestLogger } = require("../src/middleware/logger");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
 const TenantModel = require("../src/commons/data-managers/models/tenantModel");

@@ -1,4 +1,5 @@
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const {
   anyReachIn,
   scopeOf,
@@ -112,6 +113,7 @@ class AccessController {
         logger.warn(
           `${tenant} -- user ${user.id} tried to ${action} access-point ${accessPointId} outside booking ${bookingId}`,
         );
+        failRequestWith(response, err);
         return response.sendStatus(403);
       }
 
@@ -142,7 +144,7 @@ class AccessController {
         });
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, errorMessage);
     }
   }
@@ -176,7 +178,7 @@ class AccessController {
 
       return ApiResponse.ok(response, { data: outcome.data });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not resolve scan code");
     }
   }
@@ -222,7 +224,7 @@ class AccessController {
         });
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not close access point");
     }
   }
@@ -258,7 +260,7 @@ class AccessController {
 
       return ApiResponse.ok(response, { data: status });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not get open status");
     }
   }
@@ -301,7 +303,7 @@ class AccessController {
         });
       }
 
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not get access point status");
     }
   }
@@ -343,7 +345,7 @@ class AccessController {
 
       return ApiResponse.ok(response, { data: points, accessEligibility });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not get access points");
     }
   }
@@ -379,7 +381,7 @@ class AccessController {
 
       return ApiResponse.ok(response, { data: bookings });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not get access bookings");
     }
   }
@@ -417,7 +419,7 @@ class AccessController {
 
       return ApiResponse.ok(response, { data: bookings });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return ApiResponse.error(response, "Could not get access point bookings");
     }
   }

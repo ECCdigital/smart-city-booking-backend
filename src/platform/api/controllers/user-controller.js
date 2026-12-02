@@ -1,6 +1,7 @@
 const UserManager = require("../../../commons/data-managers/user-manager");
 const { User } = require("../../../commons/entities/user/user");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const UserService = require("../../../commons/services/user-service");
 const SuspensionService = require("../../../commons/services/user/suspension-service");
 const BlacklistService = require("../../../commons/services/blacklist/blacklist-service");
@@ -55,7 +56,7 @@ class UserController {
 
       response.status(200).send(userObjects);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get Users");
     }
   }
@@ -82,7 +83,7 @@ class UserController {
 
       response.status(200).send(await withMatch(userObject));
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get user");
     }
   }
@@ -132,7 +133,7 @@ class UserController {
       // hash (ECCdigital/tickets#260).
       response.status(200).send(newUser.exportPublic());
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not create user");
     }
   }
@@ -204,7 +205,7 @@ class UserController {
 
       response.sendStatus(200);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not update user");
     }
   }
@@ -233,7 +234,7 @@ class UserController {
 
       response.status(200).send(changeResult);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.status || 500)
         .send(error.message || "could not change user id");
@@ -325,7 +326,7 @@ class UserController {
       );
       response.sendStatus(200);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not remove user");
     }
   }
@@ -376,7 +377,7 @@ class UserController {
 
       response.status(200).send(updatedUser);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not update user");
     }
   }
@@ -406,7 +407,7 @@ class UserController {
 
       response.status(200).send(filteredUserObjects.map((user) => user.id));
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get User IDs");
     }
   }

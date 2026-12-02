@@ -20,6 +20,7 @@ const { personHash } = require("../../../middleware/log-hash");
 const { primaryEmailFromMail } = require("../../utilities/checkout-utils");
 const checkoutPolicy = require("./checkout-policy");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
+const { CheckoutError } = require("../../../errors/CheckoutError");
 const { checkoutReasonOf } = require("./normalize-check-error");
 
 const logger = createComponentLogger("checkout");
@@ -89,6 +90,25 @@ function checkoutOutcomeOf(err) {
   return reason === CHECKOUT_REASONS.UNKNOWN
     ? { result: CHECKOUT_RESULT.FAILED, err }
     : { result: CHECKOUT_RESULT.REJECTED, reason };
+}
+
+/**
+ * The error the request line of a refused or failed checkout names: a
+ * refusal as a `CheckoutError` with its reason, so `err_code` is the code
+ * the API answers, a failure as the error it failed with.
+ *
+ * @param {*} err What the checkout threw, or a reason code the API answers
+ * @returns {*}
+ */
+function checkoutErrorOf(err) {
+  const outcome =
+    typeof err === "string"
+      ? { result: CHECKOUT_RESULT.REJECTED, reason: err }
+      : checkoutOutcomeOf(err);
+  if (outcome.result !== CHECKOUT_RESULT.REJECTED) return outcome.err;
+  return err instanceof CheckoutError
+    ? err
+    : new CheckoutError({ reason: outcome.reason });
 }
 
 /** The bookable a refusal names: its own, else the one noted on it. */
@@ -220,6 +240,7 @@ function logCheckoutCompleted(context, bookings, groupId) {
 module.exports = {
   CHECKOUT_RESULT,
   asTechnicalFailure,
+  checkoutErrorOf,
   checkoutOutcomeOf,
   checkoutPersonOf,
   logCheckoutCompleted,

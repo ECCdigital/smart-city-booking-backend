@@ -1,3 +1,5 @@
+const ApiResponse = require("../../../commons/utilities/api-response");
+const { failRequestWith } = require("../../../middleware/logger");
 const EventManager = require("../../../commons/data-managers/event-manager");
 const { Event } = require("../../../commons/entities/event/event");
 const createComponentLogger = require("../../../middleware/logger");
@@ -41,7 +43,7 @@ class EventController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.warn(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get events");
     }
   }
@@ -71,7 +73,7 @@ class EventController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.warn(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get event");
     }
   }
@@ -99,9 +101,9 @@ class EventController {
       response.status(200).send({ bookedSeats: count });
     } catch (err) {
       if (err instanceof BaseError) {
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.warn(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get booked seats count");
     }
   }
@@ -137,10 +139,9 @@ class EventController {
       response.sendStatus(201);
     } catch (err) {
       if (err instanceof BaseError) {
-        logger.warn({ err: err.toJSON() }, `${err.name}: ${err.code}`);
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not create event");
     }
   }
@@ -193,10 +194,9 @@ class EventController {
       response.sendStatus(201);
     } catch (err) {
       if (err instanceof BaseError) {
-        logger.warn({ err: err.toJSON() }, `${err.name}: ${err.code}`);
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not update event");
     }
   }
@@ -220,7 +220,7 @@ class EventController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not remove event");
     }
   }
@@ -256,7 +256,7 @@ class EventController {
       const isCreateAllowed = await EventManager.checkPublicEventCount(tenant);
       response.status(200).send(isCreateAllowed);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not check if creation is possible");
     }
   }

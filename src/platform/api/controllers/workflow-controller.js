@@ -1,6 +1,7 @@
 const WorkflowManager = require("../../../commons/data-managers/workflow-manager");
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const Workflow = require("../../../commons/entities/workflow/workflow");
 
 const logger = createComponentLogger("workflow-controller.js");
@@ -21,7 +22,7 @@ class WorkflowController {
 
       res.status(200).send(workflow);
     } catch (error) {
-      logger.error("WorkflowController - getWorkflow: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }
@@ -41,7 +42,7 @@ class WorkflowController {
       logger.info(`${tenantId} -- User ${user?.id} created workflow`);
       res.status(200).send(createdWorkflow);
     } catch (error) {
-      logger.error("WorkflowController - createWorkflow: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }
@@ -60,7 +61,7 @@ class WorkflowController {
       logger.info(`${tenantId} -- User ${user?.id} updated workflow`);
       res.status(200).send(updatedWorkflow);
     } catch (error) {
-      logger.error("WorkflowController - updateWorkflow: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }
@@ -77,7 +78,7 @@ class WorkflowController {
       );
       res.status(200).send(states);
     } catch (error) {
-      logger.error("WorkflowController - getWorkflowStates: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }
@@ -103,7 +104,7 @@ class WorkflowController {
 
       res.status(200).send(updatedWorkflow);
     } catch (error) {
-      logger.error("WorkflowController - updateTask: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }
@@ -125,7 +126,7 @@ class WorkflowController {
 
       res.status(200).send(updatedWorkflow);
     } catch (error) {
-      logger.error("WorkflowController - archiveTask: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }
@@ -143,7 +144,7 @@ class WorkflowController {
 
       res.status(200).send(backlog);
     } catch (error) {
-      logger.error("WorkflowController - getBacklog: ", error);
+      failRequestWith(res, error);
       res.status(500).send();
     }
   }

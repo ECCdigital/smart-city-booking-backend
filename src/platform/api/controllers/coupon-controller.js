@@ -3,6 +3,7 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const { Coupon } = require("../../../commons/entities/coupon/coupon");
 const { scopeOf } = require("../../../commons/services/authorization");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const CouponService = require("../../../commons/services/coupon-service");
 
 const logger = createComponentLogger("coupon-controller.js");
@@ -28,11 +29,11 @@ class CouponController {
         );
         response.status(201).send(updatedCoupon);
       } catch (err) {
-        logger.error(err);
+        failRequestWith(response, err);
         return response.status(400).send(err.message);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not create coupon");
     }
   }
@@ -60,11 +61,11 @@ class CouponController {
         );
         response.status(201).send(updatedCoupon);
       } catch (err) {
-        logger.error(err);
+        failRequestWith(response, err);
         return response.status(400).send(err.message);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not update coupon");
     }
   }
@@ -84,7 +85,7 @@ class CouponController {
       );
       response.status(200).send(allowedCoupons);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send(err);
     }
   }
@@ -92,8 +93,6 @@ class CouponController {
   static async getCoupon(request, response) {
     const tenant = request.params.tenant;
     const { id } = request.params;
-
-    console.log(`Getting coupon with id ${id} for tenant ${tenant}`);
 
     // The lookup asks as the public (`coupon.lookup`): a tenant without a
     // public projection has no coupons to look up (ADR 0003), the 404
@@ -115,7 +114,7 @@ class CouponController {
       }
       response.status(200).send(coupon);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(400).send(err.message);
     }
   }
@@ -142,7 +141,7 @@ class CouponController {
       );
       response.status(204).send();
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not delete coupon");
     }
   }

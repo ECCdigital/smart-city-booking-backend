@@ -1,4 +1,5 @@
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const AccessAuditService = require("../../../commons/services/access/access-audit-service");
 
 const logger = createComponentLogger("access-audit-controller.js");
@@ -67,7 +68,7 @@ class AccessAuditController {
       );
       return response.status(200).send(csv);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not export access audit log");
     }
   }

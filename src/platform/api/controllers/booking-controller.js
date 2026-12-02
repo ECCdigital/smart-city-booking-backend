@@ -170,7 +170,7 @@ class BookingController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get bookings");
     }
   }
@@ -212,7 +212,7 @@ class BookingController {
       );
       response.status(200).send(view);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get assigned bookings");
     }
   }
@@ -328,7 +328,7 @@ class BookingController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get related bookings");
     }
   }
@@ -367,7 +367,7 @@ class BookingController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get booking");
     }
   }
@@ -413,7 +413,7 @@ class BookingController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get booking status");
     }
   }
@@ -744,7 +744,7 @@ class BookingController {
             );
       return response.status(200).send(preview);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send(err.message || "Could not calculate cancellation refund");
@@ -768,7 +768,7 @@ class BookingController {
       );
       return response.status(200).send(preview);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send(err.message || "Could not calculate cancellation refund");
@@ -792,7 +792,7 @@ class BookingController {
       );
       return response.status(200).send(preview);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send(err.message || "Could not calculate cancellation refund");
@@ -813,6 +813,7 @@ class BookingController {
         try {
           CancellationRefundService.validateRefundPercentage(refundPercentage);
         } catch (error) {
+          failRequestWith(response, error);
           return response.status(400).send(error.code);
         }
       }
@@ -1003,7 +1004,7 @@ class BookingController {
       );
       response.status(200).send(allowedBookings);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get event bookings");
     }
   }
@@ -1047,7 +1048,7 @@ class BookingController {
 
       return response.status(200).send(receipt);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get receipt");
     }
   }
@@ -1218,7 +1219,7 @@ class BookingController {
 
       return response.status(200).send(invoice);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get invoice");
     }
   }
@@ -1337,7 +1338,7 @@ class BookingController {
 
       return response.status(200).send(cancellationReceipt);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get cancellation receipt");
     }
   }
@@ -1381,7 +1382,7 @@ class BookingController {
 
       return response.status(200).send(withdrawalReceipt);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get withdrawal receipt");
     }
   }
@@ -1407,7 +1408,7 @@ class BookingController {
       logger.info(`${tenant} -- sending public booking status to user`);
       return response.status(200).send(status);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send("Could not get public booking status");
@@ -1439,7 +1440,7 @@ class BookingController {
         return response.sendStatus(401);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.code || 500)
         .send("Could not check booking ownership");

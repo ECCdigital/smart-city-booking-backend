@@ -191,6 +191,7 @@ class AuthenticationController {
         error.status === 404
           ? "User not found. Registration required."
           : error.message || "SSO authentication failed";
+      failRequestWith(response, error);
       response.status(error.status || 401).json({
         success: false,
         message,
@@ -218,7 +219,7 @@ class AuthenticationController {
         authType: "keycloak",
       });
     } catch (error) {
-      logger.error("SSO verify failed:", error.message);
+      failRequestWith(response, error);
       response.status(error.status || 401).json({
         success: false,
         message: error.message || "Token verification failed",
@@ -408,6 +409,7 @@ class AuthenticationController {
       response.sendStatus(201);
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
+      failRequestWith(response, error);
       response.status(error.status).send(error.message);
     }
   }
@@ -532,6 +534,7 @@ class AuthenticationController {
       return response.status(200).send("Password reset successfully");
     } catch (error) {
       logRefusedOrFail(response, RESET_CONFIRM, error, id);
+      failRequestWith(response, error);
       return response
         .status(error.status || 500)
         .send(error.message || "Password reset failed");
@@ -641,6 +644,7 @@ class AuthenticationController {
       });
     } catch (error) {
       logRefusedOrFail(response, VERIFY_CONFIRM, error, id);
+      failRequestWith(response, error);
       return response
         .status(error.status || 500)
         .send(error.message || "Email verification failed");
@@ -652,7 +656,7 @@ class AuthenticationController {
       const methods = await CardAuthService.getAvailableCardAuthMethods();
       response.status(200).json({ methods });
     } catch (error) {
-      logger.error("Failed to get card auth methods", error);
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -703,6 +707,7 @@ class AuthenticationController {
       });
     } catch (error) {
       logSigninFailure("card", error, cardRefusal, response);
+      failRequestWith(response, error);
       response.status(error.status || 500).json({
         message: error.message || "Card authentication failed",
         reason: error.reason || undefined,
@@ -765,7 +770,7 @@ class AuthenticationController {
       });
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
-      logger.error("Card signup failed:", error);
+      failRequestWith(response, error);
       response.status(error.status || 500).json({
         message: error.message || "Card registration failed",
         reason: error.reason || undefined,
@@ -786,7 +791,7 @@ class AuthenticationController {
         `${process.env.FRONTEND_URL}/auth/card/link-success`,
       );
     } catch (error) {
-      logger.error("Card link confirmation failed:", error);
+      logger.error({ err: error }, "Card link confirmation failed");
       return response.redirect(
         `${process.env.FRONTEND_URL}/auth/card/link-failed?reason=${encodeURIComponent(
           error.reason || error.message || "unknown",
@@ -806,7 +811,7 @@ class AuthenticationController {
 
       return response.status(200).json({ success: true });
     } catch (error) {
-      logger.error("Card link confirmation failed:", error);
+      failRequestWith(response, error);
       return response.status(error.status || 500).json({
         message: "Card link confirmation failed",
         reason: error.reason || error.message || "unknown",
