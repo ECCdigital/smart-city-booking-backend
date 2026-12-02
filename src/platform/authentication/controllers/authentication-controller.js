@@ -1,6 +1,13 @@
 const UserManager = require("../../../commons/data-managers/user-manager");
 const { User } = require("../../../commons/entities/user/user");
 const createComponentLogger = require("../../../middleware/logger");
+const {
+  failRequestWith,
+  routineRequest,
+} = require("../../../middleware/logger");
+const { personHash } = require("../../../middleware/log-hash");
+const { logTokenRefusal } = require("../../../middleware/auth-middleware");
+const { logSignin } = require("../signin-log");
 const SsoService = require("../../../commons/services/sso/sso-service");
 const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
@@ -43,6 +50,34 @@ function answeredAddressBlacklisted(response, error) {
   return true;
 }
 
+/** Why Keycloak's token did not sign in, for the log. */
+function ssoRefusal(error) {
+  if (error.status === 404) return "unknown_user";
+  if (/suspended/.test(error.message)) return "suspended";
+  return "invalid_token";
+}
+
+/** Why a card did not sign in, for the log. */
+function cardRefusal(error) {
+  if (error.reason === "email_not_verified") return "not_verified";
+  if (/suspended/.test(error.message)) return "suspended";
+  if (error.reason) return `card_${error.reason}`;
+  return "card_app_unavailable";
+}
+
+/**
+ * Writes a sign-in by SSO or card that failed: refused (status below 500)
+ * as `auth.signin` `rejected` with the reason `refusalOf` names; any other
+ * error goes to the request line, which names it, once.
+ */
+function logSigninFailure(method, error, refusalOf, response) {
+  if (typeof error?.status === "number" && error.status < 500) {
+    logSignin({ method, result: "rejected", reason: refusalOf(error) });
+  } else {
+    failRequestWith(response, error);
+  }
+}
+
 /**
  * Controller for user authentication.
  *
@@ -66,7 +101,7 @@ class AuthenticationController {
         context,
       );
 
-      logger.info(`User ${user.id} signed in.`);
+      logSignin({ method: "password", result: "ok", address: user.id });
       response.status(200).json({
         user: requestedUser,
         permissions,
@@ -74,7 +109,7 @@ class AuthenticationController {
         refreshToken,
       });
     } catch (error) {
-      logger.error(`could not sign in ${user?.id}`, error);
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -92,7 +127,7 @@ class AuthenticationController {
 
       const user = await SsoService.handleLogin(token);
 
-      logger.info(`SSO login for user ${user.id}`);
+      logSignin({ method: "sso", result: "ok", address: user.id });
 
       response.status(200).json({
         success: true,
@@ -101,7 +136,7 @@ class AuthenticationController {
         authType: "keycloak",
       });
     } catch (error) {
-      logger.error("SSO login failed:", error);
+      logSigninFailure("sso", error, ssoRefusal, response);
       const message =
         error.status === 404
           ? "User not found. Registration required."
@@ -185,7 +220,15 @@ class AuthenticationController {
         await JwtHelper.revokeToken(refreshToken, "token_rotation");
       }
 
-      logger.info(`Tokens refreshed for user ${user.id}`);
+      logger.debug(
+        {
+          logEvent: "auth.refresh",
+          result: "ok",
+          userHash: personHash(user.id),
+        },
+        "Tokens refreshed",
+      );
+      routineRequest(response);
 
       response.json({
         success: true,
@@ -193,7 +236,7 @@ class AuthenticationController {
         refreshToken: newRefreshToken,
       });
     } catch (error) {
-      logger.error("Token refresh failed:", error);
+      logTokenRefusal(error);
       response.status(401).json({
         success: false,
         message: "Invalid refresh token",
@@ -326,15 +369,23 @@ class AuthenticationController {
           await JwtHelper.revokeToken(refreshToken, "logout");
         }
 
-        logger.info(`User ${request.user?.id} signed out, tokens revoked`);
+        logger.debug(
+          {
+            logEvent: "auth.signout",
+            result: "ok",
+            userHash: personHash(request.user?.id),
+          },
+          "Signed out",
+        );
       }
+      routineRequest(response);
 
       response.status(200).json({
         success: true,
         message: "Logged out successfully",
       });
     } catch (error) {
-      logger.error("Signout error:", error);
+      failRequestWith(response, error);
       response.status(500).json({
         success: false,
         message: "Logout failed",
@@ -365,11 +416,13 @@ class AuthenticationController {
     try {
       const additionalUrl = await UserService.releaseHook(hookID);
 
-      logger.info(`Hook ${hookID} released.`);
-
+      // No line: the hook id is a secret, and a release says nothing.
       response.redirect(`${process.env.FRONTEND_URL}${additionalUrl}`);
     } catch (err) {
-      logger.error(err);
+      // A link not found or used before is no failure of the API.
+      if (!(err?.status < 500)) {
+        logger.error({ err }, "Hook could not be released");
+      }
       response.redirect(`${process.env.FRONTEND_URL}/login`);
     }
   }
@@ -554,7 +607,7 @@ class AuthenticationController {
       const accessToken = await JwtHelper.generateToken(user, context);
       const refreshToken = await JwtHelper.generateRefreshToken(user, context);
 
-      logger.info(`User ${user.id} signed in via card auth (app: ${appId})`);
+      logSignin({ method: "card", result: "ok", address: user.id });
 
       return response.status(200).json({
         requiresRegistration: false,
@@ -566,7 +619,7 @@ class AuthenticationController {
         cardAppId: appId,
       });
     } catch (error) {
-      logger.error("Card signin failed:", error);
+      logSigninFailure("card", error, cardRefusal, response);
       response.status(error.status || 500).json({
         message: error.message || "Card authentication failed",
         reason: error.reason || undefined,

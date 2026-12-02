@@ -1,5 +1,8 @@
 const RateLimitEventManager = require("../../data-managers/rate-limit-event-manager");
 const { TooManyRequestsError } = require("../../../errors/BaseError");
+const createComponentLogger = require("../../../middleware/logger");
+
+const logger = createComponentLogger("rate-limiter.js");
 
 /**
  * A sliding-window rate limiter over the `RateLimitEvent` collection, safe
@@ -16,6 +19,8 @@ class RateLimiter {
    *
    * @param {Object} params
    * @param {string} params.key The limited subject, e.g. `signup:ip:203.0.113.7`
+   * @param {string} [params.name] The name of the limit for the log, e.g.
+   *   `signup_per_ip`; never the subject
    * @param {number} params.limit Attempts allowed per window (≥ 1)
    * @param {number} params.windowMs Length of the sliding window (> 0)
    * @param {number} [params.cost=1] How many attempts this one counts as (≥ 1)
@@ -24,7 +29,14 @@ class RateLimiter {
    *   `retryAfterSeconds` is 0 when allowed, otherwise the seconds until a
    *   slot frees (at least 1).
    */
-  static async consume({ key, limit, windowMs, cost = 1, now = new Date() }) {
+  static async consume({
+    key,
+    name,
+    limit,
+    windowMs,
+    cost = 1,
+    now = new Date(),
+  }) {
     if (typeof key !== "string" || key.length === 0) {
       throw new Error("RateLimiter.consume: key must be a non-empty string");
     }
@@ -48,6 +60,15 @@ class RateLimiter {
     }
 
     await takeBack();
+    // The name only: the key holds the subject, an IP or an address.
+    logger.warn(
+      {
+        logEvent: "rate_limit.check",
+        result: "rejected",
+        reason: name ?? "unnamed",
+      },
+      "Rate limit exceeded",
+    );
 
     // Without our rows there are `count - cost` attempts in the window; all
     // of ours fit once `count - limit` of the oldest have left it.

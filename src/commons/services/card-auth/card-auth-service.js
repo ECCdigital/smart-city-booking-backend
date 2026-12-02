@@ -78,7 +78,6 @@ class CardAuthService {
       }
 
       const permissions = await UserManager.getUserPermissions(user.id);
-      logger.info(`Card auth login: user=${user.id}, app=${appId}`);
 
       return { status: "authenticated", user, permissions };
     }

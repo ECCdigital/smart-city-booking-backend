@@ -36,9 +36,6 @@ class TokenSessionService {
       });
 
       await session.save();
-      logger.debug(`Token session created for user ${sessionData.userId}`, {
-        jti: sessionData.jti,
-      });
       return session;
     } catch (error) {
       logger.error("Error creating token session:", error);
@@ -90,11 +87,10 @@ class TokenSessionService {
       );
 
       if (result.modifiedCount > 0) {
-        logger.info(`Token ${jti} added to blacklist`, { reason });
         return true;
       }
 
-      logger.warn(`Token session ${jti} not found, creating revoked entry`);
+      logger.warn("Token session not found, nothing revoked");
       return false;
     } catch (error) {
       logger.error("Error adding token to blacklist:", error);
