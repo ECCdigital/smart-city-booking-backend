@@ -36,6 +36,10 @@ const {
 } = require("../../../commons/utilities/legal-documents");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
 const {
+  getCustomerUploadSettingsError,
+  normalizeCustomerUploadSettings,
+} = require("../../../commons/services/customer-upload/customer-upload-rules");
+const {
   BaseError,
   BadRequestError,
   ForbiddenError,
@@ -385,6 +389,24 @@ class TenantController {
         return response.status(400).send(descriptionError);
       }
 
+      // The settings of customer uploads, checked as at a change: with the
+      // defaults for what the request leaves out.
+      if (
+        Object.prototype.hasOwnProperty.call(request.body, "customerUploads")
+      ) {
+        request.body.customerUploads = normalizeCustomerUploadSettings(
+          request.body.customerUploads,
+        );
+        const customerUploadsError = getCustomerUploadSettingsError(
+          request.body.customerUploads,
+        );
+        if (customerUploadsError) {
+          return response
+            .status(customerUploadsError.statusCode)
+            .send(customerUploadsError.toJSON());
+        }
+      }
+
       // A new tenant has no stored secret a marker could stand for.
       StoredSecretService.restore(null, request.body);
 
@@ -461,6 +483,7 @@ class TenantController {
         "notifyOnNewBooking",
         "notifySupervisorsOnBooking",
         "notifyOwnersOnInvitationAccepted",
+        "customerUploads",
         "catalogParticipation",
         "bookableCustomFields",
         "cancellationTemplate",
@@ -533,6 +556,24 @@ class TenantController {
       const descriptionError = validateDescriptionField(request.body);
       if (descriptionError) {
         return response.status(400).send(descriptionError);
+      }
+
+      if (
+        Object.prototype.hasOwnProperty.call(request.body, "customerUploads")
+      ) {
+        // What the request leaves out keeps its stored value.
+        request.body.customerUploads = normalizeCustomerUploadSettings({
+          ...tenant.customerUploads,
+          ...request.body.customerUploads,
+        });
+        const customerUploadsError = getCustomerUploadSettingsError(
+          request.body.customerUploads,
+        );
+        if (customerUploadsError) {
+          return response
+            .status(customerUploadsError.statusCode)
+            .send(customerUploadsError.toJSON());
+        }
       }
 
       // Checked is what the request brings, not what is already stored: a

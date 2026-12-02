@@ -1,6 +1,7 @@
 /**
- * The rate limits of the public entry points (spec §6.3) and of the geo
- * services (map ECCdigital/tickets#372), with their
+ * The rate limits of the public entry points (spec §6.3), of the geo
+ * services (map ECCdigital/tickets#372) and of the storefront's search
+ * (ECCdigital/tickets#1254), with their
  * defaults and the environment variables that override them. Each limit is
  * read at call time, so a changed environment counts at once. Every limit
  * has its own key even when two of them guard the same subject: the limiter
@@ -131,7 +132,44 @@ function geoTilesOutbound() {
   };
 }
 
+/**
+ * Uploads and deletions of customer uploads,
+ * so nobody makes load by uploading and deleting in a loop: per booking 30,
+ * per person 60 and per IP 60 an hour, all at once. A checkout with
+ * customer uploads has no booking yet, a guest no
+ * person: those limits are left out.
+ */
+function customerUploadLimits({ bookingId = null, userId = null, ip }) {
+  return [
+    bookingId && {
+      key: `customer-upload:booking:${bookingId}`,
+      ...limitFrom("RATE_LIMIT_CUSTOMER_UPLOAD_PER_BOOKING", 30, 3600),
+    },
+    userId && {
+      key: `customer-upload:user:${normalizeSubject(userId)}`,
+      ...limitFrom("RATE_LIMIT_CUSTOMER_UPLOAD_PER_USER", 60, 3600),
+    },
+    {
+      key: `customer-upload:ip:${ip}`,
+      ...limitFrom("RATE_LIMIT_CUSTOMER_UPLOAD_PER_IP", 60, 3600),
+    },
+  ].filter(Boolean);
+}
+
+/**
+ * Bookables per IP asked by `POST /bookables/occupancy`: 2000 in 5 minutes.
+ * Each bookable of a request is one attempt, as it runs one checkout
+ * (ECCdigital/tickets#1254).
+ */
+function periodOccupancyPerIp(ip) {
+  return {
+    key: `period-occupancy:ip:${ip}`,
+    ...limitFrom("RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP", 2000, 300),
+  };
+}
+
 module.exports = {
+  customerUploadLimits,
   signupPerIp,
   verificationMailPerAccount,
   verificationMailPerIp,
@@ -141,5 +179,6 @@ module.exports = {
   geoPerUser,
   geoOutbound,
   geoTilesOutbound,
+  periodOccupancyPerIp,
   positiveInt,
 };

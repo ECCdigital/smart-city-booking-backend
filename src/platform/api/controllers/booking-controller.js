@@ -35,6 +35,11 @@ const {
 } = require("../../../commons/services/booking-lifecycle");
 const { answerTransitionError } = require("./transition-error-answer");
 const {
+  withCustomerUploadState,
+  customerUploadScopeOf,
+} = require("./customer-upload-answer");
+
+const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
 const {
@@ -153,6 +158,12 @@ class BookingController {
         },
       );
 
+      await withCustomerUploadState(
+        allowedBookings,
+        allowedBookings,
+        customerUploadScopeOf(request),
+      );
+
       logger.info(
         `${tenant} -- sending ${allowedBookings.length} allowed bookings to user ${user?.id}`,
       );
@@ -194,6 +205,9 @@ class BookingController {
         (booking) => booking.exportCustomer(),
         { withWithdrawalUrl: true },
       );
+      // Each with its group, for proofs handed in for several bookings of
+      // a series at once.
+      await withCustomerUploadState(view, bookings, null, { withGroup: true });
 
       logger.info(
         `${tenant} -- sending ${bookings.length} assigned bookings to user ${user?.id}`,
@@ -303,6 +317,13 @@ class BookingController {
 
         response.status(200).send(anonymizedBookings);
       } else {
+        // The references of customer uploads never leave; the route reads
+        // no state of them.
+        await withCustomerUploadState(
+          bookings,
+          bookings,
+          customerUploadScopeOf(request),
+        );
         response.status(200).send(bookings);
       }
     } catch (err) {
@@ -337,6 +358,11 @@ class BookingController {
         if (!booking) {
           return BookingController._notFound(response, id);
         }
+        await withCustomerUploadState(
+          [booking],
+          [booking],
+          customerUploadScopeOf(request),
+        );
         logger.info(`${tenantId} -- sending booking ${id} to user ${user?.id}`);
         response.status(200).send(booking);
       } else {
@@ -416,6 +442,8 @@ class BookingController {
         bookingAttempt: request.body,
         policy: CheckoutPolicy.ADMIN_MANUAL,
         checkoutId,
+        // The proofs the staff hands in with it, if sent as multipart.
+        customerUploadFiles: request.customerUploadFiles ?? [],
       });
       return response.status(200).send(newBooking);
     } catch (err) {
@@ -705,6 +733,13 @@ class BookingController {
     }
   }
 
+  /**
+   * The refund preview of a cancellation. Under `own` it is the customer's
+   * preview of cancelling their own booking - the tiers, as `cancelBooking` stores
+   * them, in the customer's form - and refused where the customer may not
+   * cancel (403 `booking_user_cancellation_disabled`). Under `any` it is the
+   * administration's, which reads a request as its rejection.
+   */
   static async getCancellationRefundPreview(request, response) {
     try {
       const tenantId = request.params.tenant;
@@ -720,10 +755,16 @@ class BookingController {
         return response.sendStatus(404);
       }
 
-      const preview = await BookingService.getCancellationRefundPreview(
-        tenantId,
-        bookingId,
-      );
+      const preview =
+        request.reach === REACH.OWN
+          ? await BookingService.getUserCancellationRefundPreview(
+              tenantId,
+              bookingId,
+            )
+          : await BookingService.getCancellationRefundPreview(
+              tenantId,
+              bookingId,
+            );
       return response.status(200).send(preview);
     } catch (err) {
       logger.error(err);
@@ -974,6 +1015,14 @@ class BookingController {
               eventId,
               scopeOf(request),
             );
+
+      // The references of customer uploads never leave; the route reads no
+      // state of them.
+      await withCustomerUploadState(
+        allowedBookings,
+        allowedBookings,
+        customerUploadScopeOf(request),
+      );
 
       logger.info(
         `${tenantId} -- sending ${allowedBookings.length} allowed event bookings to user ${user?.id}`,
