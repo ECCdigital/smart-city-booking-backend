@@ -2,7 +2,7 @@ const {
   ItemCheckoutService,
   CheckoutPermissions,
 } = require("../../../commons/services/checkout/item-checkout-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { BaseError } = require("../../../errors/BaseError");
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
@@ -19,10 +19,7 @@ const { scopeOf } = require("../../../commons/services/authorization");
 const {
   CHECKOUT_REASONS,
 } = require("../../../commons/services/checkout/checkout-reasons");
-const logger = bunyan.createLogger({
-  name: "checkout-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("checkout-controller.js");
 
 /** The refusals of the customer uploads of a checkout. */
 const CUSTOMER_UPLOAD_REFUSALS = [

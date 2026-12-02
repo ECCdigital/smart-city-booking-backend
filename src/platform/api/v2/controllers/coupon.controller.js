@@ -4,13 +4,10 @@ const {
   COUPON_REASONS,
 } = require("../../../../commons/services/coupon/coupon-reasons");
 const { CouponError } = require("../../../../errors/CouponError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { scopeOf } = require("../../../../commons/services/authorization");
 
-const logger = bunyan.createLogger({
-  name: "coupon.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("coupon.controller.v2.js");
 
 class CouponControllerV2 {
   /**

@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
@@ -20,10 +20,7 @@ const {
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "document-issuance.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("document-issuance.js");
 
 /** Width the counter of a document number is padded to. */
 const NUMBER_WIDTH = 4;

@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const BookingManager = require("../../../../commons/data-managers/booking-manager");
 const {
   BOOKING_STATUS_REASONS,
@@ -10,10 +10,7 @@ const {
 } = require("../../../../commons/services/booking/booking-customer-view");
 const { scopeOf } = require("../../../../commons/services/authorization");
 
-const logger = bunyan.createLogger({
-  name: "booking-status.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-status.controller.v2.js");
 
 class BookingStatusControllerV2 {
   /**

@@ -1,13 +1,10 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const DashboardService = require("../../../../commons/services/dashboard/dashboard-service");
 const ApiResponse = require("../../../../commons/utilities/api-response");
 const { scopeOf } = require("../../../../commons/services/authorization");
 const { BaseError } = require("../../../../errors/BaseError");
 
-const logger = bunyan.createLogger({
-  name: "dashboard.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("dashboard.controller.v2.js");
 
 class DashboardControllerV2 {
   /**

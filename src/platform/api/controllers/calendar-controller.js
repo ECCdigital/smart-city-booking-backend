@@ -11,12 +11,9 @@ const {
   NotFoundError,
   BadRequestError,
 } = require("../../../errors/BaseError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "calendar-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("calendar-controller.js");
 
 /**
  * CalendarController class.

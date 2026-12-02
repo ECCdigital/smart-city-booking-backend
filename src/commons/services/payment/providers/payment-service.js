@@ -1,9 +1,6 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("payment-service");
 
 class PaymentService {
   /**

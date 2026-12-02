@@ -2,12 +2,9 @@ const InvitationService = require("../../../commons/services/invitation-service"
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { normalizeUserId } = require("../../../commons/utilities/user-id-utils");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "invitation-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("invitation-controller.js");
 
 class InvitationController {
   static async getInvitationsByTenantID(request, response) {

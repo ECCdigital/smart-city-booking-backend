@@ -1,17 +1,11 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
 const {
   StorageError,
   StorageNotFoundError,
 } = require("../../../errors/StorageError");
 
-const logger = bunyan.createLogger({
-  name: "storage-provider.js",
-  level: process.env.LOG_LEVEL,
-  // Provider errors carry their whole request, auth header included —
-  // the standard serializer keeps the message and the stack, nothing else.
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("storage-provider.js");
 
 /**
  * The storage provider contract — exactly seven operations, deliberately no

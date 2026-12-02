@@ -3,7 +3,6 @@ require("dotenv").config();
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
-const bunyan = require("bunyan");
 const swaggerUi = require("swagger-ui-express");
 
 const DatabaseManager = require("./commons/utilities/database-manager.js");
@@ -14,7 +13,12 @@ const {
 } = require("./commons/utilities/migration-state");
 const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
-const { requestLogger, startHeartbeat } = require("./middleware/logger.js");
+const {
+  createComponentLogger,
+  requestContext,
+  requestLogger,
+  startHeartbeat,
+} = require("./middleware/logger.js");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
 const { assertStorageConfig } = require("./commons/services/storage");
@@ -42,12 +46,12 @@ applySharpConcurrency();
 
 const dbm = DatabaseManager.getInstance();
 
-const logger = bunyan.createLogger({
-  name: "server.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("server.js");
 
 const app = express();
+
+// First: every line written while a request is handled carries its id.
+app.use(requestContext);
 
 const swaggerSpec = require("./docs/swagger-config");
 

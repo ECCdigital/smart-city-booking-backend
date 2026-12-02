@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 
 const MediaManager = require("../../../../commons/data-managers/media-manager");
 const MediaService = require("../../../../commons/services/media/media-service");
@@ -24,13 +24,7 @@ const {
 } = require("../../../../commons/services/media/media-reference");
 const MediaRights = require("../../../../commons/services/media/media-rights");
 
-const logger = bunyan.createLogger({
-  name: "media.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-  // Provider errors carry their whole request, auth header included —
-  // the standard serializer keeps the message and the stack, nothing else.
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("media.controller.v2.js");
 
 const PATCHABLE_FIELDS = ["title", "altText", "tags", "visibility"];
 

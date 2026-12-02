@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const AccessProvider = require("./access-provider");
 const TenantManager = require("../../../data-managers/tenant-manager");
 const UserManager = require("../../../data-managers/user-manager");
@@ -21,10 +21,7 @@ const APP_TYPE = "access";
 // How long iFBS keeps a box after `getBox` before it releases it again.
 const HOLD_TTL_MS = 2 * 60 * 1000;
 
-const logger = bunyan.createLogger({
-  name: "ifbs-access-provider.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("ifbs-access-provider.js");
 
 /**
  * iFBS bike boxes: an access point is a location, and iFBS chooses the box

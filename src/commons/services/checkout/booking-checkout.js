@@ -11,7 +11,7 @@
  */
 
 const { randomInt } = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { v4: uuidV4 } = require("uuid");
 const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
@@ -67,10 +67,7 @@ const {
   CUSTOMER_UPLOAD_REASONS,
 } = require("../customer-upload/customer-upload-service");
 
-const logger = bunyan.createLogger({
-  name: "booking-checkout.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-checkout.js");
 
 /** Who admits a booking: the administration under its policy, else the customer. */
 function triggerOf(policy) {

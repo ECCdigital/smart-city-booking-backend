@@ -4,12 +4,9 @@ const {
   isStorageFailure,
   readBookingDocument,
 } = require("../media/booking-documents");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "withdrawal-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("withdrawal-service.js");
 
 /**
  * The withdrawal receipt (glossary "Widerrufbeleg"): rendered for the

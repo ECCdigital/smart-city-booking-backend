@@ -1,5 +1,5 @@
 const CatalogService = require("../../../commons/services/catalog-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const InstanceManager = require("../../../commons/data-managers/instance-manager");
 const {
   BaseError,
@@ -15,10 +15,7 @@ const {
   assertCatalogSlugAccess,
 } = require("../../../commons/utilities/catalog-participation-utils");
 
-const logger = bunyan.createLogger({
-  name: "catalog-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("catalog-controller.js");
 
 /**
  * Whether the client's `If-None-Match` names the tag of the answer. The

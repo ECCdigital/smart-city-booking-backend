@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const {
   anyReachIn,
   scopeOf,
@@ -13,10 +13,7 @@ const {
   LockUnreachableError,
 } = require("../../../errors/LockUnreachableError");
 
-const logger = bunyan.createLogger({
-  name: "access-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-controller.js");
 
 class AccessController {
   /**

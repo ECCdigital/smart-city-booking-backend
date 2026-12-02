@@ -9,14 +9,11 @@
  * warns once (`warnIfContactMissing`, at boot).
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
 const { version } = require("../../../../package.json");
 
-const logger = bunyan.createLogger({
-  name: "geo-user-agent.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("geo-user-agent.js");
 
 const contactMail = () => (process.env.GEOCODER_CONTACT_EMAIL || "").trim();
 

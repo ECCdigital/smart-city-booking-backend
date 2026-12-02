@@ -1,6 +1,6 @@
 const EventManager = require("../../../commons/data-managers/event-manager");
 const { Event } = require("../../../commons/entities/event/event");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const EventService = require("../../../commons/services/event-service");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
@@ -12,10 +12,7 @@ const {
   reachesOf,
 } = require("../../../commons/services/authorization");
 
-const logger = bunyan.createLogger({
-  name: "event-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("event-controller.js");
 
 /**
  * Web Controller for Events.

@@ -5,7 +5,7 @@
  * starts at (§2 "Startstufe").
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const TenantManager = require("../../data-managers/tenant-manager");
 const SupervisionHistoryManager = require("../../data-managers/supervision-history-manager");
 const SupervisionNotificationService = require("./supervision-notification-service");
@@ -26,10 +26,7 @@ const ReviewService = require("./review-service");
 const { NotFoundError, ConflictError } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "supervision-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("supervision-service.js");
 
 class SupervisionService {
   /**

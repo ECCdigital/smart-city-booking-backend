@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const TenantManager = require("../../data-managers/tenant-manager");
 const TenantModel = require("../../data-managers/models/tenantModel");
 const SecurityUtils = require("../../utilities/security-utils");
@@ -44,10 +44,7 @@ const IQ_ACTIVATION_STATES = Object.freeze({
 const DEGRADE_AFTER_FAILURES = 3;
 const OTP_BLOCK_BACKOFF_MS = 25 * 60 * 1000;
 
-const logger = bunyan.createLogger({
-  name: "salto-ks-iq-activation-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("salto-ks-iq-activation-service.js");
 
 /**
  * IQ activations of a tenant's Salto application: the wizard that earns the

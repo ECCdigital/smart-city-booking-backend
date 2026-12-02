@@ -1,7 +1,7 @@
 const BookingManager = require("../../../commons/data-managers/booking-manager");
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const PaymentUtils = require("../../../commons/utilities/payment-utils");
 const AccessService = require("../../../commons/services/access/access-service");
 const { BaseError } = require("../../../errors/BaseError");
@@ -9,10 +9,7 @@ const {
   LifecycleError,
 } = require("../../../commons/services/booking-lifecycle");
 
-const logger = bunyan.createLogger({
-  name: "payment-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("payment-controller.js");
 
 class PaymentController {
   /**

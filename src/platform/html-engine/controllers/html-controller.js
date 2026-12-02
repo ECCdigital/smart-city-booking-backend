@@ -5,12 +5,9 @@ const HtmlEngine = require("../html-engine");
 const EventManager = require("../../../commons/data-managers/event-manager");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { BaseError } = require("../../../errors/BaseError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "html-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("html-controller.js");
 
 /**
  * The HTML embed engine: every page reads through the managers with the

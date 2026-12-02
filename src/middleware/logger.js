@@ -1,9 +1,198 @@
+const { AsyncLocalStorage } = require("node:async_hooks");
+const { randomUUID } = require("node:crypto");
 const bunyan = require("bunyan");
+
+/** The request a line belongs to, across every `await` of its handling. */
+const requestStore = new AsyncLocalStorage();
+
+/** Where each finished line goes: stdout, unless a test catches it. */
+let writeLine = (line) => process.stdout.write(`${line}\n`);
+
+const { version } = require("../../package.json");
+
+/** The event of a line that names none yet. */
+const DEFAULT_LOG_EVENT = "app.log";
+
+/** `bookingId` → `booking_id`, `user-agent` → `user_agent`. */
+function snakeCase(name) {
+  return String(name)
+    .replace(/([a-z0-9])([A-Z])/g, "$1_$2")
+    .replace(/([A-Z]+)([A-Z][a-z])/g, "$1_$2")
+    .replace(/[^A-Za-z0-9]+/g, "_")
+    .replace(/^_+|_+$/g, "")
+    .toLowerCase();
+}
+
+/** A value on one line: line breaks and the blanks around them become one blank. */
+function oneLine(text) {
+  return text.replace(/\s*[\r\n]+\s*/g, " ");
+}
+
+/** Field names whose value never reaches the log (`redact`). */
+const SECRET_FIELD = /authorization|cookie|password|passwd|token/;
+const REDACTED = "[REDACTED]";
+
+/** The longest `err_message`. */
+const MAX_ERR_MESSAGE = 500;
+
+/** The `err_code` of an error without a code of its class. */
+const INTERNAL_ERROR = "internal_error";
+
+/**
+ * The one serializer for `err`: its code (`internal_error` where the error
+ * has none), its message cut to 500 characters and its stack on one line,
+ * frames parted by ` | `. Nothing else of the error: provider errors carry
+ * their whole request, auth header included.
+ */
+function errFields(err) {
+  const message = oneLine(String(err?.message ?? err ?? ""));
+  const fields = {
+    err_code:
+      typeof err?.code === "string" && err.code ? err.code : INTERNAL_ERROR,
+    err_message: message.slice(0, MAX_ERR_MESSAGE),
+  };
+  if (typeof err?.stack === "string") {
+    fields.err_stack = err.stack.split(/\s*[\r\n]+\s*/).join(" | ");
+  }
+  return fields;
+}
+
+const isPlainObject = (value) => {
+  if (value === null || typeof value !== "object") return false;
+  const proto = Object.getPrototypeOf(value);
+  return proto === Object.prototype || proto === null;
+};
+
+/** JSON on one line that writes a value met before as `[Circular]`. */
+function safeJson(value) {
+  const seen = new WeakSet();
+  return JSON.stringify(value, (key, inner) => {
+    if (inner !== null && typeof inner === "object") {
+      if (seen.has(inner)) return "[Circular]";
+      seen.add(inner);
+    }
+    return inner;
+  });
+}
+
+/**
+ * Writes `value` into `line` under `field`: a plain object as one field per
+ * key (`booking: { id }` → `booking_id`), anything else as one value.
+ */
+function putField(line, field, value, seen = new WeakSet()) {
+  if (value === undefined || typeof value === "function") return;
+  if (SECRET_FIELD.test(field)) {
+    line[field] = REDACTED;
+    return;
+  }
+  if (field === "err" || value instanceof Error) {
+    if (!("err_code" in line)) Object.assign(line, errFields(value));
+    return;
+  }
+  if (value && typeof value.toJSON === "function" && !(value instanceof Date)) {
+    value = value.toJSON();
+  }
+  if (isPlainObject(value)) {
+    if (seen.has(value)) {
+      line[field] = "[Circular]";
+      return;
+    }
+    seen.add(value);
+    for (const [key, inner] of Object.entries(value)) {
+      putField(line, `${field}_${snakeCase(key)}`, inner, seen);
+    }
+  } else if (typeof value === "string") {
+    line[field] = oneLine(value);
+  } else if (value instanceof Date) {
+    line[field] = value.toISOString();
+  } else if (typeof value === "object" && value !== null) {
+    line[field] = oneLine(safeJson(value) ?? String(value));
+  } else {
+    line[field] = value;
+  }
+}
+
+/**
+ * Turns a bunyan record into the line of the field schema
+ * (ECCdigital/tickets#1419): one flat JSON object, field names in snake_case,
+ * no value over more than one line. Every line carries `level`, `log_event`,
+ * `msg`, `version` and, within a request, its `request_id`.
+ *
+ * @param {Object} record The record bunyan hands a raw stream
+ * @return {Object}
+ */
+function toLogLine(record) {
+  // eslint-disable-next-line no-unused-vars
+  const { name, hostname, pid, v, level, msg, time, ...fields } = record;
+  const line = {
+    level,
+    log_event: DEFAULT_LOG_EVENT,
+    msg: oneLine(msg ?? ""),
+    version,
+    time: time instanceof Date ? time.toISOString() : time,
+  };
+  const context = requestStore.getStore();
+  if (context) line.request_id = context.requestId;
+  for (const [key, value] of Object.entries(fields)) {
+    putField(line, snakeCase(key), value);
+  }
+  return line;
+}
+
+/**
+ * The text of one line. Logging never throws: a record that cannot be written
+ * keeps its common fields and says so in `err_code`.
+ */
+function lineText(record) {
+  try {
+    return JSON.stringify(toLogLine(record));
+  } catch (err) {
+    return JSON.stringify({
+      level: record.level,
+      log_event: DEFAULT_LOG_EVENT,
+      msg: "Log line could not be written",
+      version,
+      err_code: "log_line_unwritable",
+      err_message: oneLine(String(err?.message)).slice(0, MAX_ERR_MESSAGE),
+    });
+  }
+}
 
 const baseLogger = bunyan.createLogger({
   name: "app",
   level: process.env.LOG_LEVEL || "info",
+  streams: [
+    {
+      type: "raw",
+      stream: { write: (record) => writeLine(lineText(record)) },
+    },
+  ],
 });
+
+/**
+ * Sends every line to `write` instead of stdout, as the JSON text that would
+ * stand there. For the test helper `tests/helpers/log-lines.js`.
+ *
+ * @param {(line: string) => void} write
+ * @return {() => void} Puts the writer before back.
+ */
+function setLogWriter(write) {
+  const before = writeLine;
+  writeLine = write;
+  return () => {
+    writeLine = before;
+  };
+}
+
+/**
+ * Express middleware, first in the chain: the request's id for every line
+ * written while it is handled, also by services without `req`. It is the
+ * header `x-request-id` the BFF sends, or a new UUID where it is missing.
+ */
+function requestContext(req, res, next) {
+  const requestId = req.headers["x-request-id"] || randomUUID();
+  requestStore.run({ requestId }, next);
+}
 
 /**
  * Creates a logger instance specifically for a given component.
@@ -138,5 +327,9 @@ function startHeartbeat() {
 }
 
 module.exports = createComponentLogger;
+module.exports.createComponentLogger = createComponentLogger;
+module.exports.baseLogger = baseLogger;
+module.exports.requestContext = requestContext;
+module.exports.setLogWriter = setLogWriter;
 module.exports.requestLogger = requestLogger;
 module.exports.startHeartbeat = startHeartbeat;

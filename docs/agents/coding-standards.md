@@ -74,16 +74,21 @@ Controllers and middleware map these to HTTP status codes via `src/commons/utili
 
 ## Logging
 
+Every logger comes from the central logger in `src/middleware/logger.js`; never call `bunyan.createLogger` yourself.
+
 ```javascript
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "my-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("my-service.js");
 
-logger.info({ tenantId, bookingId }, "Booking created");
+logger.info(
+  { logEvent: "booking.create", result: "ok", tenantId, bookingId },
+  "Booking created",
+);
+logger.error({ err, bookingId }, "Booking could not be stored");
 ```
+
+Each line is one flat JSON object of the field schema (ECCdigital/tickets#1419): fields stay camelCase in the code and are written in snake_case (`bookingId` → `booking_id`, a nested object flattened), no value spans lines. Every line carries `level`, `log_event` (`app.log` where the call names none), `msg`, `version` and, within a request, `request_id` (from `x-request-id` or a new UUID, also in services without `req`). `err` (or any `Error` value) becomes `err_code`, `err_message` (at most 500 characters) and `err_stack` (one line). Fields named like authorization, cookie, password or token are written as `[REDACTED]`. No mail address outside `mail_to`, no IP, no user agent. `LOG_LEVEL` defaults to `info`.
 
 ## Data access
 
@@ -110,4 +115,4 @@ logger.info({ tenantId, bookingId }, "Booking created");
 - Large abstractions for one-off use
 - Changing unrelated files in the same PR
 - Hardcoded secrets or environment-specific URLs
-- `console.log` in production code (use bunyan)
+- `console.log` in production code (use the central logger)

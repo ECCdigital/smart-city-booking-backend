@@ -3,13 +3,10 @@ const BookingManager = require("../../../data-managers/booking-manager");
 const TenantManager = require("../../../data-managers/tenant-manager");
 const issuance = require("../../documents/document-issuance");
 const mailService = require("../../../mail-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { DOMAIN } = require("../../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "invoice-payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("invoice-payment-service");
 
 /**
  * Payment by invoice. The payment request (glossary "Zahlungsaufforderung")

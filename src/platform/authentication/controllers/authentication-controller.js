@@ -1,6 +1,6 @@
 const UserManager = require("../../../commons/data-managers/user-manager");
 const { User } = require("../../../commons/entities/user/user");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const SsoService = require("../../../commons/services/sso/sso-service");
 const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
@@ -16,10 +16,7 @@ const CardAuthService = require("../../../commons/services/card-auth/card-auth-s
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 
-const logger = bunyan.createLogger({
-  name: "authentication-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("authentication-controller.js");
 
 /** The one answer of signup and resend, whatever the address (#259). */
 const VERIFICATION_MAIL_ANSWER = {

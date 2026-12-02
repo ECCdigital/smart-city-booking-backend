@@ -1,10 +1,6 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "after-answer.js",
-  level: process.env.LOG_LEVEL,
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("after-answer.js");
 
 /** The work under way; `whenIdle` lets a test wait for it. */
 const inFlight = new Set();

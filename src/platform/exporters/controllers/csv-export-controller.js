@@ -7,12 +7,9 @@ const {
 const {
   BOOKING_STATE,
 } = require("../../../commons/services/customer-upload/customer-upload-state");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "csv-export-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("csv-export-controller.js");
 
 /**
  * The column "Nachweise": the least favourable

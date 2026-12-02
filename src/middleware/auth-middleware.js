@@ -1,12 +1,9 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("./logger");
 const JwtHelper = require("../commons/utilities/jwt-helper");
 const KeycloakVerifier = require("../commons/utilities/keycloak-verifier");
 const UserManager = require("../commons/data-managers/user-manager");
 
-const logger = bunyan.createLogger({
-  name: "auth-middleware",
-  level: process.env.LOG_LEVEL || "info",
-});
+const logger = createComponentLogger("auth-middleware");
 
 const { classifyToken } = require("../commons/utilities/token-classifier");
 

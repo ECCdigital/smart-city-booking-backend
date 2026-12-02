@@ -1,6 +1,6 @@
 const GroupBookingManager = require("../../../commons/data-managers/group-booking-manager");
 const BookingManager = require("../../../commons/data-managers/booking-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
@@ -31,10 +31,7 @@ const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
 
-const logger = bunyan.createLogger({
-  name: "group-booking-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("group-booking-controller.js");
 
 /** The fields `PUT /group-bookings/:id` writes: the comment alone. */
 const UPDATABLE_FIELDS = ["internalComments"];

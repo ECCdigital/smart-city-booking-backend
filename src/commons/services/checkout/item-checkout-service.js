@@ -1,7 +1,7 @@
 const { BookableManager } = require("../../data-managers/bookable-manager");
 const MembershipManager = require("../../data-managers/membership-manager");
 const OpeningHoursManager = require("../../utilities/opening-hours-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const TenantManager = require("../../data-managers/tenant-manager");
 const AccessPointManager = require("../../data-managers/access-point-manager");
 const AccessProvider = require("../access/providers/access-provider");
@@ -45,10 +45,7 @@ const { CheckoutPolicy } = checkoutPolicy;
 const { BadRequestError, NotFoundError } = require("../../../errors/BaseError");
 const { DOMAIN, PUBLIC } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "item-checkout-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("item-checkout-service.js");
 
 const PAREVA = "pareva";
 

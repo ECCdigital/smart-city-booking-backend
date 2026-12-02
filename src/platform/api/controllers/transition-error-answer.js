@@ -10,17 +10,14 @@
  * naming field and code), so the administration learns the reason.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const {
   LifecycleError,
 } = require("../../../commons/services/booking-lifecycle");
 const { BaseError } = require("../../../errors/BaseError");
 const { ValidationError } = require("../../../errors/ValidationError");
 
-const logger = bunyan.createLogger({
-  name: "transition-error-answer.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("transition-error-answer.js");
 
 /**
  * @param {Error} err What the transition threw

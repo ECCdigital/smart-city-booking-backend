@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const schedule = require("node-schedule");
 
 const BookingManager = require("../../data-managers/booking-manager");
@@ -29,10 +29,7 @@ const { CustomerUploadReview } = require("./customer-upload-review");
 // An event whose read failed: its tickets have no known end this run.
 const EVENT_UNREAD = Symbol("event unread");
 
-const logger = bunyan.createLogger({
-  name: "customer-upload-jobs.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("customer-upload-jobs.js");
 
 const DAY = 24 * 60 * 60 * 1000;
 
