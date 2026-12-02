@@ -6,6 +6,7 @@ const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const {
+  BaseError,
   ConflictError,
   TooManyRequestsError,
 } = require("../../../errors/BaseError");
@@ -15,8 +16,46 @@ const {
 const CardAuthService = require("../../../commons/services/card-auth/card-auth-service");
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
+const { personHash } = require("../../../middleware/log-hash");
+const { failRequestWith } = require("../../../middleware/logger");
 
 const logger = createComponentLogger("authentication-controller.js");
+
+/**
+ * Writes the refusal of an account request (`account.*`) with its code in
+ * `reason` and the address that was entered as `user_hash`.
+ *
+ * @param {Object} event `logEvent` and, where the request has one, `step`
+ * @param {string} reason
+ * @param {*} address The address of the request, as it was entered
+ */
+function logRefused(event, reason, address) {
+  logger.info(
+    {
+      ...event,
+      result: "rejected",
+      reason,
+      userHash: typeof address === "string" ? personHash(address) : undefined,
+    },
+    "Account request refused",
+  );
+}
+
+const SIGNUP = { logEvent: "account.signup" };
+const VERIFY_REQUEST = { logEvent: "account.verify", step: "request" };
+const VERIFY_CONFIRM = { logEvent: "account.verify", step: "confirm" };
+const RESET_REQUEST = { logEvent: "account.password_reset", step: "request" };
+const RESET_CONFIRM = { logEvent: "account.password_reset", step: "confirm" };
+const PASSWORD_CHANGE = { logEvent: "account.password_change" };
+
+/**
+ * Whether an error is a refusal of the request with a code of the API (a
+ * 4xx of a `BaseError`), not a failure.
+ */
+const refusedWithCode = (error) =>
+  error instanceof BaseError &&
+  error.statusCode >= 400 &&
+  error.statusCode < 500;
 
 /** The one answer of signup and resend, whatever the address (#259). */
 const VERIFICATION_MAIL_ANSWER = {
@@ -24,6 +63,19 @@ const VERIFICATION_MAIL_ANSWER = {
   message:
     "If the address is not verified yet, a verification mail has been sent",
 };
+
+/**
+ * Names what an account request failed with: a refusal the service gave a
+ * `reason` as `rejected` in the account line, anything else in the request
+ * line. The answer stays the caller's.
+ */
+function logRefusedOrFail(response, event, error, address) {
+  if (typeof error?.reason === "string") {
+    logRefused(event, error.reason, address);
+  } else {
+    failRequestWith(response, error);
+  }
+}
 
 /**
  * Answers the refusal of an address on the blacklist
@@ -228,6 +280,7 @@ class AuthenticationController {
       } = request.body;
 
       if (typeof userID !== "string" || !userID.trim() || !password) {
+        logRefused(SIGNUP, "missing_credentials", userID);
         return response.status(400).send("Email and password are required");
       }
 
@@ -258,11 +311,14 @@ class AuthenticationController {
 
       return response.status(201).json(VERIFICATION_MAIL_ANSWER);
     } catch (error) {
+      if (refusedWithCode(error)) {
+        logRefused(SIGNUP, error.code, request.body.id);
+      }
+      failRequestWith(response, error);
       if (error instanceof TooManyRequestsError) {
         return ApiResponse.fail(response, error);
       }
       if (answeredAddressBlacklisted(response, error)) return;
-      logger.error("Could not sign up user", error);
       if (error.status) {
         return response.status(error.status).send(error.message);
       }
@@ -280,6 +336,7 @@ class AuthenticationController {
     const { id, verifyUrl, nextUrl } = request.body;
 
     if (!id) {
+      logRefused(VERIFY_REQUEST, "missing_address");
       return response.status(400).send("Email is required");
     }
 
@@ -292,10 +349,11 @@ class AuthenticationController {
       });
       return response.status(202).json(VERIFICATION_MAIL_ANSWER);
     } catch (error) {
+      if (refusedWithCode(error)) logRefused(VERIFY_REQUEST, error.code, id);
       if (error instanceof TooManyRequestsError) {
         return ApiResponse.fail(response, error);
       }
-      logger.error("Verification resend failed:", error);
+      failRequestWith(response, error);
       return response.status(500).send("Internal server error");
     }
   }
@@ -383,6 +441,7 @@ class AuthenticationController {
     const { id, resetUrl } = request.body;
 
     if (!id) {
+      logRefused(RESET_REQUEST, "missing_address");
       return response.status(400).send("Email is required");
     }
 
@@ -396,10 +455,11 @@ class AuthenticationController {
         .status(200)
         .send("If the email exists, a reset link has been sent");
     } catch (error) {
+      if (refusedWithCode(error)) logRefused(RESET_REQUEST, error.code, id);
       if (error instanceof TooManyRequestsError) {
         return ApiResponse.fail(response, error);
       }
-      logger.error("Forgot password request failed:", error);
+      failRequestWith(response, error);
       return response.status(500).send("Internal server error");
     }
   }
@@ -408,15 +468,19 @@ class AuthenticationController {
     const { token, password, id } = request.body;
 
     if (!token || !password || !id) {
+      logRefused(RESET_CONFIRM, "missing_token", id);
       return response.status(400).send("Token, password, and ID are required");
     }
 
     try {
       await UserService.resetPasswordWithToken(token, password, id);
-      logger.info(`Password reset via token for user ${id}.`);
+      logger.info(
+        { ...RESET_CONFIRM, result: "ok", userHash: personHash(id) },
+        "Password reset",
+      );
       return response.status(200).send("Password reset successfully");
     } catch (error) {
-      logger.error(`Password reset via token failed for user ${id}:`, error);
+      logRefusedOrFail(response, RESET_CONFIRM, error, id);
       return response
         .status(error.status || 500)
         .send(error.message || "Password reset failed");
@@ -442,6 +506,7 @@ class AuthenticationController {
       !currentPassword ||
       !password
     ) {
+      logRefused(PASSWORD_CHANGE, "missing_password", request.user?.id);
       return response
         .status(400)
         .send("Current password and password are required");
@@ -454,14 +519,30 @@ class AuthenticationController {
         user.authType !== "local" ||
         !user.verifyPassword(currentPassword)
       ) {
+        logRefused(
+          PASSWORD_CHANGE,
+          !user
+            ? "unknown_user"
+            : user.authType !== "local"
+              ? "sso_account"
+              : "wrong_password",
+          request.user.id,
+        );
         return response.status(403).send("Current password is wrong");
       }
 
       await UserService.resetPassword(user, password);
-      logger.info(`Password reset for user ${user.id}.`);
+      logger.info(
+        {
+          ...PASSWORD_CHANGE,
+          result: "ok",
+          userHash: personHash(user.id),
+        },
+        "Password change asked for",
+      );
       return response.sendStatus(200);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("could not reset password");
     }
   }
@@ -489,6 +570,7 @@ class AuthenticationController {
     const { token, id } = request.body;
 
     if (!token || !id) {
+      logRefused(VERIFY_CONFIRM, "missing_token", id);
       return response.status(400).send("Token and ID are required");
     }
 
@@ -497,14 +579,17 @@ class AuthenticationController {
       if (!success) {
         throw new Error("Email verification failed");
       }
-      logger.info(`Email verified for user ${id}.`);
+      logger.info(
+        { ...VERIFY_CONFIRM, result: "ok", userHash: personHash(id) },
+        "Email verified",
+      );
       return response.status(200).json({
         success: true,
         message: "Email verified successfully",
         nextUrl: nextUrl ?? null,
       });
     } catch (error) {
-      logger.error(`Email verification failed for user ${id}:`, error);
+      logRefusedOrFail(response, VERIFY_CONFIRM, error, id);
       return response
         .status(error.status || 500)
         .send(error.message || "Email verification failed");

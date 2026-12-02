@@ -7,6 +7,42 @@ const limits = require("../rate-limit/limits");
 const { afterAnswer } = require("./after-answer");
 const { normalizeClientPage } = require("./client-page");
 const BlacklistService = require("../blacklist/blacklist-service");
+const createComponentLogger = require("../../../middleware/logger");
+const { personHash } = require("../../../middleware/log-hash");
+
+const logger = createComponentLogger("registration-service.js");
+
+/** The line of a verification mail asked for again, without its result. */
+const VERIFY_REQUEST = (id) => ({
+  logEvent: "account.verify",
+  step: "request",
+  userHash: personHash(id),
+});
+
+/**
+ * Writes the outcome of a mail asked for after the answer: `ok` when it went
+ * out, else `rejected` with why not.
+ *
+ * @param {Object} event The line without its result
+ * @param {string|null} skipped Why no mail went out, `null` when it did
+ */
+function logOutcome(event, skipped) {
+  if (skipped) {
+    logger.info(
+      { ...event, result: "rejected", reason: skipped },
+      "No mail sent",
+    );
+  } else {
+    logger.info({ ...event, result: "ok" }, "Mail sent");
+  }
+}
+
+/** The line of a reset link asked for, without its result. */
+const RESET_REQUEST = (id) => ({
+  logEvent: "account.password_reset",
+  step: "request",
+  userHash: personHash(id),
+});
 
 /**
  * The public registration path (spec §6.3): signup, verification resend and
@@ -63,7 +99,7 @@ class RegistrationService {
           invitation,
           ip,
         }),
-      `signup of ${user.id}`,
+      { logEvent: "account.signup", userHash: personHash(user.id) },
     );
   }
 
@@ -77,6 +113,15 @@ class RegistrationService {
   }) {
     const existing = await UserManager.getUser(user.id, true);
     if (existing) {
+      logger.info(
+        {
+          logEvent: "account.signup",
+          result: "rejected",
+          reason: "account_exists",
+          userHash: personHash(user.id),
+        },
+        "Signup refused: the address has an account",
+      );
       if (RegistrationService._canResetPassword(existing)) {
         await RegistrationService._sendAccountExistsMail(existing, {
           forgotPasswordUrl,
@@ -92,7 +137,21 @@ class RegistrationService {
       return;
     }
 
-    await UserService.singUpUser(user, nextUrl, verifyUrl, invitation);
+    const { tenantId } = await UserService.singUpUser(
+      user,
+      nextUrl,
+      verifyUrl,
+      invitation,
+    );
+    logger.info(
+      {
+        logEvent: "account.signup",
+        result: "ok",
+        tenantId,
+        userHash: personHash(user.id),
+      },
+      "Account signed up",
+    );
     // The new account's first verification mail counts toward the
     // verification windows, so a resend right after it waits like any other.
     // A failed mail counts nothing, so the mail can be requested again.
@@ -118,13 +177,14 @@ class RegistrationService {
 
     afterAnswer(async () => {
       const user = await UserManager.getUser(id, true);
-      await RegistrationService._sendVerificationMail(user, {
+      const skipped = await RegistrationService._sendVerificationMail(user, {
         nextUrl,
         verifyUrl,
         // The IP limit is already spent above; only the account's own remain.
         ip: null,
       });
-    }, `verification mail for ${id}`);
+      logOutcome(VERIFY_REQUEST(id), skipped);
+    }, VERIFY_REQUEST(id));
   }
 
   /**
@@ -143,8 +203,9 @@ class RegistrationService {
 
     afterAnswer(async () => {
       const user = await UserManager.getUser(id, true);
-      await RegistrationService._sendResetMail(user, resetUrl);
-    }, `forgot password request for ${id}`);
+      const skipped = await RegistrationService._sendResetMail(user, resetUrl);
+      logOutcome(RESET_REQUEST(id), skipped);
+    }, RESET_REQUEST(id));
   }
 
   static _verificationLimits(id, ip) {
@@ -200,23 +261,20 @@ class RegistrationService {
    * reservation back and rethrows; the caller decides what the failure may
    * tell.
    *
-   * @returns {Promise<boolean>} Whether a mail went out
+   * @returns {Promise<string|null>} Why no mail went out, for the log;
+   *   `null` when it went out
    */
   static async _sendVerificationMail(user, { nextUrl, verifyUrl, ip }) {
-    if (
-      !user ||
-      user.isVerified ||
-      user.isSuspended ||
-      (user.authType && user.authType !== "local")
-    ) {
-      return false;
-    }
+    if (!user) return "unknown_user";
+    if (user.isVerified) return "already_verified";
+    if (user.isSuspended) return "suspended";
+    if (user.authType && user.authType !== "local") return "sso_account";
 
     const gate = await RateLimiter.consumeAll(
       RegistrationService._verificationLimits(user.id, ip),
     );
     if (!gate.allowed) {
-      return false;
+      return "rate_limited";
     }
 
     try {
@@ -233,7 +291,7 @@ class RegistrationService {
         hookId: hook.id,
         verifyUrl: ownVerifyUrl,
       });
-      return true;
+      return null;
     } catch (error) {
       await gate.release();
       throw error;
@@ -244,18 +302,19 @@ class RegistrationService {
    * allow it; otherwise does nothing. A failed send gives the reservation
    * back and rethrows.
    *
-   * @returns {Promise<boolean>} Whether a mail went out
+   * @returns {Promise<string|null>} Why no mail went out, for the log;
+   *   `null` when it went out
    */
   static async _sendResetMail(user, resetUrl) {
-    if (!user || user.authType !== "local" || user.isSuspended) {
-      return false;
-    }
+    if (!user) return "unknown_user";
+    if (user.authType !== "local") return "sso_account";
+    if (user.isSuspended) return "suspended";
 
     const gate = await RateLimiter.consumeAll(
       limits.forgotPasswordPerAccount(user.id),
     );
     if (!gate.allowed) {
-      return false;
+      return "rate_limited";
     }
 
     try {
@@ -269,7 +328,7 @@ class RegistrationService {
         hookId: hook.id,
         resetUrl: ownResetUrl,
       });
-      return true;
+      return null;
     } catch (error) {
       await gate.release();
       throw error;

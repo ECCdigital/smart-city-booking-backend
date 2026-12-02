@@ -110,7 +110,11 @@ class User {
     if (!hook) return false;
 
     if (hook.status !== "active") {
-      throw { message: "Hook already used or expired", status: 410 };
+      throw {
+        message: "Hook already used or expired",
+        status: 410,
+        reason: "expired_token",
+      };
     }
 
     if (hook.type === USER_HOOK_TYPES.VERIFY) {
