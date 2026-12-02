@@ -1,10 +1,11 @@
 /**
  * No taking over a foreign booking by its mail: correcting the first mail
  * of a booking of the Buchungsweg Admin moves the booking to the corrected
- * address (`ownerAfterEdit`), but never to the user who edits it, unless
- * they may delete every booking anyway. Otherwise `updateAny` and
+ * address (`ownerAfterEdit`), but never to the user who edits it where
+ * they may delete their own bookings only. Otherwise `updateAny` and
  * `deleteOwn` together would delete any booking of the Buchungsweg Admin:
- * enter one's own mail, then delete one's "own" booking.
+ * enter one's own mail, then delete one's "own" booking. Who may delete
+ * every booking, or none, takes it over as before.
  */
 
 const { expect } = require("chai");
@@ -25,10 +26,14 @@ const { Role } = require("../src/commons/entities/role/role");
 const EDITOR = "bearbeiter@example.test";
 const ROLE_EDIT_DELETE_OWN = "role-edit-delete-own";
 
-function roleEditDeleteOwn() {
+/** A member who edits every booking and deletes none. */
+const EDITOR_NO_DELETE = "nur-bearbeiten@example.test";
+const ROLE_EDIT_ONLY = "role-edit-only";
+
+function role(id, name, deleteOwn) {
   return new Role({
-    id: ROLE_EDIT_DELETE_OWN,
-    name: "Bearbeiten, eigene löschen",
+    id,
+    name,
     tenantId: TENANT,
     adminInterfaces: [],
     manageBookings: {
@@ -38,41 +43,48 @@ function roleEditDeleteOwn() {
       updateAny: true,
       updateOwn: true,
       deleteAny: false,
-      deleteOwn: true,
+      deleteOwn,
     },
   });
 }
 
-function editorMembership() {
+const roleEditDeleteOwn = () =>
+  role(ROLE_EDIT_DELETE_OWN, "Bearbeiten, eigene löschen", true);
+const roleEditOnly = () => role(ROLE_EDIT_ONLY, "Nur bearbeiten", false);
+
+function membership(userId, roleId) {
   return {
-    userId: EDITOR,
+    userId,
     tenantId: TENANT,
     status: "active",
     source: "manually",
     owner: false,
-    roles: [ROLE_EDIT_DELETE_OWN],
+    roles: [roleId],
     bookingNotificationRecipients: [],
     invitations: [],
   };
 }
 
-describe("an edit never hands a booking to its editor without deleteAny", function () {
+function allow(userId, roleId, makeRole) {
+  MembershipManager.getMembershipByTenantAndUserID
+    .withArgs(TENANT, userId)
+    .callsFake(async () => membership(userId, roleId));
+  MembershipManager.getMembershipsByUserID
+    .withArgs(userId)
+    .callsFake(async () => [membership(userId, roleId)]);
+  RoleManager.getRole.withArgs(roleId).callsFake(async () => makeRole());
+  RoleManager.getRolesByIds
+    .withArgs([roleId])
+    .callsFake(async () => [makeRole()]);
+}
+
+describe("an edit never hands a booking to its editor who deletes own bookings only", function () {
   let h;
 
   beforeEach(async function () {
     h = await installHarness();
-    MembershipManager.getMembershipByTenantAndUserID
-      .withArgs(TENANT, EDITOR)
-      .callsFake(async () => editorMembership());
-    MembershipManager.getMembershipsByUserID
-      .withArgs(EDITOR)
-      .callsFake(async () => [editorMembership()]);
-    RoleManager.getRole
-      .withArgs(ROLE_EDIT_DELETE_OWN)
-      .callsFake(async () => roleEditDeleteOwn());
-    RoleManager.getRolesByIds
-      .withArgs([ROLE_EDIT_DELETE_OWN])
-      .callsFake(async () => [roleEditDeleteOwn()]);
+    allow(EDITOR, ROLE_EDIT_DELETE_OWN, roleEditDeleteOwn);
+    allow(EDITOR_NO_DELETE, ROLE_EDIT_ONLY, roleEditOnly);
   });
 
   afterEach(async function () {
@@ -123,5 +135,16 @@ describe("an edit never hands a booking to its editor without deleteAny", functi
 
     expect(put.status).to.equal(201);
     expect(h.stored(booking.id).assignedUserId).to.equal(ADMIN);
+  });
+
+  it("moves the booking to the editor who may delete no booking at all", async function () {
+    const booking = await h.manualBooking("room");
+
+    const put = await update(EDITOR_NO_DELETE, booking.id, {
+      mail: EDITOR_NO_DELETE,
+    });
+
+    expect(put.status).to.equal(201);
+    expect(h.stored(booking.id).assignedUserId).to.equal(EDITOR_NO_DELETE);
   });
 });

@@ -435,7 +435,7 @@ class BookingController {
         {
           requestBody: request.body,
           userId: user.id,
-          mayDeleteAny: request.reaches?.delete === REACH.ANY,
+          deletesOwnOnly: request.reaches?.delete === REACH.OWN,
         },
       );
 

@@ -654,20 +654,21 @@ async function runUpdateTransition(tenantId, transition, { booking, userId }) {
  * booking moves to the corrected address. A booking of an account, a guest
  * booking and one without a Buchungsweg keep their owner.
  *
- * The correction never hands the booking to the user who edits it, unless
- * they may delete every booking anyway: with `deleteOwn` alone, entering
- * one's own mail would make a foreign booking one's own to delete.
+ * The correction never hands the booking to the user who edits it where
+ * they may delete their own bookings only: with `deleteOwn` alone, entering
+ * one's own mail would make a foreign booking one's own to delete. Who may
+ * delete every booking, or none, takes it over as before.
  *
  * @param {Booking} oldBooking The booking as it is stored
  * @param {string} [mail] The mail of the form
- * @param {{ editorId?: string|null, mayDeleteAny?: boolean }} [editor] Who
- *   edits, and whether they may delete every booking of the tenant
+ * @param {{ editorId?: string|null, deletesOwnOnly?: boolean }} [editor] Who
+ *   edits, and whether they may delete their own bookings, not every one
  * @returns {string} The owner (`assignedUserId`)
  */
 function ownerAfterEdit(
   oldBooking,
   mail,
-  { editorId = null, mayDeleteAny = false } = {},
+  { editorId = null, deletesOwnOnly = false } = {},
 ) {
   const primary = primaryEmailFromMail(mail);
   const corrected =
@@ -678,7 +679,7 @@ function ownerAfterEdit(
     return oldBooking.assignedUserId;
   }
   const toEditor = primary === primaryEmailFromMail(editorId);
-  return toEditor && !mayDeleteAny ? oldBooking.assignedUserId : primary;
+  return toEditor && deletesOwnOnly ? oldBooking.assignedUserId : primary;
 }
 
 /**
@@ -698,13 +699,13 @@ function ownerAfterEdit(
  *
  * @param {string} tenantId
  * @param {Object} updatedBooking The booking as the form sends it
- * @param {{ requestBody?: Object, userId?: string|null, mayDeleteAny?: boolean }} [options] The
+ * @param {{ requestBody?: Object, userId?: string|null, deletesOwnOnly?: boolean }} [options] The
  *   form as it was sent, whose three flags the plan reads (the entity
  *   derives its flags from the state it read off them, so "paid but not
  *   confirmed" is not visible on it any more; a caller without a body hands
  *   the entity, which always carries the three, so it speaks in flags),
  *   the user updating, named at the cancellation the plan runs, and
- *   whether they may delete every booking (`ownerAfterEdit`)
+ *   whether they may delete their own bookings only (`ownerAfterEdit`)
  * @returns {Promise<Booking>} The booking as it is stored afterwards
  * @throws {NotFoundError} `booking_not_found`
  * @throws {BadRequestError} `invalid_status_change`, or the code of a
@@ -713,7 +714,7 @@ function ownerAfterEdit(
 async function updateBooking(
   tenantId,
   updatedBooking,
-  { requestBody = updatedBooking, userId = null, mayDeleteAny = false } = {},
+  { requestBody = updatedBooking, userId = null, deletesOwnOnly = false } = {},
 ) {
   const oldBooking = await BookingManager.getBooking(
     updatedBooking.id,
@@ -750,7 +751,7 @@ async function updateBooking(
     {
       user: ownerAfterEdit(oldBooking, updatedBooking.mail, {
         editorId: userId,
-        mayDeleteAny,
+        deletesOwnOnly,
       }),
       tenant: tenantId,
       timeBegin: updatedBooking.timeBegin,
