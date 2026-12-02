@@ -484,6 +484,16 @@ router.post(
   GroupBookingController.dismissGroupBookingInvoiceNotice,
 );
 router.post(
+  "/group-bookings/:id/payment-link/send",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.sendGroupBookingPaymentLink,
+);
+router.post(
+  "/group-bookings/:id/payment-link-notice/dismiss",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.dismissGroupBookingPaymentLinkNotice,
+);
+router.post(
   "/group-bookings/:id/cancellation-receipt",
   authorize("groupBooking", "document"),
   GroupBookingController.createGroupBookingCancellationReceipt,

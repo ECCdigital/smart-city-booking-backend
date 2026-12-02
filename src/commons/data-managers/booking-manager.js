@@ -931,20 +931,20 @@ class BookingManager {
 
   /**
    * Records that an admin answered „Nicht versenden“ to the notice that
-   * the payment link of the booking changed.
+   * the payment link of the bookings changed, a booking's or a series'.
    *
    * @param {string} tenantId
-   * @param {string} bookingId
+   * @param {string[]} bookingIds
    * @param {number} dismissedAt
    * @returns {Promise<void>}
    */
   static async setPaymentLinkNoticeDismissedAt(
     tenantId,
-    bookingId,
+    bookingIds,
     dismissedAt,
   ) {
-    await BookingModel.updateOne(
-      { id: bookingId, tenantId },
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
       { $set: { paymentLinkNoticeDismissedAt: dismissedAt } },
     );
   }

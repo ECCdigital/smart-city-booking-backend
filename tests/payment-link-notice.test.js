@@ -62,6 +62,41 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
     return id;
   }
 
+  /** A customer's series of two slots of a bookable, a day apart. */
+  async function groupCheckout(bookableId = "room", overrides = {}) {
+    const res = await api()
+      .post(`/api/v2/${TENANT}/checkout/group`)
+      .set(h.as(CUSTOMER))
+      .send({
+        bookableItems: [{ bookableId, amount: 1 }],
+        bookingAttempts: [
+          { timeBegin: TIME_BEGIN, timeEnd: TIME_END },
+          { timeBegin: TIME_BEGIN + DAY, timeEnd: TIME_END + DAY },
+        ],
+        name: "Erika Muster",
+        mail: CUSTOMER,
+        paymentProvider: "giroCockpit",
+        ...overrides,
+      });
+    expect(res.status).to.equal(200);
+    return res.body.data.groupBooking.id;
+  }
+
+  /** A series approved by the administration: awaiting payment by link. */
+  async function approvedGroup() {
+    const id = await groupCheckout();
+    const res = await api()
+      .post(`/api/${TENANT}/group-bookings/${id}/commit`)
+      .set(h.as(ADMIN));
+    expect(res.status).to.equal(200);
+    expect(h.members(id).map(stateOf)).to.deep.equal([
+      "payment_due",
+      "payment_due",
+    ]);
+    h.clearEffects();
+    return id;
+  }
+
   const update = (id, changes) =>
     api()
       .put(`/api/${TENANT}/bookings`)
@@ -107,20 +142,7 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
     });
 
     it("the approval of a group stamps every member it sent the link for", async function () {
-      const res = await api()
-        .post(`/api/v2/${TENANT}/checkout/group`)
-        .set(h.as(CUSTOMER))
-        .send({
-          bookableItems: [{ bookableId: "room", amount: 1 }],
-          bookingAttempts: [
-            { timeBegin: TIME_BEGIN, timeEnd: TIME_END },
-            { timeBegin: TIME_BEGIN + DAY, timeEnd: TIME_END + DAY },
-          ],
-          name: "Erika Muster",
-          mail: CUSTOMER,
-          paymentProvider: "giroCockpit",
-        });
-      const id = res.body.data.groupBooking.id;
+      const id = await groupCheckout();
 
       const { before, after } = await timed(() =>
         api()
@@ -303,6 +325,141 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
 
       expect(res.status).to.equal(403);
       expect(h.stored(id)).to.not.have.property("paymentLinkNoticeDismissedAt");
+    });
+  });
+
+  describe("POST /group-bookings/:id/payment-link/send", function () {
+    const sendGroup = (id, principal = ADMIN) =>
+      api()
+        .post(`/api/${TENANT}/group-bookings/${id}/payment-link/send`)
+        .set(h.as(principal));
+
+    it("sends the aggregated link of the series, stamps every member and answers the group", async function () {
+      const id = await approvedGroup();
+      const [first] = h.members(id);
+      await repriced(first.id);
+      h.clearEffects();
+
+      const { result: res, before, after } = await timed(() => sendGroup(id));
+
+      expect(res.status).to.equal(200);
+      expect(res.body.id).to.equal(id);
+      expect(res.body.bookings).to.have.length(2);
+      for (const member of res.body.bookings) {
+        expect(member.status).to.equal("payment_due");
+        expect(member.paymentLinkSentAt).to.be.within(before, after);
+      }
+      expect(h.takeEffects()).to.deep.equal([
+        "payment.paymentRequest B1,B2 aggregated",
+        "mail.PAYMENT_LINK_AFTER_APPROVAL erika@example.test",
+      ]);
+    });
+
+    it("refuses a series not awaiting payment as a whole: 409 not_payment_due, nothing sent", async function () {
+      const id = await groupCheckout();
+      h.clearEffects();
+
+      const res = await sendGroup(id);
+
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: "not_payment_due" });
+      expect(res.body.params).to.include({ groupBookingId: id });
+      expect(h.takeEffects()).to.deep.equal([]);
+      for (const member of h.members(id)) {
+        expect(member).to.not.have.property("paymentLinkSentAt");
+      }
+    });
+
+    it("refuses a series paying by invoice: 409 no_payment_link, nothing sent", async function () {
+      const id = await groupCheckout("auto-room", {
+        paymentProvider: "invoice",
+      });
+      h.clearEffects();
+
+      const res = await sendGroup(id);
+
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: "no_payment_link" });
+      expect(h.takeEffects()).to.deep.equal([]);
+    });
+
+    it("refuses where the tenant's provider answers no link: 409 no_payment_link, nothing sent", async function () {
+      const id = await approvedGroup();
+      h.payment.available = false;
+
+      const res = await sendGroup(id);
+
+      expect(res.status).to.equal(409);
+      expect(res.body).to.include({ code: "no_payment_link" });
+      expect(h.takeEffects()).to.deep.equal([]);
+    });
+
+    it("answers 404 for a series it does not know", async function () {
+      const res = await sendGroup("no-such-group");
+
+      expect(res.status).to.equal(404);
+      expect(h.takeEffects()).to.deep.equal([]);
+    });
+
+    it("is the right of the aggregated invoice: the customer is refused with 403", async function () {
+      const id = await approvedGroup();
+
+      const res = await sendGroup(id, CUSTOMER);
+
+      expect(res.status).to.equal(403);
+      expect(h.takeEffects()).to.deep.equal([]);
+    });
+  });
+
+  describe("POST /group-bookings/:id/payment-link-notice/dismiss", function () {
+    const dismissGroup = (id, principal = ADMIN) =>
+      api()
+        .post(`/api/${TENANT}/group-bookings/${id}/payment-link-notice/dismiss`)
+        .set(h.as(principal));
+
+    it("records the dismissal on every member and answers the group with its members", async function () {
+      const id = await approvedGroup();
+      const [first] = h.members(id);
+      await repriced(first.id);
+      h.clearEffects();
+
+      const {
+        result: res,
+        before,
+        after,
+      } = await timed(() => dismissGroup(id));
+
+      expect(res.status).to.equal(200);
+      expect(res.body.id).to.equal(id);
+      for (const member of res.body.bookings) {
+        expect(member.paymentLinkNoticeDismissedAt).to.be.within(before, after);
+        expect(member.paymentLinkSentAt).to.be.a("number");
+      }
+      expect(res.body.bookings[0].priceChangedAt).to.equal(
+        h.stored(first.id).priceChangedAt,
+      );
+      expect(h.takeEffects()).to.deep.equal([
+        "store.dismissPaymentLinkNotice B1",
+        "store.dismissPaymentLinkNotice B2",
+      ]);
+    });
+
+    it("answers 404 for a series it does not know, without effect", async function () {
+      const res = await dismissGroup("no-such-group");
+
+      expect(res.status).to.equal(404);
+      expect(h.takeEffects()).to.deep.equal([]);
+    });
+
+    it("is the right of the aggregated invoice: the customer is refused with 403", async function () {
+      const id = await approvedGroup();
+
+      const res = await dismissGroup(id, CUSTOMER);
+
+      expect(res.status).to.equal(403);
+      for (const member of h.members(id)) {
+        expect(member).to.not.have.property("paymentLinkNoticeDismissedAt");
+      }
     });
   });
 });

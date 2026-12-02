@@ -687,11 +687,13 @@ async function installHarness({
     });
   sinon
     .stub(BookingManager, "setPaymentLinkNoticeDismissedAt")
-    .callsFake(async (tenantId, id, dismissedAt) => {
-      const doc = store.get(id);
-      if (ofTenant(doc, tenantId)) {
-        doc.paymentLinkNoticeDismissedAt = dismissedAt;
-        record("store.dismissPaymentLinkNotice", label(id));
+    .callsFake(async (tenantId, ids, dismissedAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.paymentLinkNoticeDismissedAt = dismissedAt;
+          record("store.dismissPaymentLinkNotice", label(id));
+        }
       }
     });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {

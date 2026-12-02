@@ -1,11 +1,12 @@
-# The notice that the payment link of a booking changed.
+# The notice that the payment link of a booking or a series changed.
 # On a booking awaiting payment (`payment_due`) by a link provider (any
 # `paymentProvider` but none and `invoice`), an admin edit (`PUT /bookings`)
 # that changes `priceEur` sets `priceChangedAt`; a change of the period
 # alone does not. `paymentLinkSentAt` is set whenever the payment link mail
 # (`PAYMENT_LINK_AFTER_APPROVAL`) goes to the booker: at the approval of a
-# booking or a group, and by the send route below. „Nicht versenden“ sets
-# `paymentLinkNoticeDismissedAt`. All three are Unix time in milliseconds,
+# booking or a group, and by the send routes below. „Nicht versenden“ sets
+# `paymentLinkNoticeDismissedAt`. A series (group booking) has one
+# aggregated link; its routes act on every member. All three are Unix time in milliseconds,
 # absent until first set, and no form sets them.
 
 /api/{tenant}/bookings/{bookingId}/payment-link/send:
@@ -75,6 +76,74 @@
       "404":
         description: Booking not found, or outside the reach of the request
 
+/api/{tenant}/group-bookings/{groupBookingId}/payment-link/send:
+  post:
+    tags:
+      - Group Bookings
+    summary: Send the aggregated payment link of a series again, for its current total
+    description: |
+      „Geänderten Link versenden“ for a series: asks the tenant's payment
+      provider for one aggregated link for all members, as the group's
+      approval does, and mails it to the booker with the notice
+      `PAYMENT_LINK_AFTER_APPROVAL`, then sets `paymentLinkSentAt` on every
+      member. The members stay `payment_due`. Same right as
+      `POST /group-bookings/{groupBookingId}/invoice`.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/PaymentLinkTenantParam"
+      - $ref: "#/components/parameters/PaymentLinkGroupBookingIdParam"
+    responses:
+      "200":
+        description: The group booking with its populated `bookings`, each with `paymentLinkSentAt`
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupPaymentLinkNoticeMoments"
+      "401":
+        description: Not authenticated
+      "403":
+        description: No reach on the route (the JSON form of ForbiddenError)
+      "404":
+        description: Group booking not found, or outside the reach of the request
+      "409":
+        description: |
+          Nothing sent (the JSON form of ConflictError, `params.groupBookingId`):
+          `not_payment_due` a member does not await payment (`params.status`);
+          `no_payment_link` a member's provider is none or `invoice`, or the
+          tenant's provider answers no link (`params.paymentProvider`);
+          `payment_link_not_sent` the notice had nobody to go to
+      "500":
+        description: The mail failed; nothing stamped
+
+/api/{tenant}/group-bookings/{groupBookingId}/payment-link-notice/dismiss:
+  post:
+    tags:
+      - Group Bookings
+    summary: Dismiss the notice that the payment link of a series changed
+    description: |
+      „Nicht versenden“ for a series: sets `paymentLinkNoticeDismissedAt` of
+      every member to now, until a price changes again. Same right as
+      `POST /group-bookings/{groupBookingId}/invoice`. Nothing is mailed.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/PaymentLinkTenantParam"
+      - $ref: "#/components/parameters/PaymentLinkGroupBookingIdParam"
+    responses:
+      "200":
+        description: The group booking with its populated `bookings`, each with `paymentLinkNoticeDismissedAt`
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/GroupPaymentLinkNoticeMoments"
+      "401":
+        description: Not authenticated
+      "403":
+        description: No reach on the route (the JSON form of ForbiddenError)
+      "404":
+        description: Group booking not found, or outside the reach of the request
+
 components:
   parameters:
     PaymentLinkTenantParam:
@@ -91,7 +160,23 @@ components:
       description: Booking identifier
       schema:
         type: string
+    PaymentLinkGroupBookingIdParam:
+      name: groupBookingId
+      in: path
+      required: true
+      description: Group booking identifier
+      schema:
+        type: string
   schemas:
+    GroupPaymentLinkNoticeMoments:
+      type: object
+      properties:
+        id:
+          type: string
+        bookings:
+          type: array
+          items:
+            $ref: "#/components/schemas/PaymentLinkNoticeMoments"
     PaymentLinkNoticeMoments:
       type: object
       description: The booking; the fields of the payment link notice shown here

@@ -1405,7 +1405,7 @@ class BookingController {
 
       await BookingManager.setPaymentLinkNoticeDismissedAt(
         tenantId,
-        booking.id,
+        [booking.id],
         Date.now(),
       );
       logger.info(

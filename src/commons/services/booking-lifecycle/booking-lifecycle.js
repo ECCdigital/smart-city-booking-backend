@@ -138,6 +138,75 @@ function stampingLinkSent(linkNotice, onLinkSent) {
 }
 
 /**
+ * „Geänderten Link versenden“ for a booking or a group: every booking awaits payment by a link provider,
+ * the provider is asked for one link for them - aggregated for a group -
+ * and the approval's `PAYMENT_LINK_AFTER_APPROVAL` goes to the booker with
+ * it. The caller stamps `paymentLinkSentAt` afterwards.
+ *
+ * @param {Object} payment The payment adapter
+ * @param {Object} mail The mail adapter
+ * @param {Object} options
+ * @param {string} options.tenantId
+ * @param {Object[]} options.bookings The booking, or the members in order
+ * @param {string|null} options.groupBookingId The group, for its link
+ * @param {Object} options.refs What the errors name (`bookingId` or
+ *   `groupBookingId`)
+ * @returns {Promise<void>}
+ * @throws {ConflictError} `not_payment_due` where a booking does not await
+ *   payment; `no_payment_link` where a provider is none or `invoice`, or
+ *   the tenant's provider answers no link; `payment_link_not_sent` where
+ *   the notice has nobody to go to
+ */
+async function sendLinkAgain(
+  payment,
+  mail,
+  { tenantId, bookings, groupBookingId, refs },
+) {
+  const notDue = bookings.find(
+    (booking) => booking.status !== STATUS.PAYMENT_DUE,
+  );
+  if (notDue) {
+    throw new ConflictError("not_payment_due", {
+      ...refs,
+      status: notDue.status,
+    });
+  }
+  const { paymentProvider } = bookings[0];
+  const noLink = (provider = paymentProvider) =>
+    new ConflictError("no_payment_link", {
+      ...refs,
+      paymentProvider: provider,
+    });
+  const withoutLink = bookings.find(
+    (booking) =>
+      !booking.paymentProvider ||
+      booking.paymentProvider.toLowerCase() === "invoice",
+  );
+  if (withoutLink) {
+    throw noLink(withoutLink.paymentProvider);
+  }
+  const bookingIds = bookings.map((booking) => booking.id);
+  const answer = await payment.requestPayment({
+    tenantId,
+    bookingIds,
+    paymentProvider,
+    groupBookingId,
+  });
+  if (answer?.form !== "link" || !answer.paymentUrl) {
+    throw noLink();
+  }
+  const sent = await mail.send("PAYMENT_LINK_AFTER_APPROVAL", {
+    tenantId,
+    bookingIds,
+    groupBookingId,
+    paymentUrl: answer.paymentUrl,
+  });
+  if (sent === SKIPPED) {
+    throw new ConflictError("payment_link_not_sent", refs);
+  }
+}
+
+/**
  * The payment request (glossary "Zahlungsaufforderung") as steps of the
  * notify phase (mail-stack spec, section 4): the tenant's payment provider
  * is asked and answers a value - `{ form: "link" | "invoice" | "pending",
@@ -801,36 +870,12 @@ function createBookingLifecycle(adapters) {
    */
   async function sendPaymentLink(tenantId, bookingId) {
     const booking = await load(tenantId, bookingId);
-    if (booking.status !== STATUS.PAYMENT_DUE) {
-      throw new ConflictError("not_payment_due", {
-        bookingId,
-        status: booking.status,
-      });
-    }
-    const { paymentProvider } = booking;
-    const noLink = () =>
-      new ConflictError("no_payment_link", { bookingId, paymentProvider });
-    if (!paymentProvider || paymentProvider.toLowerCase() === "invoice") {
-      throw noLink();
-    }
-    const answer = await payment.requestPayment({
+    await sendLinkAgain(payment, mail, {
       tenantId,
-      bookingIds: [bookingId],
-      paymentProvider,
+      bookings: [booking],
       groupBookingId: null,
+      refs: { bookingId },
     });
-    if (answer?.form !== "link" || !answer.paymentUrl) {
-      throw noLink();
-    }
-    const sent = await mail.send("PAYMENT_LINK_AFTER_APPROVAL", {
-      tenantId,
-      bookingIds: [bookingId],
-      groupBookingId: null,
-      paymentUrl: answer.paymentUrl,
-    });
-    if (sent === SKIPPED) {
-      throw new ConflictError("payment_link_not_sent", { bookingId });
-    }
     await stampLinkSent(tenantId, [bookingId]);
   }
 
@@ -1039,5 +1084,6 @@ module.exports = {
   isPriced,
   hasTicketPosition,
   paymentRequestSteps,
+  sendLinkAgain,
   provisionFailureNotice,
 };
