@@ -186,12 +186,21 @@ tenant: { update: { any: "tenantOwner" }, supervise: { any: "instanceOwner" }, c
 ```javascript
 const OWNER_KEY = {
   coupon: { key: "ownerUserId" },
-  booking: { key: "assignedUserId" },
+  booking: {
+    key: "assignedUserId",
+    byAction: {
+      // A decision goes over the bookables of the booking (see below):
+      commit: { requestsFor: "assignedUserId" },
+      reject: { requestsFor: "assignedUserId" },
+    },
+  },
   bookable: {
     key: "ownerUserId",
     byAction: {
       // The related bookings of a bookable are the *booking's* own:
       relatedBookings: { key: "assignedUserId" },
+      // ... and a bookable assigned to the principal is the principal's:
+      assignedBookings: { key: "assignedUserId" },
     },
   },
   // Instance level: "own" is a tenant set of the principal (section 5).
@@ -199,7 +208,51 @@ const OWNER_KEY = {
 };
 ```
 
-`assertTable()` in `policy.js` runs when the module loads and fails the start on: an unknown slot, an unknown level, an `own` without an owner key, an owner key for an entry without `own`, `own` and `self` in one entry. A typo in a route's `(resource, action)` fails the start too, because the marker asks `entryOf` when the router loads.
+### An `own` over the bookables of a booking: `requestsFor`
+
+A booking has no field that names who decides it: that person is named on the bookable (`assignedUserId` of the bookable, the glossary's _Zugewiesener User_), and a booking can book several. The owner key of `booking.commit`, `booking.reject` and the same two of `groupBooking` therefore names a third kind, `{ requestsFor: "<field>" }`: the record is the principal's when it is a request (status `requested`) and **every** bookable it books names the principal in that field. The booking's own `assignedUserId`, the booker, is not asked, so nobody decides their own request by having made it. The level of the slot is `tenantMember`: the assignment rests with a declined tenant and ends with the membership.
+
+`ownCondition("booking", scope)` cannot answer this key: it knows the shared key of the resource and reads nothing. The managers have a read of their own for the decision, and a handler of these four routes uses it in place of `getBooking` / `getGroupBooking`:
+
+```javascript
+// booking-controller.js, commit and reject
+const booking = await BookingManager.getBookingToDecide(
+  id,
+  tenant,
+  scopeOf(request),
+);
+
+// group-booking-controller.js: every member has to be within the reach
+const group = await GroupBookingManager.getGroupBookingToDecide(
+  tenant,
+  id,
+  scopeOf(request),
+);
+```
+
+Under `any` and `domain` both read as `getBooking` does; under `own` the booking manager loads the ids of the bookables assigned to the user and queries the requests whose items all lie among them. A route marked with one of these four entries must not read through `getBooking` with its scope: under `own` that would be the booker's own. `tests/bookable-assigned-user.test.js` holds the routes, `tests/authorization-managers-reach.test.js` the conditions.
+
+A bookable that names the principal in `assignedUserId` is theirs for reading its bookings too. That is a second question of the route, with a plain field key on the bookable:
+
+```javascript
+// table.js
+bookable: { assignedBookings: { own: "tenantMember" } },
+OWNER_KEY.bookable.byAction.assignedBookings = { key: "assignedUserId" };
+
+// router: the main entry never refuses, the second answer may be null
+router.get(
+  "/bookables/:id/bookings",
+  publicRoute("bookable", "relatedBookings", { also: ["assignedBookings"] }),
+  BookingController.getRelatedBookings,
+);
+
+// handler: the scope and the decided reaches, both handed on
+BookingManager.getRelatedBookings(tenant, bookableId, scope, reachesOf(request));
+```
+
+Where the second answer is `own` and the bookable names the user, the bookable is within reach and its bookings are the domain's to read (ADR 0002): `own` narrows nothing. For every other bookable `own` stays the booker's own bookings.
+
+`assertTable()` in `policy.js` runs when the module loads and fails the start on: an unknown slot, an unknown level, an `own` without an owner key (a field, `requestsFor` or a tenant set), an owner key for an entry without `own`, `own` and `self` in one entry. A typo in a route's `(resource, action)` fails the start too, because the marker asks `entryOf` when the router loads.
 
 ### Checklist for a new endpoint
 
@@ -310,7 +363,7 @@ Rarely, an adapter loads a record before it knows which reach applies (a medium 
 | Anyone with `public`, tenant A **pending**           | `public` | `404 tenant_not_found`: a tenant without a public projection has nothing to show. Staff keep `any`: nothing rests while approval is pending. |
 | Anyone but the instance owner, tenant A **declined** | `public` | `404 tenant_not_found`. The membership of staff and owner rests, so they are the public here too. The instance owner keeps `any`.            |
 
-A record outside the reach does not exist for that user (`404`). A missing reach on the route is a refusal (`403`). What someone may **do** with an own record (cancel a booking, but not rebook it) is not a reach; that is the lifecycle's business.
+A record outside the reach does not exist for that user (`404`). A missing reach on the route is a refusal (`403`). An entry with an `own` slot therefore refuses nobody who satisfies its level: at `booking.commit` (`own: "tenantMember"`) a member of the tenant gets `404 booking_not_found` for a request that is not theirs to decide, where the entry answered `403` while it knew `any` alone; whoever is no member still gets `403`. What someone may **do** with an own record (cancel a booking, but not rebook it) is not a reach; that is the lifecycle's business.
 
 ## 6. The instance level
 
