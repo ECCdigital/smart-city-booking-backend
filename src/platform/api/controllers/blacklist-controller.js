@@ -1,7 +1,7 @@
 const createComponentLogger = require("../../../middleware/logger");
 const BlacklistService = require("../../../commons/services/blacklist/blacklist-service");
 
-const logger = createComponentLogger("blacklist-controller.js");
+const logger = createComponentLogger("blacklist-controller");
 
 /**
  * The blacklist of the instance (glossary „Blacklist“),

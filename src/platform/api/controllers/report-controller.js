@@ -1,7 +1,7 @@
 const createComponentLogger = require("../../../middleware/logger");
 const ReportService = require("../../../commons/services/report/report-service");
 
-const logger = createComponentLogger("report-controller.js");
+const logger = createComponentLogger("report-controller");
 
 /**
  * Web Controller of the reports (glossary „Meldung“).

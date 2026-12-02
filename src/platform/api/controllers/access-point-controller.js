@@ -18,7 +18,7 @@ const { ValidationError } = require("../../../errors/ValidationError");
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const createComponentLogger = require("../../../middleware/logger");
 
-const logger = createComponentLogger("access-point-controller.js");
+const logger = createComponentLogger("access-point-controller");
 
 /**
  * How many bookings the access point's booking list names. Not a parameter of

@@ -32,7 +32,7 @@ const {
   logEffect,
 } = require("./booking-log");
 
-const logger = createComponentLogger("booking-lifecycle-pipeline.js");
+const logger = createComponentLogger("booking-lifecycle-pipeline");
 
 /** The phases, in the only order they run. */
 const PHASE = Object.freeze({

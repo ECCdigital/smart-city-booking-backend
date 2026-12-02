@@ -14,7 +14,7 @@ const {
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = createComponentLogger("calendar-controller.js");
+const logger = createComponentLogger("calendar-controller");
 
 /**
  * CalendarController class.

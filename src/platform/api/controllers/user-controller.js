@@ -10,7 +10,7 @@ const { ForbiddenError, NotFoundError } = require("../../../errors/BaseError");
 
 const { personHash } = require("../../../middleware/log-hash");
 
-const logger = createComponentLogger("user-controller.js");
+const logger = createComponentLogger("user-controller");
 
 /**
  * A user as the instance owner's user routes answer them: with the

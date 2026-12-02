@@ -3,7 +3,7 @@ const MediaManager = require("../../data-managers/media-manager");
 const { MEDIA_KIND } = require("../../schemas/mediaSchema");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("mail-media.js");
+const logger = createComponentLogger("mail-media");
 
 /** The preset mails are sent at — `sm` covers mail widths (§4.5). */
 const MAIL_IMAGE_PRESET = "sm";

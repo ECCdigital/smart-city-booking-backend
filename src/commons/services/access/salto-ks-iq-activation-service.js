@@ -44,7 +44,7 @@ const IQ_ACTIVATION_STATES = Object.freeze({
 const DEGRADE_AFTER_FAILURES = 3;
 const OTP_BLOCK_BACKOFF_MS = 25 * 60 * 1000;
 
-const logger = createComponentLogger("salto-ks-iq-activation-service.js");
+const logger = createComponentLogger("salto-ks-iq-activation-service");
 
 /**
  * IQ activations of a tenant's Salto application: the wizard that earns the

@@ -3,7 +3,7 @@ const createComponentLogger = require("../../../../middleware/logger");
 const { CHECKOUT_REASONS } = require("../checkout-reasons");
 const { asTechnicalFailure } = require("../checkout-log");
 
-const logger = createComponentLogger("ifbs-checkout-provider.js");
+const logger = createComponentLogger("ifbs-checkout-provider");
 
 const IFBS_ERROR_MAP = {
   1001: "API-Schlüssel fehlt.",

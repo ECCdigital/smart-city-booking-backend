@@ -136,7 +136,7 @@ function deviceTypeOf(smartlock) {
   return smartlock?.type ?? smartlock?.config?.deviceType ?? null;
 }
 
-const logger = createComponentLogger("nuki-api-client.js");
+const logger = createComponentLogger("nuki-api-client");
 
 class NukiApiClient extends BaseAccessApiClient {
   constructor(apiToken, apiBaseUrl = DEFAULT_NUKI_API_BASE_URL, options = {}) {

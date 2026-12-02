@@ -81,7 +81,7 @@ Every logger comes from the central logger in `src/middleware/logger.js`; never 
 ```javascript
 const createComponentLogger = require("../../middleware/logger");
 
-const logger = createComponentLogger("my-service.js");
+const logger = createComponentLogger("my-service");
 
 logger.info(
   { logEvent: "booking.create", result: "ok", tenantId, bookingId },
@@ -89,6 +89,8 @@ logger.info(
 );
 logger.error({ err, bookingId }, "Booking could not be stored");
 ```
+
+A component logger is named after its module in kebab-case, without `.js` (`booking-controller`, `checkout-controller-v2`); only `Heartbeat` keeps its name, which an alert filters on.
 
 Each line is one flat JSON object of the field schema (ECCdigital/tickets#1419): fields stay camelCase in the code and are written in snake_case (`bookingId` → `booking_id`, a nested object flattened), no value spans lines. Every line carries `level`, `log_event` (`app.log` where the call names none), `msg`, `version` and, within a request, `request_id` (from `x-request-id` or a new UUID, also in services without `req`). `err` (or any `Error` value) becomes `err_code`, `err_message` (at most 500 characters) and, on error and fatal only, `err_stack` (one line). Fields named like authorization, cookie, password or token are written as `[REDACTED]`. No mail address outside `mail_to`, no IP, no user agent. `LOG_LEVEL` defaults to `info`.
 

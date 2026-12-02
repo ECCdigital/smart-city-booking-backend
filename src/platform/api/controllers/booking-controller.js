@@ -66,7 +66,7 @@ const {
   CancellationRefundService,
 } = require("../../../commons/services/payment/cancellation-refund-service");
 
-const logger = createComponentLogger("booking-controller.js");
+const logger = createComponentLogger("booking-controller");
 
 /**
  * A booking as the request describes it, for the update and the upsert

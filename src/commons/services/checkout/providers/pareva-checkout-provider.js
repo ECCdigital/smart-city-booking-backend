@@ -1,7 +1,7 @@
 const createComponentLogger = require("../../../../middleware/logger");
 const BaseCheckoutProvider = require("./base-checkout-provider");
 
-const logger = createComponentLogger("pareva-checkout-provider.js");
+const logger = createComponentLogger("pareva-checkout-provider");
 
 const PROVIDER_ID = "pareva";
 

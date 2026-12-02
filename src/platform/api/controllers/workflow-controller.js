@@ -4,7 +4,7 @@ const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 const Workflow = require("../../../commons/entities/workflow/workflow");
 
-const logger = createComponentLogger("workflow-controller.js");
+const logger = createComponentLogger("workflow-controller");
 
 /**
  * Web Controller for the tenant's workflow. The rights are the router's

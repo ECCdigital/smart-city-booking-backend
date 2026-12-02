@@ -20,7 +20,7 @@ const {
   normalizeCustomerUploadSettings,
 } = require("../services/customer-upload/customer-upload-rules");
 
-const logger = createComponentLogger("mail-recipients.js");
+const logger = createComponentLogger("mail-recipients");
 
 /**
  * Resolves the recipient entries of a membership

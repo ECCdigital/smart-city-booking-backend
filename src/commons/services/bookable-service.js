@@ -9,7 +9,7 @@ const { DOMAIN } = require("./authorization/reach");
 const RateLimiter = require("./rate-limit/rate-limiter");
 const { periodOccupancyPerIp } = require("./rate-limit/limits");
 
-const logger = createComponentLogger("bookable-service.js");
+const logger = createComponentLogger("bookable-service");
 
 /** How many bookables `getPeriodOccupancies` checks at once. */
 const PERIOD_CHECK_CONCURRENCY = 5;

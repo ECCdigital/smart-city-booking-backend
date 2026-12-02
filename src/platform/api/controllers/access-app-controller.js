@@ -8,7 +8,7 @@ const {
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
 
-const logger = createComponentLogger("access-app-controller.js");
+const logger = createComponentLogger("access-app-controller");
 
 /**
  * The access apps of a tenant: what a provider knows and what it is

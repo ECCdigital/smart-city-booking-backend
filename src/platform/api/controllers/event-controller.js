@@ -14,7 +14,7 @@ const {
   reachesOf,
 } = require("../../../commons/services/authorization");
 
-const logger = createComponentLogger("event-controller.js");
+const logger = createComponentLogger("event-controller");
 
 /**
  * Web Controller for Events.

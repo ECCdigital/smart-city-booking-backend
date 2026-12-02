@@ -13,7 +13,7 @@ const createComponentLogger = require("../../../middleware/logger");
 
 const { version } = require("../../../../package.json");
 
-const logger = createComponentLogger("geo-user-agent.js");
+const logger = createComponentLogger("geo-user-agent");
 
 const contactMail = () => (process.env.GEOCODER_CONTACT_EMAIL || "").trim();
 

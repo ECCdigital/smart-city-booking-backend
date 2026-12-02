@@ -164,7 +164,7 @@ function validateLegalDocumentsField(body) {
   return getLegalDocumentsError(body.legalDocuments);
 }
 
-const logger = createComponentLogger("tenant-controller.js");
+const logger = createComponentLogger("tenant-controller");
 
 /**
  * Writes a change of a membership or its roles by the tenant's user

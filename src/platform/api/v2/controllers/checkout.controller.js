@@ -41,7 +41,7 @@ const {
 const createComponentLogger = require("../../../../middleware/logger");
 const { failRequestWith } = require("../../../../middleware/logger");
 
-const logger = createComponentLogger("checkout-controller.v2.js");
+const logger = createComponentLogger("checkout-controller-v2");
 
 class CheckoutControllerV2 {
   /**

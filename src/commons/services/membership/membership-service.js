@@ -14,7 +14,7 @@ const { BadRequestError } = require("../../../errors/BaseError");
 const createComponentLogger = require("../../../middleware/logger");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("membership-service.js");
+const logger = createComponentLogger("membership-service");
 
 class MembershipService {
   /**

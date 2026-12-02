@@ -2,7 +2,7 @@ const axios = require("axios");
 const createComponentLogger = require("../../../../middleware/logger");
 const BaseAccessApiClient = require("./base-access-api-client");
 
-const logger = createComponentLogger("pareva-api-client.js");
+const logger = createComponentLogger("pareva-api-client");
 
 /**
  * The Pareva locker API of one locker system (`lockerId`), spoken with

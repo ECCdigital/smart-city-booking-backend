@@ -20,7 +20,7 @@ const {
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("document-issuance.js");
+const logger = createComponentLogger("document-issuance");
 const { logIntervention } = require("../booking-lifecycle/booking-log");
 
 /** Width the counter of a document number is padded to. */

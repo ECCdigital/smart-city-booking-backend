@@ -5,7 +5,7 @@ const { normalizeUserId } = require("../../../commons/utilities/user-id-utils");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = createComponentLogger("invitation-controller.js");
+const logger = createComponentLogger("invitation-controller");
 
 class InvitationController {
   static async getInvitationsByTenantID(request, response) {

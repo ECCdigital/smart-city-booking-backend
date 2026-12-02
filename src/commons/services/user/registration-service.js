@@ -10,7 +10,7 @@ const BlacklistService = require("../blacklist/blacklist-service");
 const createComponentLogger = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 
-const logger = createComponentLogger("registration-service.js");
+const logger = createComponentLogger("registration-service");
 
 /** The line of a verification mail asked for again, without its result. */
 const VERIFY_REQUEST = (id) => ({

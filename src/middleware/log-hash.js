@@ -3,7 +3,7 @@ const { createHmac } = require("node:crypto");
 const { normalizeUserId } = require("../commons/utilities/user-id-utils");
 const { createComponentLogger } = require("./logger");
 
-const logger = createComponentLogger("log-hash.js");
+const logger = createComponentLogger("log-hash");
 
 /**
  * The hash that names a person in a log line, as `user_hash` or `actor_hash`

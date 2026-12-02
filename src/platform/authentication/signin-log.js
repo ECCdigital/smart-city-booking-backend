@@ -1,7 +1,7 @@
 const createComponentLogger = require("../../middleware/logger");
 const { personHash } = require("../../middleware/log-hash");
 
-const logger = createComponentLogger("signin-log.js");
+const logger = createComponentLogger("signin-log");
 
 /** The results of a sign-in. */
 const SIGNIN_RESULT = Object.freeze({ OK: "ok", REJECTED: "rejected" });

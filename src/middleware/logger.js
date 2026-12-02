@@ -251,7 +251,7 @@ function isDevelopment() {
 
 const withoutQuery = (url) => (url || "").split("?")[0];
 
-const requestLineLogger = createComponentLogger("RequestLogger");
+const requestLineLogger = createComponentLogger("request-logger");
 
 /** The healthchecks of the platform: polled every few seconds, never logged. */
 const HEALTHCHECK = /^\/healthz\/(live|ready)\/?$/;
@@ -408,7 +408,6 @@ function failRequestWith(res, err) {
 }
 
 function logInFull(req) {
-  const requestLogger = baseLogger.child({ component: "RequestLogger" });
   const unlogged = UNLOGGED_QUERY.test(withoutQuery(req.originalUrl));
   const tile = TILE_PATH.test(withoutQuery(req.originalUrl));
   const shown = (url) => {
@@ -443,7 +442,7 @@ function logInFull(req) {
     logData.body = sanitizedBody;
   }
 
-  requestLogger.info(logData, `${req.method} ${shown(req.originalUrl)}`);
+  requestLineLogger.info(logData, `${req.method} ${shown(req.originalUrl)}`);
 }
 
 /** How often the heartbeat says the instance is still running. */
@@ -467,7 +466,7 @@ function startHeartbeat() {
   return timer;
 }
 
-const processLogger = createComponentLogger("Process");
+const processLogger = createComponentLogger("process");
 
 /**
  * The listener for `uncaughtException` or `unhandledRejection`: one line on

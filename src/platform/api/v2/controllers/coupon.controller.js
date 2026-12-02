@@ -7,7 +7,7 @@ const { CouponError } = require("../../../../errors/CouponError");
 const createComponentLogger = require("../../../../middleware/logger");
 const { scopeOf } = require("../../../../commons/services/authorization");
 
-const logger = createComponentLogger("coupon.controller.v2.js");
+const logger = createComponentLogger("coupon-controller-v2");
 
 class CouponControllerV2 {
   /**

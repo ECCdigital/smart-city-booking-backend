@@ -3,7 +3,7 @@ const AccessPointManager = require("../../data-managers/access-point-manager");
 const AccessLogService = require("./access-log-service");
 const { projectAccessPoint } = require("./access-point-projection");
 
-const logger = createComponentLogger("access-scan-service.js");
+const logger = createComponentLogger("access-scan-service");
 
 const SCAN_FAILURE_REASONS = Object.freeze({
   STALE_SCAN_CODE: "stale_scan_code",

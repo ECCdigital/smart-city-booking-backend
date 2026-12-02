@@ -2,7 +2,7 @@ const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 const AccessAuditService = require("../../../commons/services/access/access-audit-service");
 
-const logger = createComponentLogger("access-audit-controller.js");
+const logger = createComponentLogger("access-audit-controller");
 
 class AccessAuditController {
   /**

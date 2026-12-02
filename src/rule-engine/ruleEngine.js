@@ -12,7 +12,7 @@ const { DOMAIN } = require("../commons/services/authorization/reach");
 const crypto = require("crypto");
 const createComponentLogger = require("../middleware/logger");
 
-const logger = createComponentLogger("ruleEngine");
+const logger = createComponentLogger("rule-engine");
 
 const ALLOWED_RESOURCES = new Set(Object.keys(RESOURCE_CATALOG));
 const MAX_ACTION_RESULTS = Number(process.env.RULE_MAX_ACTION_RESULTS) || 500;

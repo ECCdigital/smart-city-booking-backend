@@ -11,7 +11,7 @@ const {
 const createComponentLogger = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 
-const logger = createComponentLogger("suspension-service.js");
+const logger = createComponentLogger("suspension-service");
 
 /**
  * Writes a suspension set or lifted (`account.suspend`, `account.unsuspend`)

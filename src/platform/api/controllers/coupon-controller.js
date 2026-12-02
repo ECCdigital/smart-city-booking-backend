@@ -6,7 +6,7 @@ const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 const CouponService = require("../../../commons/services/coupon-service");
 
-const logger = createComponentLogger("coupon-controller.js");
+const logger = createComponentLogger("coupon-controller");
 
 class CouponController {
   /**

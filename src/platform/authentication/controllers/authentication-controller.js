@@ -24,7 +24,7 @@ const CardAuthService = require("../../../commons/services/card-auth/card-auth-s
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 
-const logger = createComponentLogger("authentication-controller.js");
+const logger = createComponentLogger("authentication-controller");
 
 /**
  * Writes the refusal of an account request (`account.*`) with its code in

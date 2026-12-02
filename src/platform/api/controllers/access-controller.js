@@ -14,7 +14,7 @@ const {
   LockUnreachableError,
 } = require("../../../errors/LockUnreachableError");
 
-const logger = createComponentLogger("access-controller.js");
+const logger = createComponentLogger("access-controller");
 
 class AccessController {
   /**

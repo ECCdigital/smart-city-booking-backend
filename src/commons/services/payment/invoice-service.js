@@ -6,7 +6,7 @@ const {
 } = require("../media/booking-documents");
 const createComponentLogger = require("../../../middleware/logger");
 
-const logger = createComponentLogger("invoice-service.js");
+const logger = createComponentLogger("invoice-service");
 
 /**
  * The invoice: rendered for the issuance (`document-issuance.js`), which

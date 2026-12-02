@@ -18,7 +18,7 @@ const { toMediaReference } = require("../services/media/media-reference");
 const { DOMAIN } = require("../services/authorization/reach");
 const { CUSTOMER_UPLOAD_TAG } = require("../schemas/mediaSchema");
 
-const logger = createComponentLogger("mail-attachments.js");
+const logger = createComponentLogger("mail-attachments");
 
 /**
  * Loads a `mailAttach` attachment that points at a medium. The bytes come

@@ -24,7 +24,7 @@ const {
 } = require("../../../../commons/services/media/media-reference");
 const MediaRights = require("../../../../commons/services/media/media-rights");
 
-const logger = createComponentLogger("media.controller.v2.js");
+const logger = createComponentLogger("media-controller-v2");
 
 const PATCHABLE_FIELDS = ["title", "altText", "tags", "visibility"];
 

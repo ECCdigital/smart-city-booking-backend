@@ -23,7 +23,7 @@ const {
   paymentOf,
 } = require("../../../commons/services/payment/payment-log");
 
-const logger = createComponentLogger("payment-controller.js");
+const logger = createComponentLogger("payment-controller");
 
 class PaymentController {
   /**

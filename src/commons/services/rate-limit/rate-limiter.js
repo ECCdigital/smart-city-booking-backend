@@ -2,7 +2,7 @@ const RateLimitEventManager = require("../../data-managers/rate-limit-event-mana
 const { TooManyRequestsError } = require("../../../errors/BaseError");
 const createComponentLogger = require("../../../middleware/logger");
 
-const logger = createComponentLogger("rate-limiter.js");
+const logger = createComponentLogger("rate-limiter");
 
 /**
  * A sliding-window rate limiter over the `RateLimitEvent` collection, safe

@@ -72,7 +72,7 @@ const {
   CUSTOMER_UPLOAD_REASONS,
 } = require("../customer-upload/customer-upload-service");
 
-const logger = createComponentLogger("booking-checkout.js");
+const logger = createComponentLogger("booking-checkout");
 
 /** Who admits a booking: the administration under its policy, else the customer. */
 function triggerOf(policy) {

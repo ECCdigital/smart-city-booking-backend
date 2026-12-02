@@ -6,7 +6,7 @@ const { NotFoundError } = require("../../../errors/BaseError");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = createComponentLogger("role-controller.js");
+const logger = createComponentLogger("role-controller");
 
 /**
  * Web Controller for Roles.

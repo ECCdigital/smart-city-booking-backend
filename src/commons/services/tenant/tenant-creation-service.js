@@ -46,7 +46,7 @@ const COMMONS_ROOT = join(__dirname, "../..");
 const readTemplate = (relative) =>
   readFileSync(join(COMMONS_ROOT, relative), "utf8");
 
-const logger = createComponentLogger("tenant-creation-service.js");
+const logger = createComponentLogger("tenant-creation-service");
 
 const CONTACT_FIELDS = ["name", "contactName", "mail"];
 

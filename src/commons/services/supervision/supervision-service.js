@@ -26,7 +26,7 @@ const ReviewService = require("./review-service");
 const { NotFoundError, ConflictError } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("supervision-service.js");
+const logger = createComponentLogger("supervision-service");
 
 class SupervisionService {
   /**

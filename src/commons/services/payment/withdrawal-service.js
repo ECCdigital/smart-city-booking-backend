@@ -6,7 +6,7 @@ const {
 } = require("../media/booking-documents");
 const createComponentLogger = require("../../../middleware/logger");
 
-const logger = createComponentLogger("withdrawal-service.js");
+const logger = createComponentLogger("withdrawal-service");
 
 /**
  * The withdrawal receipt (glossary "Widerrufbeleg"): rendered for the

@@ -38,7 +38,7 @@ const {
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = createComponentLogger("bookable-controller.js");
+const logger = createComponentLogger("bookable-controller");
 
 /** How many bookables `POST /bookables/occupancy` takes in one request. */
 const MAX_PERIOD_OCCUPANCY_IDS = 100;

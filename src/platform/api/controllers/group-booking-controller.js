@@ -32,7 +32,7 @@ const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
 
-const logger = createComponentLogger("group-booking-controller.js");
+const logger = createComponentLogger("group-booking-controller");
 
 /** The fields `PUT /group-bookings/:id` writes: the comment alone. */
 const UPDATABLE_FIELDS = ["internalComments"];

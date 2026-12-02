@@ -7,7 +7,7 @@ const { ACCESS_BLOCKING_REASONS } = require("./access-blocking-reasons");
 const { OPEN_ACTIONS, OPEN_ACTION_ORIGINS } = require("./access-open-action");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = createComponentLogger("access-audit-service.js");
+const logger = createComponentLogger("access-audit-service");
 
 const DEFAULT_EXPORT_LIMIT = 50000;
 

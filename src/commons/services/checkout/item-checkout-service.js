@@ -45,7 +45,7 @@ const { CheckoutPolicy } = checkoutPolicy;
 const { BadRequestError, NotFoundError } = require("../../../errors/BaseError");
 const { DOMAIN, PUBLIC } = require("../authorization/reach");
 
-const logger = createComponentLogger("item-checkout-service.js");
+const logger = createComponentLogger("item-checkout-service");
 
 const PAREVA = "pareva";
 
