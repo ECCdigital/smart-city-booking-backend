@@ -12,6 +12,7 @@
  */
 
 const assert = require("assert");
+const http = require("http");
 const express = require("express");
 const request = require("supertest");
 const sinon = require("sinon");
@@ -58,9 +59,15 @@ const PASSWORD = "richtig-1234";
 const WRONG = "falsch-1234";
 const CLIENT_IP = "203.0.113.7";
 
+/**
+ * The app on a server of its own on the IPv4 loopback, without keep-alive:
+ * supertest's server per request lets a pooled socket of another test reach
+ * the wrong app on a loaded machine.
+ */
 function createApp() {
   const app = express();
   app.set("trust proxy", true);
+  app.use((req, res, next) => res.set("Connection", "close") && next());
   app.use(requestContext);
   app.use(requestLogger);
   app.use(express.json());
@@ -70,19 +77,22 @@ function createApp() {
 }
 
 describe("auth: log lines of sign-in, tokens and rate limits (ECCdigital/tickets#1452)", function () {
+  /** The server of the app. */
   let app;
   let log;
   let hashSecretBefore;
   /** The jti of each refresh token revoked, as the token sessions hold them. */
   let revoked;
 
-  before(function () {
-    app = createApp();
+  before(async function () {
+    app = http.createServer(createApp());
+    await new Promise((resolve) => app.listen(0, "127.0.0.1", resolve));
     hashSecretBefore = process.env.LOG_HASH_SECRET;
     process.env.LOG_HASH_SECRET = "auth-log-test-key";
   });
 
-  after(function () {
+  after(async function () {
+    await new Promise((resolve) => app.close(resolve));
     if (hashSecretBefore === undefined) delete process.env.LOG_HASH_SECRET;
     else process.env.LOG_HASH_SECRET = hashSecretBefore;
   });
