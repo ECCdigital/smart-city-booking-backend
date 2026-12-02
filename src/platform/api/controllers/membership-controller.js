@@ -1,12 +1,9 @@
 const MembershipService = require("../../../commons/services/membership/membership-service");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "membership-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("membership-controller.js");
 
 /**
  * Web Controller for the memberships. The right is the router's

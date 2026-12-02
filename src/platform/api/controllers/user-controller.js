@@ -1,16 +1,13 @@
 const UserManager = require("../../../commons/data-managers/user-manager");
 const { User } = require("../../../commons/entities/user/user");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const UserService = require("../../../commons/services/user-service");
 const SuspensionService = require("../../../commons/services/user/suspension-service");
 const BlacklistService = require("../../../commons/services/blacklist/blacklist-service");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const { ForbiddenError, NotFoundError } = require("../../../errors/BaseError");
 
-const logger = bunyan.createLogger({
-  name: "user-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("user-controller.js");
 
 /**
  * A user as the instance owner's user routes answer them: with the

@@ -28,12 +28,9 @@ const { CheckoutError } = require("../../../../errors/CheckoutError");
 const { BaseError } = require("../../../../errors/BaseError");
 const PaymentUtils = require("../../../../commons/utilities/payment-utils");
 const AccessService = require("../../../../commons/services/access/access-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "checkout-controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("checkout-controller.v2.js");
 
 class CheckoutControllerV2 {
   /**

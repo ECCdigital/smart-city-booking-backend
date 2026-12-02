@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const Handlebars = require("handlebars");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const TenantManager = require("../data-managers/tenant-manager");
 const InstanceManager = require("../data-managers/instance-manager");
 const { retry } = require("../utilities/retry");
@@ -35,10 +35,7 @@ Handlebars.registerPartial(
 `,
 );
 
-const logger = bunyan.createLogger({
-  name: "mail-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("mail-service.js");
 
 const TRANSPORTER_MAX_AGE = 30 * 60 * 1000;
 const MAX_TEMPLATE_CACHE_SIZE = 100;

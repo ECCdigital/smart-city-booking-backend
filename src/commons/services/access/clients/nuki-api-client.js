@@ -1,5 +1,5 @@
 const axios = require("axios");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const BaseAccessApiClient = require("./base-access-api-client");
 const { OPEN_ACTIONS } = require("../access-open-action");
 
@@ -136,10 +136,7 @@ function deviceTypeOf(smartlock) {
   return smartlock?.type ?? smartlock?.config?.deviceType ?? null;
 }
 
-const logger = bunyan.createLogger({
-  name: "nuki-api-client.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("nuki-api-client.js");
 
 class NukiApiClient extends BaseAccessApiClient {
   constructor(apiToken, apiBaseUrl = DEFAULT_NUKI_API_BASE_URL, options = {}) {

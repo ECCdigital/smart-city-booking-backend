@@ -1,11 +1,8 @@
 const BaseCheckoutProvider = require("./base-checkout-provider");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { CHECKOUT_REASONS } = require("../checkout-reasons");
 
-const logger = bunyan.createLogger({
-  name: "ifbs-checkout-provider.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("ifbs-checkout-provider.js");
 
 const IFBS_ERROR_MAP = {
   1001: "API-Schlüssel fehlt.",

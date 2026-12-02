@@ -1,6 +1,6 @@
 const crypto = require("crypto");
 const { Readable } = require("stream");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { v4: uuidv4 } = require("uuid");
 
 const MediaManager = require("../../data-managers/media-manager");
@@ -36,13 +36,7 @@ const {
   encryptUpload,
 } = require("../customer-upload/customer-upload-crypto");
 
-const logger = bunyan.createLogger({
-  name: "media-service.js",
-  level: process.env.LOG_LEVEL,
-  // Provider errors carry their whole request, auth header included —
-  // the standard serializer keeps the message and the stack, nothing else.
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("media-service.js");
 
 /**
  * Reduces a file name to something a `Content-Disposition` header can carry

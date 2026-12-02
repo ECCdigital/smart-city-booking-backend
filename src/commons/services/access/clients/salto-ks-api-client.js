@@ -1,5 +1,5 @@
 const axios = require("axios");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const BaseAccessApiClient = require("./base-access-api-client");
 
 const DEFAULT_SALTO_SCOPE = "user_api.full_access";
@@ -138,10 +138,7 @@ const UUID_RE =
 // in-flight requests never run into a token that just became invalid.
 const TOKEN_REFRESH_SKEW_MS = 60000;
 
-const logger = bunyan.createLogger({
-  name: "salto-ks-api-client.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("salto-ks-api-client.js");
 
 /**
  * Client for the Salto KS Connect API.

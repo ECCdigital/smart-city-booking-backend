@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const AccessAuditService = require("../../../commons/services/access/access-audit-service");
 
-const logger = bunyan.createLogger({
-  name: "access-audit-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-audit-controller.js");
 
 class AccessAuditController {
   /**

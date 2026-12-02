@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const BlacklistService = require("../../../commons/services/blacklist/blacklist-service");
 
-const logger = bunyan.createLogger({
-  name: "blacklist-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("blacklist-controller.js");
 
 /**
  * The blacklist of the instance (glossary „Blacklist“),

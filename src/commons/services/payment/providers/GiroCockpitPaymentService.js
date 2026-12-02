@@ -4,13 +4,10 @@ const BookingManager = require("../../../data-managers/booking-manager");
 const axios = require("axios");
 const qs = require("qs");
 const crypto = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { DOMAIN } = require("../../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "giro-cockpit-payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("giro-cockpit-payment-service");
 
 /**
  * GiroCheckout's `test`: 1 shows the payment methods in test mode, 0 those in

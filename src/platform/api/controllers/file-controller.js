@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const mime = require("mime-types");
 
 const MediaService = require("../../../commons/services/media/media-service");
@@ -28,13 +28,7 @@ const {
   isImportPending,
 } = require("../../../commons/services/media/media-import-status");
 
-const logger = bunyan.createLogger({
-  name: "file-controller.js",
-  level: process.env.LOG_LEVEL,
-  // Provider errors carry their whole request, auth header included —
-  // the standard serializer keeps the message and the stack, nothing else.
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("file-controller.js");
 
 /**
  * The permanent resolver of legacy file addresses (§4.10 of the media spec).

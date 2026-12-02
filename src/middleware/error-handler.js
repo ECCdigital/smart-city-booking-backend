@@ -1,11 +1,8 @@
 const { BaseError } = require("../errors/BaseError");
 const ApiResponse = require("../commons/utilities/api-response");
-const bunyan = require("bunyan");
+const createComponentLogger = require("./logger");
 
-const logger = bunyan.createLogger({
-  name: "error-handler",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("error-handler");
 
 function errorHandler(err, req, res, next) {
   if (err instanceof BaseError) {

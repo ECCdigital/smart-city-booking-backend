@@ -1,14 +1,10 @@
 const passport = require("passport");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const passwordHash = require("password-hash");
 const UserManager = require("../../commons/data-managers/user-manager");
 const LocalStrategy = require("passport-local").Strategy;
 
-const logger = bunyan.createLogger({
-  name: "auth-initialization.js",
-  level: process.env.LOG_LEVEL,
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("auth-initialization.js");
 
 /**
  * The one refusal of an unknown account, a wrong password and an account

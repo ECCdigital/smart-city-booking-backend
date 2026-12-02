@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const {
   DEFAULT_MAIL_SNIPPETS,
 } = require("../../../commons/mail-service/templates/default-mail-snippets");
@@ -7,10 +7,7 @@ const {
   templateVariableCatalog,
 } = require("../../../commons/mail-service/templates/mail-snippet-overrides");
 
-const logger = bunyan.createLogger({
-  name: "mail-template-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("mail-template-controller.js");
 
 /**
  * Web Controller for the mail templates. The right is the router's

@@ -8,7 +8,7 @@
  * answer - no mail, no error.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const { isEmail } = require("validator");
 const MembershipManager = require("../data-managers/membership-manager");
 const UserManager = require("../data-managers/user-manager");
@@ -20,10 +20,7 @@ const {
   normalizeCustomerUploadSettings,
 } = require("../services/customer-upload/customer-upload-rules");
 
-const logger = bunyan.createLogger({
-  name: "mail-recipients.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("mail-recipients.js");
 
 /**
  * Resolves the recipient entries of a membership

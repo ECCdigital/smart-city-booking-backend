@@ -2,13 +2,10 @@ const CouponManager = require("../../../commons/data-managers/coupon-manager");
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const { Coupon } = require("../../../commons/entities/coupon/coupon");
 const { scopeOf } = require("../../../commons/services/authorization");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const CouponService = require("../../../commons/services/coupon-service");
 
-const logger = bunyan.createLogger({
-  name: "coupon-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("coupon-controller.js");
 
 class CouponController {
   /**

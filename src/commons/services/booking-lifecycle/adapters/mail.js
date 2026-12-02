@@ -13,14 +13,11 @@
  * first error is thrown afterwards, for the lifecycle to record.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const mailService = require("../../../mail-service");
 const { SKIPPED } = require("../pipeline");
 
-const logger = bunyan.createLogger({
-  name: "booking-lifecycle-mail.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-lifecycle-mail.js");
 
 const mail = {
   /**

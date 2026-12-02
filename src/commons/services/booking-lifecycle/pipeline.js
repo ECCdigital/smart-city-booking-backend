@@ -23,13 +23,10 @@
  * transition table's answer, not a failed effect.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { ConflictError } = require("../../../errors/BaseError");
 
-const logger = bunyan.createLogger({
-  name: "booking-lifecycle-pipeline.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-lifecycle-pipeline.js");
 
 /** The phases, in the only order they run. */
 const PHASE = Object.freeze({

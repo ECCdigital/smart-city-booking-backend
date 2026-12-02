@@ -4,13 +4,10 @@ const BookingManager = require("../../../data-managers/booking-manager");
 const axios = require("axios");
 const qs = require("qs");
 const crypto = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { DOMAIN } = require("../../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "pm-payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("pm-payment-service");
 
 const PM_CHECKOUT_URL_PROD = "https://www.payment.govconnect.de/payment/secure";
 

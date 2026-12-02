@@ -1,15 +1,12 @@
 const axios = require("axios");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const InstanceManager = require("../../data-managers/instance-manager");
 const UserManager = require("../../data-managers/user-manager");
 const mailService = require("../../mail-service");
 const { normalizeClientPage } = require("../user/client-page");
 const BlacklistService = require("../blacklist/blacklist-service");
 
-const logger = bunyan.createLogger({
-  name: "card-auth-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("card-auth-service");
 
 class CardAuthService {
   static async getCardApp(appId) {

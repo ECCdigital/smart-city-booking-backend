@@ -6,7 +6,7 @@ const {
   Booking,
   BOOKING_HOOK_TYPES,
 } = require("../../../commons/entities/booking/booking");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const ReceiptService = require("../../../commons/services/payment/receipt-service");
 const InvoiceService = require("../../../commons/services/payment/invoice-service");
 const {
@@ -65,10 +65,7 @@ const {
   CancellationRefundService,
 } = require("../../../commons/services/payment/cancellation-refund-service");
 
-const logger = bunyan.createLogger({
-  name: "booking-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-controller.js");
 
 /**
  * A booking as the request describes it, for the update and the upsert

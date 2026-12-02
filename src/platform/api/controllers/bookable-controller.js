@@ -35,12 +35,9 @@ const {
 const {
   emptyReview,
 } = require("../../../commons/services/supervision/review-transitions");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "bookable-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("bookable-controller.js");
 
 /** How many bookables `POST /bookables/occupancy` takes in one request. */
 const MAX_PERIOD_OCCUPANCY_IDS = 100;

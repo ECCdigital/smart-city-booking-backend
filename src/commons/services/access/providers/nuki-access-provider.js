@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const AccessProvider = require("./access-provider");
 const TenantManager = require("../../../data-managers/tenant-manager");
 const { createClient } = require("../clients/access-client-registry");
@@ -76,10 +76,7 @@ function openActionChoice(openAction, openActionOrigin) {
   };
 }
 
-const logger = bunyan.createLogger({
-  name: "nuki-access-provider.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("nuki-access-provider.js");
 
 class NukiAccessProvider extends AccessProvider {
   /**

@@ -1,11 +1,8 @@
 const { User, USER_HOOK_TYPES } = require("../entities/user/user");
 const mongoose = require("mongoose");
 const UserManager = require("../data-managers/user-manager");
-const bunyan = require("bunyan");
-const logger = bunyan.createLogger({
-  name: "user-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const createComponentLogger = require("../../middleware/logger");
+const logger = createComponentLogger("user-service.js");
 const BookingManager = require("../data-managers/booking-manager");
 const GroupBookingManager = require("../data-managers/group-booking-manager");
 const { BookableManager } = require("../data-managers/bookable-manager");

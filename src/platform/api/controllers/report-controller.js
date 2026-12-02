@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const ReportService = require("../../../commons/services/report/report-service");
 
-const logger = bunyan.createLogger({
-  name: "report-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("report-controller.js");
 
 /**
  * Web Controller of the reports (glossary „Meldung“).

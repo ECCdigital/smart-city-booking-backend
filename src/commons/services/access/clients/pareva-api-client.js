@@ -1,11 +1,8 @@
 const axios = require("axios");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const BaseAccessApiClient = require("./base-access-api-client");
 
-const logger = bunyan.createLogger({
-  name: "pareva-api-client.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("pareva-api-client.js");
 
 /**
  * The Pareva locker API of one locker system (`lockerId`), spoken with

@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { getAccessProvider } = require("./providers/access-provider-registry");
 const AccessProvider = require("./providers/access-provider");
 const BookingManager = require("../../data-managers/booking-manager");
@@ -17,10 +17,7 @@ const { customerViewOf } = require("../booking/booking-customer-view");
 const { DOMAIN } = require("../authorization/reach");
 const { REACH } = require("../authorization/policy");
 
-const logger = bunyan.createLogger({
-  name: "access-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-service.js");
 
 // What an entry records when the provider took the grant back but could not
 // remove its external principal.

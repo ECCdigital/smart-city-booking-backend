@@ -1,12 +1,9 @@
 const jwt = require("jsonwebtoken");
 const { v4: uuidv4 } = require("uuid");
 const TokenSessionService = require("../services/token-session-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "jwt-helper",
-  level: process.env.LOG_LEVEL || "info",
-});
+const logger = createComponentLogger("jwt-helper");
 
 /**
  * A helper class for managing JSON Web Tokens (JWTs).

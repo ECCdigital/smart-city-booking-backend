@@ -4,12 +4,9 @@ const {
   isStorageFailure,
   readBookingDocument,
 } = require("../media/booking-documents");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "receipt-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("receipt-service.js");
 
 /**
  * The receipt: rendered for the issuance (`document-issuance.js`), which

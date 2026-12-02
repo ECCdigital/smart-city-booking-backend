@@ -1,12 +1,9 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const MediaManager = require("../../data-managers/media-manager");
 const { MEDIA_KIND } = require("../../schemas/mediaSchema");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "mail-media.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("mail-media.js");
 
 /** The preset mails are sent at — `sm` covers mail widths (§4.5). */
 const MAIL_IMAGE_PRESET = "sm";

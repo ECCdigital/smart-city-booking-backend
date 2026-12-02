@@ -1,12 +1,9 @@
 const WorkflowManager = require("../../../commons/data-managers/workflow-manager");
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const Workflow = require("../../../commons/entities/workflow/workflow");
 
-const logger = bunyan.createLogger({
-  name: "workflow-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("workflow-controller.js");
 
 /**
  * Web Controller for the tenant's workflow. The rights are the router's

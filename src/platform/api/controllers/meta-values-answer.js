@@ -6,14 +6,11 @@
  * for the public, the tenant's whole for the staff.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { BaseError } = require("../../../errors/BaseError");
 
-const logger = bunyan.createLogger({
-  name: "meta-values-answer.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("meta-values-answer.js");
 
 /**
  * @param {import("express").Request} request

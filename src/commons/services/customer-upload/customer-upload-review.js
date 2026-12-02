@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
 const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
@@ -35,10 +35,7 @@ const REQUESTABLE_STATES = new Set([
   FIELD_STATE.OVERDUE,
 ]);
 
-const logger = bunyan.createLogger({
-  name: "customer-upload-review.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("customer-upload-review.js");
 
 const R = CUSTOMER_UPLOAD_REASONS;
 

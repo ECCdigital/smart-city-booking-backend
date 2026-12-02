@@ -1,13 +1,10 @@
 const axios = require("axios");
 const crypto = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const BaseAccessApiClient = require("./base-access-api-client");
 const IfbsApiError = require("./ifbs-api-error");
 
-const logger = bunyan.createLogger({
-  name: "ifbs-api-client.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("ifbs-api-client.js");
 
 /**
  * The iFBS bike box API: one GET per command, the API key as a query

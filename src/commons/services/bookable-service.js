@@ -3,16 +3,13 @@ const {
   ItemCheckoutService,
   CHECK_TYPES,
 } = require("./checkout/item-checkout-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const ExternalPriceService = require("./external-price-service");
 const { DOMAIN } = require("./authorization/reach");
 const RateLimiter = require("./rate-limit/rate-limiter");
 const { periodOccupancyPerIp } = require("./rate-limit/limits");
 
-const logger = bunyan.createLogger({
-  name: "bookable-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("bookable-service.js");
 
 /** How many bookables `getPeriodOccupancies` checks at once. */
 const PERIOD_CHECK_CONCURRENCY = 5;

@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const { TokenSessionModel } = require("../schemas/tokenSessionSchema");
 
-const logger = bunyan.createLogger({
-  name: "token-session-service",
-  level: process.env.LOG_LEVEL || "info",
-});
+const logger = createComponentLogger("token-session-service");
 
 /**
  * Service class for managing token sessions.

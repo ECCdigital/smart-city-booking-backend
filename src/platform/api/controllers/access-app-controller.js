@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const AccessInfoService = require("../../../commons/services/access/access-info-service");
 const SaltoKsIqActivationService = require("../../../commons/services/access/salto-ks-iq-activation-service");
 const {
@@ -7,10 +7,7 @@ const {
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
 
-const logger = bunyan.createLogger({
-  name: "access-app-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-app-controller.js");
 
 /**
  * The access apps of a tenant: what a provider knows and what it is

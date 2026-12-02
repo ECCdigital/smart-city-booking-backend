@@ -495,7 +495,9 @@ describe("auth: no account oracle (ECCdigital/tickets#259)", function () {
       );
       const logged = errors
         .getCalls()
-        .filter((call) => call.thisValue.fields.name === "after-answer.js");
+        .filter(
+          (call) => call.thisValue.fields.component === "after-answer.js",
+        );
       assert.ok(
         logged.some((call) => call.args[0]?.err?.message === FAILURE),
         "the failure is in the server's log",

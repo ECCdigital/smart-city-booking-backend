@@ -6,13 +6,10 @@ const crypto = require("crypto");
 const { Agent } = require("node:https");
 const forge = require("node-forge");
 const { createSecureContext } = require("node:tls");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { DOMAIN } = require("../../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "epaybl-payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("epaybl-payment-service");
 
 class EPayBLPaymentService extends PaymentService {
   _createHttpsAgent(paymentApp) {

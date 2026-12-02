@@ -2,7 +2,7 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const Tenant = require("../../../commons/entities/tenant/tenant");
 const UserManager = require("../../../commons/data-managers/user-manager");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { v4: uuidv4 } = require("uuid");
 const { RoleManager } = require("../../../commons/data-managers/role-manager");
 const Membership = require("../../../commons/entities/tenant/membership");
@@ -162,10 +162,7 @@ function validateLegalDocumentsField(body) {
   return getLegalDocumentsError(body.legalDocuments);
 }
 
-const logger = bunyan.createLogger({
-  name: "tenant-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("tenant-controller.js");
 
 /**
  * Web Controller for the tenants. The right is the router's (`tenant.*`

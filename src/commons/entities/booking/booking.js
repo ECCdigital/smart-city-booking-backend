@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { bookingSchemaDefinition } = require("../../schemas/bookingSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
 const { BookingHook, BOOKING_HOOK_TYPES } = require("./bookingHook");
@@ -11,10 +11,7 @@ const {
   statusFromFlags,
 } = require("../../services/booking-lifecycle/booking-state");
 
-const logger = bunyan.createLogger({
-  name: "booking-entity",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-entity");
 
 /** The three flags the entity derives from `status` (booking-state.js). */
 const DERIVED_FLAGS = Object.freeze(["isCommitted", "isPayed", "isRejected"]);

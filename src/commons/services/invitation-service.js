@@ -9,12 +9,9 @@ const { normalizeUserId, userIdsMatch } = require("../utilities/user-id-utils");
 const TenantManager = require("../data-managers/tenant-manager");
 const { DOMAIN } = require("./authorization/reach");
 const { RoleManager } = require("../data-managers/role-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "invitation-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("invitation-service.js");
 
 class InvitationService {
   static async createInvitation(
