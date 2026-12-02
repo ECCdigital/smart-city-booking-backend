@@ -1,4 +1,5 @@
 const PaymentService = require("./payment-service");
+const { PaymentNotificationRejected } = PaymentService;
 const { getTenantApp } = require("../../../data-managers/tenant-manager");
 const BookingManager = require("../../../data-managers/booking-manager");
 const axios = require("axios");
@@ -83,12 +84,13 @@ class PmPaymentService extends PaymentService {
       const response = await axios(config);
 
       if (response.data?.url) {
-        logger.info(
-          `Payment URL requested for booking ${bookingId}: ${response.data?.url}`,
-        );
+        logger.debug({ bookingId }, "Payment URL requested");
         paymentUrls.push({ bookingId, url: response.data?.url });
       } else {
-        logger.warn("could not get payment url.", response.data);
+        logger.debug(
+          { providerStatus: response.data?.rc },
+          "could not get payment url.",
+        );
         throw new Error("could not get payment url.");
       }
     }
@@ -153,12 +155,13 @@ class PmPaymentService extends PaymentService {
     const response = await axios(config);
 
     if (response.data?.url) {
-      logger.info(
-        `Payment URL requested for booking ${this.bookingIds}: ${response.data?.url}`,
-      );
+      logger.debug({ bookingIds: this.bookingIds }, "Payment URL requested");
       return [{ bookingIds: this.bookingIds, url: response.data?.url }];
     } else {
-      logger.warn("could not get payment url.", response.data);
+      logger.debug(
+        { providerStatus: response.data?.rc },
+        "could not get payment url.",
+      );
       throw new Error("could not get payment url.");
     }
   }
@@ -168,10 +171,10 @@ class PmPaymentService extends PaymentService {
 
     try {
       if (!this.bookingIds || !this.tenantId) {
-        logger.warn(
-          `${this.tenantId} -- could not validate payment notification. Missing parameters. For Bookings ${this.bookingIds}`,
+        throw new PaymentNotificationRejected(
+          "missing_parameters",
+          "Missing parameters",
         );
-        throw new Error("Missing parameters");
       }
 
       const paymentApp = await getTenantApp(this.tenantId, "pmPayment");
@@ -195,10 +198,6 @@ class PmPaymentService extends PaymentService {
       const paymentStatus = Number(response.data?.status);
 
       if (paymentStatus === PmPaymentService.PM_SUCCESS_CODE) {
-        logger.info(
-          `${this.tenantId} -- pmPayment responds with status ${PmPaymentService.PM_SUCCESS_CODE} / successfully payed for bookings ${this.bookingIds} .`,
-        );
-
         const paymentMapping = {
           giropay: "GIROPAY",
           sepa: "TRANSFER",
@@ -216,22 +215,23 @@ class PmPaymentService extends PaymentService {
             "OTHER",
         });
 
-        logger.info(
-          `${this.tenantId} -- bookings ${this.bookingIds} successfully payed and updated.`,
-        );
-
-        return true;
+        return { result: "ok", providerStatus: response.data?.status };
       } else {
         // TODO: remove booking?
-        logger.warn(
-          `${this.tenantId} -- bookings ${this.bookingIds} could not be payed. pmPayment status response: ${JSON.stringify(response.data)}`,
+        logger.debug(
+          { providerStatus: response.data?.status },
+          "pmPayment status API: not paid",
         );
-        return false;
+        return { result: "not_paid", providerStatus: response.data?.status };
       }
     } catch (error) {
-      logger.error(
-        `${this.tenantId} -- payment notification error. For Bookings ${this.bookingIds}`,
-      );
+      // Without the transaction the status API has nothing to answer.
+      if (!(error instanceof PaymentNotificationRejected) && (!ags || !txid)) {
+        throw new PaymentNotificationRejected(
+          "missing_parameters",
+          error.message,
+        );
+      }
       throw error;
     }
   }

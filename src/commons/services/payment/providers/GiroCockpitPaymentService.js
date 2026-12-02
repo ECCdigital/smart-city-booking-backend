@@ -1,4 +1,5 @@
 const PaymentService = require("./payment-service");
+const { PaymentNotificationRejected } = PaymentService;
 const { getTenantApp } = require("../../../data-managers/tenant-manager");
 const BookingManager = require("../../../data-managers/booking-manager");
 const axios = require("axios");
@@ -92,12 +93,13 @@ class GiroCockpitPaymentService extends PaymentService {
       const response = await axios(config);
 
       if (response.data?.url) {
-        logger.info(
-          `Payment URL requested for booking ${merchantTxId}: ${response.data?.url}`,
-        );
+        logger.debug({ bookingId }, "Payment URL requested");
         paymentUrls.push({ bookingId, url: response.data?.url });
       } else {
-        logger.warn("could not get payment url.", response.data);
+        logger.debug(
+          { providerStatus: response.data?.rc },
+          "could not get payment url.",
+        );
         throw new Error("could not get payment url.");
       }
     }
@@ -171,12 +173,13 @@ class GiroCockpitPaymentService extends PaymentService {
     const response = await axios(config);
 
     if (response.data?.url) {
-      logger.info(
-        `Payment URL requested for booking ${merchantTxId}: ${response.data?.url}`,
-      );
+      logger.debug({ merchantTxId }, "Payment URL requested");
       return [{ bookingIds: this.bookingIds, url: response.data?.url }];
     } else {
-      logger.warn("could not get payment url.", response.data);
+      logger.debug(
+        { providerStatus: response.data?.rc },
+        "could not get payment url.",
+      );
       throw new Error("could not get payment url.");
     }
   }
@@ -197,13 +200,23 @@ class GiroCockpitPaymentService extends PaymentService {
 
     try {
       if (!this.bookingIds || !this.tenantId) {
-        logger.warn(
-          `${this.tenantId} -- could not validate payment notification. Missing parameters. For Booking ${this.bookingId}`,
+        throw new PaymentNotificationRejected(
+          "missing_parameters",
+          "Missing parameters",
         );
-        throw new Error("Missing parameters");
       }
       const paymentApp = await getTenantApp(this.tenantId, "giroCockpit");
       const PROJECT_SECRET = paymentApp.paymentSecret;
+
+      // Without the hash or the result there is nothing to check: such a
+      // notification never matched.
+      if (!gcHash || !gcResultPayment) {
+        throw new PaymentNotificationRejected(
+          "missing_parameters",
+          "Hash mismatch",
+          gcResultPayment,
+        );
+      }
 
       const hashString =
         gcPaymethod +
@@ -222,17 +235,18 @@ class GiroCockpitPaymentService extends PaymentService {
         .digest("hex");
 
       if (gcHash !== hash) {
-        logger.warn(
-          `${this.tenantId} -- payment notification hash mismatch. For Bookings ${this.bookingIds}`,
+        logger.debug(
+          { hashStringLength: hashString.length },
+          "giroCockpit notification hash mismatch",
         );
-        throw new Error("Hash mismatch");
+        throw new PaymentNotificationRejected(
+          "hash_mismatch",
+          "Hash mismatch",
+          gcResultPayment,
+        );
       }
 
       if (gcResultPayment === GiroCockpitPaymentService.GIRO_SUCCESS_CODE) {
-        logger.info(
-          `${this.tenantId} -- GiroCockpit responds with status ${GiroCockpitPaymentService.GIRO_SUCCESS_CODE} / successfully payed for bookings ${this.bookingIds} .`,
-        );
-
         const paymentMapping = {
           1: "GIROPAY",
           17: "GIROPAY",
@@ -255,17 +269,10 @@ class GiroCockpitPaymentService extends PaymentService {
           paymentMethod: paymentMapping[gcPaymethod] || "OTHER",
         });
 
-        logger.info(
-          `${this.tenantId} -- bookings ${this.bookingIds} successfully payed and updated.`,
-        );
-
-        return true;
+        return { result: "ok", providerStatus: gcResultPayment };
       } else {
         // TODO: remove booking?
-        logger.warn(
-          `${this.tenantId} -- bookings ${this.bookingIds} could not be payed.`,
-        );
-        return true;
+        return { result: "not_paid", providerStatus: gcResultPayment };
       }
     } catch (error) {
       throw error;

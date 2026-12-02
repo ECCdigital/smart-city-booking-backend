@@ -96,9 +96,7 @@ class InvoicePaymentService extends PaymentService {
    * notification to process.
    */
   async paymentNotification() {
-    logger.debug(
-      `${this.tenantId} -- paymentNotification is a no-op for invoice payments`,
-    );
+    return { result: "skipped", reason: "no_provider_notification" };
   }
 
   /** The group of an aggregated payment, looked up where it was not named. */

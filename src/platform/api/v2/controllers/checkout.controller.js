@@ -28,6 +28,10 @@ const { CheckoutError } = require("../../../../errors/CheckoutError");
 const { BaseError } = require("../../../../errors/BaseError");
 const PaymentUtils = require("../../../../commons/utilities/payment-utils");
 const AccessService = require("../../../../commons/services/access/access-service");
+const {
+  PAYMENT_RESULT,
+  logPaymentStart,
+} = require("../../../../commons/services/payment/payment-log");
 const createComponentLogger = require("../../../../middleware/logger");
 
 const logger = createComponentLogger("checkout-controller.v2.js");
@@ -766,14 +770,20 @@ class CheckoutControllerV2 {
    */
   static async _initiatePayment({ tenantId, booking }) {
     const bookingIds = [booking.id];
+    const payment = {
+      tenantId,
+      paymentProvider: booking.paymentProvider,
+      bookingIds,
+    };
 
     try {
       await AccessService.refreshHolds(tenantId, bookingIds);
     } catch (err) {
-      logger.warn(
-        { tenantId, bookingId: booking.id, err: err.message },
-        "checkout: renewing the compartment holds failed",
-      );
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "locker_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.LOCKER_UNAVAILABLE,
         statusCode: 409,
@@ -790,6 +800,11 @@ class CheckoutControllerV2 {
         { aggregated: false, groupBookingId: null },
       );
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -801,6 +816,10 @@ class CheckoutControllerV2 {
     }
 
     if (!paymentService) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -810,11 +829,17 @@ class CheckoutControllerV2 {
 
     try {
       const data = await paymentService.createPayment();
+      logPaymentStart(payment, { result: PAYMENT_RESULT.OK });
       return {
         provider: booking.paymentProvider,
         data,
       };
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_failed",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_FAILED,
         statusCode: 502,
@@ -842,8 +867,18 @@ class CheckoutControllerV2 {
 
     const effectiveProvider =
       groupBooking?.bookings?.[0]?.paymentProvider || paymentProvider;
+    const payment = {
+      tenantId,
+      paymentProvider: effectiveProvider,
+      bookingIds,
+      groupId: groupBooking?.id,
+    };
 
     if (!effectiveProvider) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -854,10 +889,11 @@ class CheckoutControllerV2 {
     try {
       await AccessService.refreshHolds(tenantId, bookingIds);
     } catch (err) {
-      logger.warn(
-        { tenantId, groupBookingId: groupBooking?.id, err: err.message },
-        "groupCheckout: renewing the compartment holds failed",
-      );
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "locker_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.LOCKER_UNAVAILABLE,
         statusCode: 409,
@@ -874,6 +910,11 @@ class CheckoutControllerV2 {
         { aggregated: true, groupBookingId: groupBooking.id },
       );
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -885,6 +926,10 @@ class CheckoutControllerV2 {
     }
 
     if (!paymentService) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -894,11 +939,17 @@ class CheckoutControllerV2 {
 
     try {
       const data = await paymentService.createPayment();
+      logPaymentStart(payment, { result: PAYMENT_RESULT.OK });
       return {
         provider: effectiveProvider,
         data,
       };
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_failed",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_FAILED,
         statusCode: 502,
