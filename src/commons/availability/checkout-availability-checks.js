@@ -513,6 +513,7 @@ async function runEventDateCheck({ provider, originBookable }) {
   if (!event) {
     throw {
       checkType: CHECK_TYPES.EVENT_DATE,
+      reason: CHECKOUT_REASONS.EVENT_NOT_FOUND,
       available: false,
       message: `Die Veranstaltung für das Ticket ${originBookable.title} existiert nicht.`,
     };
