@@ -2,6 +2,8 @@ const BookingManager = require("../../../commons/data-managers/booking-manager")
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
+const ApiResponse = require("../../../commons/utilities/api-response");
 const PaymentUtils = require("../../../commons/utilities/payment-utils");
 const AccessService = require("../../../commons/services/access/access-service");
 const { BaseError } = require("../../../errors/BaseError");
@@ -48,7 +50,7 @@ class PaymentController {
     if (!(error instanceof BaseError)) {
       return false;
     }
-    response.status(error.statusCode).json(error.toJSON());
+    ApiResponse.fail(response, error);
     return true;
   }
 
@@ -130,6 +132,7 @@ class PaymentController {
         reason: "locker_unavailable",
         err,
       });
+      failRequestWith(response, err);
       response.status(409).send({
         message: "Locker not available anymore.",
         code: 3,
@@ -191,6 +194,7 @@ class PaymentController {
       response.status(200).send({ paymentData: data, bookings });
     } catch (error) {
       logStart({ result: PAYMENT_RESULT.FAILED, reason, err: error });
+      failRequestWith(response, error);
       response.sendStatus(400);
     }
   }
@@ -314,6 +318,7 @@ class PaymentController {
       if (PaymentController._answerPaymentError(err, response, isAggregated)) {
         return;
       }
+      failRequestWith(response, err);
       response.sendStatus(400);
     }
   }
@@ -424,7 +429,7 @@ class PaymentController {
         response.redirect(302, url);
       }
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.sendStatus(400);
     }
   }
@@ -450,7 +455,7 @@ class PaymentController {
       const statusCode = result.success ? 200 : 503;
       response.status(statusCode).send(result);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send({
         success: false,
         message: error.message,
