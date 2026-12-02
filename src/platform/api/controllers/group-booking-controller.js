@@ -708,7 +708,13 @@ class GroupBookingController {
       );
       assertDeletionConfirmed(members, req.query.confirmed === "true");
       for (const bookingId of groupBooking.bookingIds) {
-        await bookingDeletion.remove(tenantId, bookingId);
+        try {
+          await bookingDeletion.remove(tenantId, bookingId);
+        } catch (error) {
+          // A member deleted on its own before is gone already; the
+          // series still goes.
+          if (!(error instanceof NotFoundError)) throw error;
+        }
         await WorkflowService.removeTask(tenantId, bookingId);
       }
       await GroupBookingManager.deleteGroupBooking(tenantId, groupBookingId);

@@ -472,7 +472,8 @@ class BookingController {
         // A confirmed or paid booking goes only with `?confirmed=true`.
         assertDeletionConfirmed([booking], request.query.confirmed === "true");
 
-        await bookingDeletion.remove(tenant, id);
+        // Deleted on its own, the booking also leaves its series.
+        await bookingDeletion.removeAlone(tenant, id);
         await WorkflowService.removeTask(tenant, id);
         logger.info(`${tenant} -- removed booking ${id} by user ${user?.id}`);
         response.sendStatus(200);

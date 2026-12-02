@@ -71,7 +71,22 @@ function createBookingDeletion({ store, access, documents }) {
     await store.remove(tenantId, bookingId);
   }
 
-  return { remove };
+  /**
+   * Deletes one booking on its own, not with its series: it also leaves
+   * the series, which goes once no member is left, so a later delete of
+   * the series does not trip over the missing booking.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `booking_not_found`
+   */
+  async function removeAlone(tenantId, bookingId) {
+    await remove(tenantId, bookingId);
+    await store.leaveGroup(tenantId, bookingId);
+  }
+
+  return { remove, removeAlone };
 }
 
 /** The deletion over the production adapters. */
