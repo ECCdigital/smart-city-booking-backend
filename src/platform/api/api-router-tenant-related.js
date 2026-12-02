@@ -377,6 +377,16 @@ router.post(
   BookingController.dismissInvoiceNotice,
 );
 router.post(
+  "/bookings/:id/payment-link/send",
+  authorize("booking", "invoice"),
+  BookingController.sendPaymentLink,
+);
+router.post(
+  "/bookings/:id/payment-link-notice/dismiss",
+  authorize("booking", "invoice"),
+  BookingController.dismissPaymentLinkNotice,
+);
+router.post(
   "/bookings/:id/cancellation-receipt",
   authorize("booking", "reprint"),
   BookingController.createCancellationReceipt,

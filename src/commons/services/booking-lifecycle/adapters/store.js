@@ -118,6 +118,18 @@ const store = {
   },
 
   /**
+   * Notes that the payment link went to the booker of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} sentAt
+   * @returns {Promise<void>}
+   */
+  async stampPaymentLinkSent(tenantId, bookingIds, sentAt) {
+    await BookingManager.setPaymentLinkSentAt(tenantId, bookingIds, sentAt);
+  },
+
+  /**
    * Puts a previous document back as a whole.
    *
    * @param {Object} previous What `save` answered

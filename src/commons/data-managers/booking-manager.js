@@ -915,6 +915,41 @@ class BookingManager {
   }
 
   /**
+   * Records that the payment link went to the booker of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} sentAt
+   * @returns {Promise<void>}
+   */
+  static async setPaymentLinkSentAt(tenantId, bookingIds, sentAt) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { paymentLinkSentAt: sentAt } },
+    );
+  }
+
+  /**
+   * Records that an admin answered „Nicht versenden“ to the notice that
+   * the payment link of the booking changed.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {number} dismissedAt
+   * @returns {Promise<void>}
+   */
+  static async setPaymentLinkNoticeDismissedAt(
+    tenantId,
+    bookingId,
+    dismissedAt,
+  ) {
+    await BookingModel.updateOne(
+      { id: bookingId, tenantId },
+      { $set: { paymentLinkNoticeDismissedAt: dismissedAt } },
+    );
+  }
+
+  /**
    * Remove a booking
    * @param {string} id Booking ID
    * @param {string} tenantId Tenant ID

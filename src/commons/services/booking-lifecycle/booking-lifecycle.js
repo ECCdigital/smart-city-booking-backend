@@ -43,7 +43,17 @@ const {
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { isPrivateBooking } = require("../checkout/business-booking");
 const { encryptBankDetails } = require("../../utilities/bank-details");
-const { NotFoundError, ForbiddenError } = require("../../../errors/BaseError");
+const {
+  ConflictError,
+  NotFoundError,
+  ForbiddenError,
+} = require("../../../errors/BaseError");
+const bunyan = require("bunyan");
+
+const logger = bunyan.createLogger({
+  name: "booking-lifecycle.js",
+  level: process.env.LOG_LEVEL,
+});
 
 const WORKFLOW_EVENT = Object.freeze({
   CREATE: "onCreate",
@@ -99,6 +109,35 @@ function assertTrigger(transition, trigger) {
 }
 
 /**
+ * The notice step of the payment link, followed by `onLinkSent` once the
+ * mail went out - not where it was skipped or failed. The stamp is no
+ * effect of its own: a stamp that fails is logged, the mail stands.
+ *
+ * @param {Object} linkNotice The step of `PAYMENT_LINK_AFTER_APPROVAL`
+ * @param {function(): Promise<void>} [onLinkSent]
+ * @returns {Object} The step
+ */
+function stampingLinkSent(linkNotice, onLinkSent) {
+  if (!onLinkSent) {
+    return linkNotice;
+  }
+  return {
+    ...linkNotice,
+    run: async (...args) => {
+      const result = await linkNotice.run(...args);
+      if (result !== SKIPPED) {
+        try {
+          await onLinkSent();
+        } catch (err) {
+          logger.error(`payment link sent, not stamped: ${err.message}`);
+        }
+      }
+      return result;
+    },
+  };
+}
+
+/**
  * The payment request (glossary "Zahlungsaufforderung") as steps of the
  * notify phase (mail-stack spec, section 4): the tenant's payment provider
  * is asked and answers a value - `{ form: "link" | "invoice" | "pending",
@@ -112,9 +151,11 @@ function assertTrigger(transition, trigger) {
  * @param {function} notice The `noticeOf` of the transition
  * @param {Object} params What `payment.requestPayment` takes
  * @param {function(): boolean} when The condition of the request
+ * @param {function(): Promise<void>} [onLinkSent] Runs once the payment
+ *   link went out (the stamp `paymentLinkSentAt`)
  * @returns {Object[]} The request and the three notices, as steps
  */
-function paymentRequestSteps(payment, notice, params, when) {
+function paymentRequestSteps(payment, notice, params, when, onLinkSent) {
   let answer = {};
   return [
     step(
@@ -128,10 +169,13 @@ function paymentRequestSteps(payment, notice, params, when) {
       },
       { when },
     ),
-    notice(
-      "PAYMENT_LINK_AFTER_APPROVAL",
-      () => ({ paymentUrl: answer.paymentUrl }),
-      { when: () => answer.form === "link" },
+    stampingLinkSent(
+      notice(
+        "PAYMENT_LINK_AFTER_APPROVAL",
+        () => ({ paymentUrl: answer.paymentUrl }),
+        { when: () => answer.form === "link" },
+      ),
+      onLinkSent,
     ),
     notice(
       "INVOICE_AFTER_APPROVAL",
@@ -223,20 +267,24 @@ function createBookingLifecycle(adapters) {
   }
 
   /**
-   * The moments of the invoice notice on an amended booking:
-   * the stored ones, whatever the form says, and the change stamp anew
-   * when the amendment changes the period or the total price - what an
-   * invoice states. Changes the booking in place.
+   * The moments of the notices of an amended booking: the
+   * stored ones, whatever the form says, and the change stamps anew - of
+   * the invoice when the amendment changes the period or the total price,
+   * of the payment link when it changes the total price. Changes the
+   * booking in place.
    */
-  function keepInvoiceNotice(current, booking) {
-    const changed = INVOICE_RELEVANT_FIELDS.some(
-      (field) => !sameValue(current[field], booking[field]),
-    );
+  function keepNoticeMoments(current, booking) {
+    const changed = (fields) =>
+      fields.some((field) => !sameValue(current[field], booking[field]));
+    const now = clock();
     const moments = {
-      invoiceRelevantChangedAt: changed
-        ? clock()
+      invoiceRelevantChangedAt: changed(INVOICE_RELEVANT_FIELDS)
+        ? now
         : current.invoiceRelevantChangedAt,
       invoiceNoticeDismissedAt: current.invoiceNoticeDismissedAt,
+      priceChangedAt: changed(["priceEur"]) ? now : current.priceChangedAt,
+      paymentLinkSentAt: current.paymentLinkSentAt,
+      paymentLinkNoticeDismissedAt: current.paymentLinkNoticeDismissedAt,
     };
     for (const [field, value] of Object.entries(moments)) {
       if (value == null) {
@@ -245,6 +293,11 @@ function createBookingLifecycle(adapters) {
         booking[field] = value;
       }
     }
+  }
+
+  /** Stamps `paymentLinkSentAt` on the bookings the link went to. */
+  async function stampLinkSent(tenantId, bookingIds) {
+    await store.stampPaymentLinkSent(tenantId, bookingIds, clock());
   }
 
   async function loadTenant(tenantId) {
@@ -337,6 +390,7 @@ function createBookingLifecycle(adapters) {
           groupBookingId: null,
         },
         () => paymentDue() && trigger !== TRIGGER.CUSTOMER,
+        () => stampLinkSent(tenantId, [bookingId]),
       ),
       notice(
         "BOOKING_CONFIRMATION",
@@ -409,6 +463,7 @@ function createBookingLifecycle(adapters) {
           groupBookingId: null,
         },
         paymentDue,
+        () => stampLinkSent(tenantId, [bookingId]),
       ),
       notice("NEW_BOOKING", {}, { when: () => hasTicketPosition(booking) }),
       provisionFailureNotice(notice),
@@ -727,6 +782,59 @@ function createBookingLifecycle(adapters) {
   }
 
   /**
+   * „Geänderten Link versenden“: the payment link of a
+   * booking awaiting payment goes to the booker again, for the amount the
+   * booking has now - the provider is asked for this booking alone, the
+   * notice is the approval's `PAYMENT_LINK_AFTER_APPROVAL`. Then
+   * `paymentLinkSentAt` is stamped. No state changes, no document, no
+   * workflow event. A mail that fails is the error of the call, nothing
+   * stamped.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `booking_not_found`
+   * @throws {ConflictError} `not_payment_due` for a booking not awaiting
+   *   payment; `no_payment_link` where its provider is none or `invoice`,
+   *   or the tenant's provider answers no link; `payment_link_not_sent`
+   *   where the notice has nobody to go to
+   */
+  async function sendPaymentLink(tenantId, bookingId) {
+    const booking = await load(tenantId, bookingId);
+    if (booking.status !== STATUS.PAYMENT_DUE) {
+      throw new ConflictError("not_payment_due", {
+        bookingId,
+        status: booking.status,
+      });
+    }
+    const { paymentProvider } = booking;
+    const noLink = () =>
+      new ConflictError("no_payment_link", { bookingId, paymentProvider });
+    if (!paymentProvider || paymentProvider.toLowerCase() === "invoice") {
+      throw noLink();
+    }
+    const answer = await payment.requestPayment({
+      tenantId,
+      bookingIds: [bookingId],
+      paymentProvider,
+      groupBookingId: null,
+    });
+    if (answer?.form !== "link" || !answer.paymentUrl) {
+      throw noLink();
+    }
+    const sent = await mail.send("PAYMENT_LINK_AFTER_APPROVAL", {
+      tenantId,
+      bookingIds: [bookingId],
+      groupBookingId: null,
+      paymentUrl: answer.paymentUrl,
+    });
+    if (sent === SKIPPED) {
+      throw new ConflictError("payment_link_not_sent", { bookingId });
+    }
+    await stampLinkSent(tenantId, [bookingId]);
+  }
+
+  /**
    * The amendment (spec part 1, section 6; part 2, section 8, `amend`;
    * glossary "Änderung"): the content of a booking changes, its state
    * does not. The new booking carries the state the caller knows the
@@ -772,10 +880,10 @@ function createBookingLifecycle(adapters) {
     // What the job of customer uploads remembers is the job's.
     booking.customerUploadNotices = current.customerUploadNotices || [];
     booking.customerUploadEndedAt = current.customerUploadEndedAt ?? null;
-    // The moments of the invoice notice are the lifecycle's too: the
-    // change stamp moves when the edit changes what the invoice states,
-    // the dismissal is the dismiss route's.
-    keepInvoiceNotice(current, booking);
+    // The moments of the notices are the lifecycle's too: the change
+    // stamps move when the edit changes what invoice or payment link
+    // state, the rest is the routes'.
+    keepNoticeMoments(current, booking);
     const bookingId = booking.id;
     const confirmed = () => booking.status === STATUS.CONFIRMED;
     const unpaid = () =>
@@ -914,6 +1022,7 @@ function createBookingLifecycle(adapters) {
     reinstate,
     amend,
     acceptWithdrawal,
+    sendPaymentLink,
   };
 }
 

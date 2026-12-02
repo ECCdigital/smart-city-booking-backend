@@ -162,6 +162,13 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         restored: true,
       });
     },
+    /** The stamp of a payment link sent, on the rows. */
+    async stampPaymentLinkSent(tenantId, ids, sentAt) {
+      for (const id of ids) {
+        const row = rows.get(id);
+        if (row) row.paymentLinkSentAt = sentAt;
+      }
+    },
     /** The `$push` of an issued document, as the issuance does it. */
     attach(id, attachment) {
       const row = rows.get(id);

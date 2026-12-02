@@ -1,0 +1,113 @@
+# The notice that the payment link of a booking changed.
+# On a booking awaiting payment (`payment_due`) by a link provider (any
+# `paymentProvider` but none and `invoice`), an admin edit (`PUT /bookings`)
+# that changes `priceEur` sets `priceChangedAt`; a change of the period
+# alone does not. `paymentLinkSentAt` is set whenever the payment link mail
+# (`PAYMENT_LINK_AFTER_APPROVAL`) goes to the booker: at the approval of a
+# booking or a group, and by the send route below. „Nicht versenden“ sets
+# `paymentLinkNoticeDismissedAt`. All three are Unix time in milliseconds,
+# absent until first set, and no form sets them.
+
+/api/{tenant}/bookings/{bookingId}/payment-link/send:
+  post:
+    tags:
+      - Bookings
+    summary: Send the payment link of a booking again, for its current amount
+    description: |
+      „Geänderten Link versenden“: asks the tenant's payment provider for a
+      link for this booking alone and mails it to the booker with the
+      notice `PAYMENT_LINK_AFTER_APPROVAL`, then sets `paymentLinkSentAt`.
+      The state stays `payment_due`. Same right as
+      `POST /bookings/{bookingId}/invoice`.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/PaymentLinkTenantParam"
+      - $ref: "#/components/parameters/PaymentLinkBookingIdParam"
+    responses:
+      "200":
+        description: The booking, with `paymentLinkSentAt`
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentLinkNoticeMoments"
+      "401":
+        description: Not authenticated
+      "403":
+        description: No reach on the route (the JSON form of ForbiddenError)
+      "404":
+        description: Booking not found, or outside the reach of the request
+      "409":
+        description: |
+          Nothing sent (the JSON form of ConflictError): `not_payment_due`
+          the booking does not await payment (`params.status`);
+          `no_payment_link` its provider is none or `invoice`, or the
+          tenant's provider answers no link (`params.paymentProvider`);
+          `payment_link_not_sent` the notice had nobody to go to
+      "500":
+        description: The mail failed; nothing stamped
+
+/api/{tenant}/bookings/{bookingId}/payment-link-notice/dismiss:
+  post:
+    tags:
+      - Bookings
+    summary: Dismiss the notice that the payment link changed
+    description: |
+      „Nicht versenden“: sets `paymentLinkNoticeDismissedAt` of the booking
+      to now, for every admin, until the price changes again. Same right as
+      `POST /bookings/{bookingId}/invoice`. Nothing is mailed.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/PaymentLinkTenantParam"
+      - $ref: "#/components/parameters/PaymentLinkBookingIdParam"
+    responses:
+      "200":
+        description: The booking, with `paymentLinkNoticeDismissedAt`
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentLinkNoticeMoments"
+      "401":
+        description: Not authenticated
+      "403":
+        description: No reach on the route (the JSON form of ForbiddenError)
+      "404":
+        description: Booking not found, or outside the reach of the request
+
+components:
+  parameters:
+    PaymentLinkTenantParam:
+      name: tenant
+      in: path
+      required: true
+      description: Tenant identifier
+      schema:
+        type: string
+    PaymentLinkBookingIdParam:
+      name: bookingId
+      in: path
+      required: true
+      description: Booking identifier
+      schema:
+        type: string
+  schemas:
+    PaymentLinkNoticeMoments:
+      type: object
+      description: The booking; the fields of the payment link notice shown here
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+        paymentProvider:
+          type: string
+        priceChangedAt:
+          type: number
+          description: When an admin edit last changed `priceEur` (Unix time in milliseconds)
+        paymentLinkSentAt:
+          type: number
+          description: When the payment link last went to the booker (Unix time in milliseconds)
+        paymentLinkNoticeDismissedAt:
+          type: number
+          description: When an admin last dismissed the notice (Unix time in milliseconds)

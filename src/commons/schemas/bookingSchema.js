@@ -231,6 +231,13 @@ const bookingSchemaDefinition = {
   // a booking never edited or never dismissed has none.
   invoiceRelevantChangedAt: { type: Double },
   invoiceNoticeDismissedAt: { type: Double },
+  // The same for the payment link of a booking awaiting payment: when an
+  // admin edit last changed `priceEur`, when the payment link last went to
+  // the booker (the approval's notice or „Geänderten Link versenden“), and
+  // when an admin last answered „Nicht versenden“.
+  priceChangedAt: { type: Double },
+  paymentLinkSentAt: { type: Double },
+  paymentLinkNoticeDismissedAt: { type: Double },
 };
 
 module.exports = {

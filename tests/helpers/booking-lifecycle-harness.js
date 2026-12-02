@@ -674,6 +674,26 @@ async function installHarness({
         }
       }
     });
+  // The stamp of a payment link sent, unrecorded: the mail row says it.
+  sinon
+    .stub(BookingManager, "setPaymentLinkSentAt")
+    .callsFake(async (tenantId, ids, sentAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.paymentLinkSentAt = sentAt;
+        }
+      }
+    });
+  sinon
+    .stub(BookingManager, "setPaymentLinkNoticeDismissedAt")
+    .callsFake(async (tenantId, id, dismissedAt) => {
+      const doc = store.get(id);
+      if (ofTenant(doc, tenantId)) {
+        doc.paymentLinkNoticeDismissedAt = dismissedAt;
+        record("store.dismissPaymentLinkNotice", label(id));
+      }
+    });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {
     store.set(document.id, clone(document));
     record("store.restore", `${label(document.id)} ${stateOf(document)}`);

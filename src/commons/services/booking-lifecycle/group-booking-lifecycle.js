@@ -299,6 +299,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         () => paymentDue() && trigger !== TRIGGER.CUSTOMER,
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       notice(
         "BOOKING_CONFIRMATION",
@@ -364,6 +365,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         paymentDue,
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       ...organizerEach(bookings),
       provisionFailureNotice(notice),
