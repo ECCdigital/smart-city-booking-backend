@@ -182,12 +182,6 @@ class KeycloakVerifier {
         checkedAt: Date.now(),
       });
 
-      if (!active) {
-        logger.info(
-          `Keycloak token inactive for ${decoded.email || decoded.sub}`,
-        );
-      }
-
       return active;
     } catch (error) {
       logger.warn(
@@ -244,7 +238,7 @@ class KeycloakVerifier {
       throw new Error("Keycloak session has been revoked");
     }
 
-    logger.debug(`Keycloak token verified for ${decoded.email || decoded.sub}`);
+    logger.debug("Keycloak token verified");
 
     return decoded;
   }

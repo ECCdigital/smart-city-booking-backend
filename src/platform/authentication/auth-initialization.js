@@ -1,10 +1,9 @@
 const passport = require("passport");
-const createComponentLogger = require("../../middleware/logger");
+const { failRequestWith } = require("../../middleware/logger");
 const passwordHash = require("password-hash");
 const UserManager = require("../../commons/data-managers/user-manager");
 const LocalStrategy = require("passport-local").Strategy;
-
-const logger = createComponentLogger("auth-initialization.js");
+const { logSignin } = require("./signin-log");
 
 /**
  * The one refusal of an unknown account, a wrong password and an account
@@ -31,6 +30,27 @@ function passwordMatches(user, password) {
   return user.verifyPassword(password);
 }
 
+/**
+ * Why a password did not sign in, for the log alone: the client gets one
+ * answer for all of these (`INVALID_CREDENTIALS`).
+ */
+function credentialsRefusal(user) {
+  if (user === null) return "unknown_user";
+  if (user.authType === "card") return "card_account";
+  if (user.authType !== "local") return "sso_account";
+  return "wrong_password";
+}
+
+/** Writes `auth.signin` refused with `reason`, for the account or the address entered. */
+function refuseSignin(reason, user, id) {
+  logSignin({
+    method: "password",
+    result: "rejected",
+    reason,
+    address: user?.id ?? id,
+  });
+}
+
 passport.use(
   "local-signin",
   new LocalStrategy(
@@ -48,20 +68,24 @@ passport.use(
       try {
         const user = await UserManager.getUser(id, true);
         if (!passwordMatches(user, password)) {
+          refuseSignin(credentialsRefusal(user), user, id);
           return done(INVALID_CREDENTIALS, false);
         }
 
         // Only who knows the password learns the state of the account.
         if (!user.isVerified) {
+          refuseSignin("not_verified", user);
           return done({ message: "User is not verified", status: 403 }, false);
         }
         if (user.isSuspended) {
+          refuseSignin("suspended", user);
           return done({ message: "User is suspended", status: 403 }, false);
         }
 
         done(null, user);
       } catch (error) {
-        logger.error({ err: error }, "sign-in failed");
+        // The request line names it, once.
+        failRequestWith(request.res, error);
         done({ message: "Authentication failed", status: 500 }, false);
       }
     },

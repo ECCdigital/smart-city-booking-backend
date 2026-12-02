@@ -203,7 +203,25 @@ function requestContext(req, res, next) {
  * @return {Object} A child logger instance scoped to the specified component.
  */
 function createComponentLogger(componentName) {
-  return baseLogger.child({ component: componentName });
+  const logger = baseLogger.child({ component: componentName });
+  componentLoggers.add(logger);
+  return logger;
+}
+
+/** Every logger of a component: a child keeps its level apart from the base. */
+const componentLoggers = new Set();
+
+/**
+ * Sets the level of every logger at once, the base and each of a component,
+ * so a test sees what `LOG_LEVEL=debug` writes.
+ *
+ * @param {string} level A level of bunyan, e.g. `debug`
+ * @return {() => void} Puts the level before back.
+ */
+function setLogLevel(level) {
+  const before = baseLogger.level();
+  for (const logger of [baseLogger, ...componentLoggers]) logger.level(level);
+  return () => setLogLevel(before);
 }
 
 /**
@@ -322,7 +340,7 @@ function logRequestLine(req, res) {
     const status = res.statusCode;
     const durationMs = Math.round(performance.now() - started);
     if (
-      !WRITING_METHODS.has(req.method) &&
+      (!WRITING_METHODS.has(req.method) || routineResponses.has(res)) &&
       status < 400 &&
       durationMs <= SLOW_MS
     ) {
@@ -347,6 +365,21 @@ function logRequestLine(req, res) {
     if (status >= 400 && err) line.errCode = errFields(err).err_code;
     requestLineLogger.info(line, `${req.method} ${httpRoute} ${status}`);
   });
+}
+
+/** The responses of writing requests whose success says nothing. */
+const routineResponses = new WeakSet();
+
+/**
+ * Marks a writing request as routine: when it succeeds, quickly, it writes
+ * no request line, as a successful GET does. Its failures and slow answers
+ * still do. For the refresh of a token and the sign-out, which every
+ * session sends and which say nothing (ECCdigital/tickets#1425).
+ *
+ * @param {import("express").Response} res The response of the request
+ */
+function routineRequest(res) {
+  routineResponses.add(res);
 }
 
 /** The error each response failed with, for its request line. */
@@ -453,7 +486,9 @@ module.exports.createComponentLogger = createComponentLogger;
 module.exports.baseLogger = baseLogger;
 module.exports.requestContext = requestContext;
 module.exports.setLogWriter = setLogWriter;
+module.exports.setLogLevel = setLogLevel;
 module.exports.requestLogger = requestLogger;
 module.exports.failRequestWith = failRequestWith;
+module.exports.routineRequest = routineRequest;
 module.exports.startHeartbeat = startHeartbeat;
 module.exports.fatalListener = fatalListener;
