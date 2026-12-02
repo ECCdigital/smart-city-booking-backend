@@ -43,6 +43,7 @@ const {
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
 const {
   scopeOf,
+  reachesOf,
   PUBLIC,
   REACH,
 } = require("../../../commons/services/authorization");
@@ -257,10 +258,14 @@ class BookingController {
         }
       }
 
+      // The second question of the route: a bookable assigned to the user
+      // (glossary "Zugewiesener User") is theirs, its bookings read whole.
+      const reaches = reachesOf(request);
       let bookings = await BookingManager.getRelatedBookings(
         tenant,
         bookableId,
         scope,
+        reaches,
       );
 
       if (includeRelatedBookings) {
@@ -278,6 +283,7 @@ class BookingController {
             tenant,
             relatedBookable.id,
             scope,
+            reaches,
           );
           relatedBookings = relatedBookings.concat(bookingsForRelated || []);
         }
@@ -296,6 +302,7 @@ class BookingController {
             tenant,
             parentBookable.id,
             scope,
+            reaches,
           );
           parentBookings = parentBookings.concat(bookingsForParent || []);
         }
@@ -518,7 +525,7 @@ class BookingController {
         return response.sendStatus(400);
       }
 
-      const booking = await BookingManager.getBooking(
+      const booking = await BookingManager.getBookingToDecide(
         id,
         tenant,
         scopeOf(request),
@@ -824,7 +831,7 @@ class BookingController {
         }
       }
 
-      const booking = await BookingManager.getBooking(
+      const booking = await BookingManager.getBookingToDecide(
         id,
         tenantId,
         scopeOf(request),

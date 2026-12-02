@@ -179,15 +179,15 @@ function decide(principal, resource, action) {
 }
 
 /**
- * An owner key, read: a field, or a tenant set of the principal - and
- * for the set "reach" the tenant entry it is asked with, which has to be
- * an entry of the table.
+ * An owner key, read: a field, the field of the bookables a request is
+ * for, or a tenant set of the principal - and for the set "reach" the
+ * tenant entry it is asked with, which has to be an entry of the table.
  *
  * @param {string} where
- * @param {{key?: string, tenantsOf?: string, entry?: string}} key
+ * @param {{key?: string, requestsFor?: string, tenantsOf?: string, entry?: string}} key
  */
 function assertOwnerKey(where, key) {
-  if (key.key) {
+  if (key.key || key.requestsFor) {
     return;
   }
   if (!TENANT_SETS.includes(key.tenantsOf)) {

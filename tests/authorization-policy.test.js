@@ -422,9 +422,11 @@ describe("authorization policy: invariants of the table", function () {
         const { entry: asks, ...kind } = key;
         expect(
           Object.keys(kind),
-          `${where}: a field key or a tenant set, one of the two`,
+          `${where}: a field key, the field of the requested bookables or a tenant set, one of the three`,
         ).to.have.lengthOf(1);
-        expect(["key", "tenantsOf"]).to.include(Object.keys(kind)[0]);
+        expect(["key", "requestsFor", "tenantsOf"]).to.include(
+          Object.keys(kind)[0],
+        );
         // The set "reach" names the tenant entry it is asked with, and
         // nothing else does.
         if (kind.tenantsOf === "reach") {

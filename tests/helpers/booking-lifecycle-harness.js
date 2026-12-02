@@ -583,6 +583,36 @@ async function installHarness({
         ? entityFor(store.get(id), scope)
         : null;
     });
+  /**
+   * Whether a decision may be asked for a stored booking within a reach,
+   * as the real manager's condition answers (`decisionCondition`): under
+   * `own` a request whose every bookable is assigned to the user - never
+   * the booker's own; a read without a reach throws (ADR 0002).
+   */
+  const decidable = (doc, scope, { decided = false } = {}) => {
+    if (scope?.reach !== "own") {
+      ownCondition("booking", scope);
+      return true;
+    }
+    const items = doc.bookableItems || [];
+    return (
+      (decided || doc.status === "requested") &&
+      items.length > 0 &&
+      items.every(
+        (item) =>
+          catalogue[item.bookableId]?.tenantId === doc.tenantId &&
+          catalogue[item.bookableId].assignedUserId === scope.userId,
+      )
+    );
+  };
+  sinon
+    .stub(BookingManager, "getBookingToDecide")
+    .callsFake(async (id, tenantId, scope) => {
+      const doc = store.get(id);
+      return ofTenant(doc, tenantId) && decidable(doc, scope)
+        ? entityFor(doc, scope)
+        : null;
+    });
   sinon
     .stub(BookingManager, "getBookings")
     .callsFake(async (tenantId, ids) =>
@@ -862,6 +892,22 @@ async function installHarness({
         return null;
       }
       return populate ? populated(doc) : new GroupBooking(clone(doc));
+    });
+  sinon
+    .stub(GroupBookingManager, "getGroupBookingToDecide")
+    .callsFake(async (tenantId, id, scope, options) => {
+      if (scope?.reach !== "own") {
+        return GroupBookingManager.getGroupBooking(tenantId, id, true, scope);
+      }
+      const doc = groups.get(id);
+      const members = (doc?.bookingIds || []).map((member) =>
+        store.get(member),
+      );
+      return ofTenant(doc, tenantId) &&
+        members.length > 0 &&
+        members.every((member) => member && decidable(member, scope, options))
+        ? populated(doc)
+        : null;
     });
   sinon
     .stub(GroupBookingManager, "getGroupBookingByBookingId")

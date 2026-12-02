@@ -221,6 +221,24 @@ class GroupBookingController {
   }
 
   /**
+   * The group a decision is asked for (commit, reject), populated, within
+   * the reach of the request, or the 404 answered: the assigned user of
+   * its bookables reaches it as the administration does, its booker does
+   * not (`GroupBookingManager.getGroupBookingToDecide`).
+   */
+  static async _loadGroupToDecide(req, res) {
+    const groupBooking = await GroupBookingManager.getGroupBookingToDecide(
+      req.params.tenant,
+      req.params.id,
+      scopeOf(req),
+    );
+    if (!groupBooking) {
+      return GroupBookingController._notFound(res, req.params.id);
+    }
+    return groupBooking;
+  }
+
+  /**
    * The confirmation of a group: the consistency checks of before with
    * their `{ success: false, errors }` answer, then the transition
    * `confirm` of the group lifecycle as the administration.
@@ -230,7 +248,10 @@ class GroupBookingController {
 
     try {
       const groupBookingId = req.params.id;
-      const groupBooking = await GroupBookingController._loadGroup(req, res);
+      const groupBooking = await GroupBookingController._loadGroupToDecide(
+        req,
+        res,
+      );
       if (!groupBooking) {
         return;
       }
@@ -252,12 +273,13 @@ class GroupBookingController {
         actorId: req.user?.id,
       });
 
-      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
-        tenantId,
-        groupBookingId,
-        true,
-        scopeOf(req),
-      );
+      const updatedGroupBooking =
+        await GroupBookingManager.getGroupBookingToDecide(
+          tenantId,
+          groupBookingId,
+          scopeOf(req),
+          { decided: true },
+        );
 
       return res.status(200).json({
         success: true,
@@ -366,7 +388,10 @@ class GroupBookingController {
         }
       }
 
-      const groupBooking = await GroupBookingController._loadGroup(req, res);
+      const groupBooking = await GroupBookingController._loadGroupToDecide(
+        req,
+        res,
+      );
       if (!groupBooking) {
         return;
       }
@@ -393,12 +418,13 @@ class GroupBookingController {
         withDocument: !skipCancellation,
       });
 
-      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
-        tenantId,
-        groupBookingId,
-        true,
-        scopeOf(req),
-      );
+      const updatedGroupBooking =
+        await GroupBookingManager.getGroupBookingToDecide(
+          tenantId,
+          groupBookingId,
+          scopeOf(req),
+          { decided: true },
+        );
 
       return res.status(200).json({
         success: true,

@@ -14,6 +14,8 @@ const {
   PUBLIC,
 } = require("../services/authorization/reach");
 const { REACH } = require("../services/authorization/policy");
+const { ownerKeyOf } = require("../services/authorization/table");
+const { STATUS } = require("../services/booking-lifecycle/booking-state");
 const {
   REFUND_STATE,
 } = require("../services/payment/cancellation-refund-service");
@@ -243,6 +245,87 @@ function hookWriteOf({ push, pull, replace, add }) {
 }
 
 /**
+ * The condition of a reach on the bookings a decision is asked for
+ * (`booking.commit`, `booking.reject` and the same of a group). Under
+ * `own` the owner key of these entries goes over the bookables
+ * (`requestsFor` in `OWNER_KEY`): the requests - no booking that is
+ * decided already - whose every bookable names the user, the assigned
+ * user (glossary "Zugewiesener User"). The booking's own owner key, the
+ * booker, is not asked: a booker decides no request by having made it. A
+ * booking without a bookable is nobody's. Every other reach as of
+ * `ownCondition`: nothing under `any` and `domain`, a throw without one.
+ *
+ * @param {string} tenantId
+ * @param {{reach: string, userId?: string|null}} scope
+ * @param {Object} [options]
+ * @param {boolean} [options.decided=false] - Leaves the state out: the
+ *   decider reads back what they just decided.
+ * @returns {Promise<Object>} The condition to spread into the query.
+ */
+async function decisionCondition(tenantId, scope, { decided = false } = {}) {
+  if (scope?.reach !== REACH.OWN) {
+    return ownCondition("booking", scope);
+  }
+  if (!scope.userId) {
+    throw new Error("authorization: reach own without a user");
+  }
+  const { requestsFor } = ownerKeyOf("booking", "commit");
+  const assigned = await BookableManager.getBookableIdsNaming(
+    tenantId,
+    requestsFor,
+    scope.userId,
+  );
+  return {
+    ...(!decided && { status: STATUS.REQUESTED }),
+    "bookableItems.0": { $exists: true },
+    bookableItems: {
+      $not: { $elemMatch: { bookableId: { $nin: assigned } } },
+    },
+  };
+}
+
+/**
+ * The condition of a reach on the bookings of one bookable
+ * (`bookable.relatedBookings`): under `own` the user's own bookings of it
+ * - and all of them where the route's second question
+ * (`bookable.assignedBookings`) reaches the bookable: it is assigned to
+ * the user (glossary "Zugewiesener User"), so it is theirs, and its
+ * bookings are the domain's to read (ADR 0002).
+ *
+ * @param {string} tenantId
+ * @param {string} bookableId
+ * @param {{reach: string, userId?: string|null}} scope
+ * @param {Object<string, string|null>} [reaches] - The decided reaches of
+ *   the route (`reachesOf`), for a caller that reads for it.
+ * @returns {Promise<Object>} The condition to spread into the query.
+ */
+async function conditionAtBookable(tenantId, bookableId, scope, reaches) {
+  if (scope?.reach === REACH.OWN && reaches?.assignedBookings === REACH.OWN) {
+    const { key } = ownerKeyOf("bookable", "assignedBookings");
+    const [assigned] = await BookableManager.getBookableIdsNaming(
+      tenantId,
+      key,
+      scope.userId,
+      [bookableId],
+    );
+    if (assigned) {
+      return {};
+    }
+  }
+  return condition(scope);
+}
+
+/** A bookable without the user assigned to it; a copy, the same prototype. */
+function withoutAssignedUser(bookable) {
+  const copy = Object.assign(
+    Object.create(Object.getPrototypeOf(bookable)),
+    bookable,
+  );
+  delete copy.assignedUserId;
+  return copy;
+}
+
+/**
  * Data Manager for Booking objects.
  */
 class BookingManager {
@@ -370,7 +453,7 @@ class BookingManager {
       bookings = await BookingManager._ofListedBookables(tenantId, bookings);
     }
     if (populate) {
-      await BookingManager._populate(bookings);
+      await BookingManager._populate(bookings, scope);
     }
     return bookings;
   }
@@ -390,11 +473,15 @@ class BookingManager {
    * The dependents of some bookings the caller may embed: the primary
    * bookable with its custom fields and the workflow status, read by the
    * domain (ADR 0002), one bookable query and one workflow read per tenant.
+   * Under `own` - the booker reading their bookings - the bookable comes
+   * without the user assigned to it (`assignedUserId`): the booker is not
+   * told a person.
    *
    * @param {Booking[]} bookings
+   * @param {{reach?: string}} [scope] The reach the bookings were read under
    * @returns {Promise<void>}
    */
-  static async _populate(bookings) {
+  static async _populate(bookings, scope) {
     // The workflow service reads the bookings through this manager; the
     // require waits until the module is whole.
     const WorkflowService = require("../services/workflow/workflow-service");
@@ -422,7 +509,12 @@ class BookingManager {
           ),
           WorkflowService.getWorkflowStatusMap(tenantId),
         ]);
-        const bookableById = new Map(bookables.map((b) => [b.id, b]));
+        const bookableById = new Map(
+          bookables.map((b) => [
+            b.id,
+            scope?.reach === REACH.OWN ? withoutAssignedUser(b) : b,
+          ]),
+        );
 
         for (const booking of tenantBookings) {
           const bookableId = BookingManager._primaryBookableIdOf(booking);
@@ -485,13 +577,16 @@ class BookingManager {
    * @param {{reach: string, userId?: string|null}} scope The reach the
    *   caller reads under (ADR 0002): `own` narrows to the user's own,
    *   the domain says `DOMAIN`; none is a programming error
+   * @param {Object<string, string|null>} [reaches] The decided reaches of
+   *   the route that asks (`reachesOf`): where `assignedBookings` reaches
+   *   the bookable - it is assigned to the user - `own` narrows nothing
    * @returns {Promise<Booking[]>} List of bookings
    */
-  static async getRelatedBookings(tenantId, bookableId, scope) {
+  static async getRelatedBookings(tenantId, bookableId, scope, reaches) {
     const rawBookings = await BookingModel.find({
       tenantId: tenantId,
       "bookableItems.bookableId": bookableId,
-      ...condition(scope),
+      ...(await conditionAtBookable(tenantId, bookableId, scope, reaches)),
     });
     return BookingManager._toEntities(rawBookings, scope);
   }
@@ -541,7 +636,7 @@ class BookingManager {
     // the refund state is the administration's.
     bookings.forEach((booking) => booking.hideRefundState());
     if (populate) {
-      await BookingManager._populate(bookings);
+      await BookingManager._populate(bookings, { reach: REACH.OWN });
     }
     return bookings;
   }
@@ -585,9 +680,51 @@ class BookingManager {
 
     const [booking] = await BookingManager._toEntities([rawBooking], scope);
     if (populate) {
-      await BookingManager._populate([booking]);
+      await BookingManager._populate([booking], scope);
     }
     return booking;
+  }
+
+  /**
+   * The booking a decision is asked for (commit, reject), within the reach
+   * of the route: under `own` a request for bookables that are all
+   * assigned to the user (`decisionCondition`), never the booker's own.
+   * @param {string} id Booking ID
+   * @param {string} tenantId Tenant ID
+   * @param {{reach: string, userId?: string|null}} scope The reach the
+   *   caller reads under (ADR 0002); none is a programming error
+   * @returns {Promise<Booking|null>} Booking or null
+   */
+  static async getBookingToDecide(id, tenantId, scope) {
+    const rawBooking = await BookingModel.findOne({
+      id: id,
+      tenantId: tenantId,
+      ...(await decisionCondition(tenantId, scope)),
+    });
+    if (!rawBooking) {
+      return null;
+    }
+    const [booking] = await BookingManager._toEntities([rawBooking], scope);
+    return booking;
+  }
+
+  /**
+   * How many of some bookings a decision may be asked for, within the
+   * reach: what the group booking manager asks of the members of a group.
+   * @param {string} tenantId Tenant ID
+   * @param {string[]} bookingIds Booking IDs
+   * @param {{reach: string, userId?: string|null}} scope As of
+   *   `getBookingToDecide`
+   * @param {Object} [options]
+   * @param {boolean} [options.decided=false] As of `decisionCondition`
+   * @returns {Promise<number>}
+   */
+  static async countBookingsToDecide(tenantId, bookingIds, scope, options) {
+    return BookingModel.countDocuments({
+      tenantId: tenantId,
+      id: { $in: bookingIds },
+      ...(await decisionCondition(tenantId, scope, options)),
+    });
   }
 
   /**
