@@ -9,6 +9,7 @@ const requestStore = new AsyncLocalStorage();
 let writeLine = (line) => process.stdout.write(`${line}\n`);
 
 const { version } = require("../../package.json");
+const { asLoggableError } = require("../errors/LibraryErrors");
 
 /** The event of a line that names none yet. */
 const DEFAULT_LOG_EVENT = "app.log";
@@ -40,11 +41,12 @@ const INTERNAL_ERROR = "internal_error";
 
 /**
  * The one serializer for `err`: its code (`internal_error` where the error
- * has none), its message cut to 500 characters and its stack on one line,
- * frames parted by ` | `. Nothing else of the error: provider errors carry
+ * has none, a library error by its class from `LibraryErrors`), its message
+ * cut to 500 characters and its stack on one line, frames parted by ` | `. Nothing else of the error: provider errors carry
  * their whole request, auth header included.
  */
-function errFields(err) {
+function errFields(error) {
+  const err = asLoggableError(error);
   const message = oneLine(String(err?.message ?? err ?? ""));
   const fields = {
     err_code:
@@ -228,40 +230,140 @@ function isDevelopment() {
 
 const withoutQuery = (url) => (url || "").split("?")[0];
 
+const requestLineLogger = createComponentLogger("RequestLogger");
+
 /** The healthchecks of the platform: polled every few seconds, never logged. */
 const HEALTHCHECK = /^\/healthz\/(live|ready)\/?$/;
 
 /**
- * Request logging middleware. In development it logs method, URL, query
- * parameters, body, and headers; the URL of a geo route without its query,
- * and that of a tile without its coordinates. Otherwise it logs one short
- * line per request once the response has finished: method, path without
- * query (a tile's coordinates replaced by `:z/:x/:y`), status and duration.
+ * Request logging middleware: the line `http.request` of each request that
+ * says something (see `logRequestLine`), never one for the healthchecks. In
+ * development it also logs method, URL, query parameters, body, and headers
+ * when the request comes in; the URL of a geo route without its query, and
+ * that of a tile without its coordinates.
  */
 function requestLogger(req, res, next) {
-  if (isDevelopment()) {
-    logInFull(req);
-  } else {
-    logShort(req, res);
-  }
+  if (isDevelopment()) logInFull(req);
+  logRequestLine(req, res);
 
   next();
 }
 
-function logShort(req, res) {
+/** The methods that change something: their requests always write a line. */
+const WRITING_METHODS = new Set(["POST", "PUT", "PATCH", "DELETE"]);
+
+/** A request slower than this writes a line whatever its method and status. */
+const SLOW_MS = 2000;
+
+/** The `http_route` of a request no route answered. */
+const UNMATCHED_ROUTE = "unmatched";
+
+/**
+ * Keeps the template of the route that answers `req` once express has found
+ * it: the mount path of its routers, their params named instead of their
+ * values (`/api/:tenant`), and the path of the route (`/bookings/:id`).
+ * Express sets `req.route` when it hands the request to a route, at a moment
+ * `req.baseUrl` still holds the mount path; on `finish` it no longer does.
+ *
+ * @return {() => string} The template, `unmatched` if no route was found.
+ */
+function watchRoute(req) {
+  let route;
+  let template = UNMATCHED_ROUTE;
+  Object.defineProperty(req, "route", {
+    configurable: true,
+    enumerable: true,
+    get: () => route,
+    set: (value) => {
+      route = value;
+      if (typeof value?.path === "string") {
+        template = mountTemplate(req, value.path) + value.path;
+      }
+    },
+  });
+  return () => template;
+}
+
+/** `req.baseUrl` with the value of each param of a router named as `:param`. */
+function mountTemplate(req, routePath) {
+  const mountParams = Object.entries(req.params || {}).filter(
+    ([name]) => !routePath.includes(`:${name}`),
+  );
+  return (req.baseUrl || "")
+    .split("/")
+    .map((segment) => {
+      const param = mountParams.find(
+        ([, value]) => segment !== "" && safeDecode(segment) === String(value),
+      );
+      return param ? `:${param[0]}` : segment;
+    })
+    .join("/");
+}
+
+function safeDecode(segment) {
+  try {
+    return decodeURIComponent(segment);
+  } catch {
+    return segment;
+  }
+}
+
+/**
+ * The line `http.request` of a request, once its response has finished:
+ * method, route template, status and duration. Only where it says something:
+ * for a writing request (POST, PUT, PATCH, DELETE), a status of 400 and more
+ * and a request slower than 2 s. A successful GET writes nothing.
+ */
+function logRequestLine(req, res) {
   if (HEALTHCHECK.test(withoutQuery(req.originalUrl))) return;
   const started = performance.now();
-  const path = withoutQuery(req.originalUrl).replace(TILE_PATH, "$1/:z/:x/:y");
+  const routeOf = watchRoute(req);
   res.on("finish", () => {
     const status = res.statusCode;
     const durationMs = Math.round(performance.now() - started);
-    baseLogger
-      .child({ component: "RequestLogger" })
-      .info(
-        { method: req.method, path, status, durationMs },
-        `${req.method} ${path} ${status} ${durationMs}ms`,
-      );
+    if (
+      !WRITING_METHODS.has(req.method) &&
+      status < 400 &&
+      durationMs <= SLOW_MS
+    ) {
+      return;
+    }
+    const httpRoute = routeOf();
+    const line = {
+      logEvent: "http.request",
+      httpMethod: req.method,
+      httpRoute,
+      httpStatus: status,
+      durationMs,
+    };
+    const err = requestErrors.get(res);
+    if (status >= 500) {
+      // `err` becomes err_code, err_message and err_stack.
+      line.err = err ?? { code: INTERNAL_ERROR, message: "" };
+      requestLineLogger.error(line, `${req.method} ${httpRoute} ${status}`);
+      return;
+    }
+    // A 4xx answered without `failRequestWith` has no code to name.
+    if (status >= 400 && err) line.errCode = errFields(err).err_code;
+    requestLineLogger.info(line, `${req.method} ${httpRoute} ${status}`);
   });
+}
+
+/** The error each response failed with, for its request line. */
+const requestErrors = new WeakMap();
+
+/**
+ * Hands the error a response fails with to its request line, which then
+ * names it: on info with `err_code` for a status below 500, on error with
+ * `err_code`, `err_message` and `err_stack` from 500. Whoever answers with an
+ * error calls it (the error handler, `ApiResponse.fail`) instead of logging
+ * the error itself, so the error stands in exactly one line.
+ *
+ * @param {import("express").Response} res The response that fails
+ * @param {Error} err What it fails with
+ */
+function failRequestWith(res, err) {
+  requestErrors.set(res, err);
 }
 
 function logInFull(req) {
@@ -326,10 +428,32 @@ function startHeartbeat() {
   return timer;
 }
 
+const processLogger = createComponentLogger("Process");
+
+/**
+ * The listener for `uncaughtException` or `unhandledRejection`: one line on
+ * fatal (60) with the error, then `shutdown(event)`.
+ *
+ * @param {"uncaughtException"|"unhandledRejection"} event
+ * @param {(event: string) => void} shutdown Shuts the process down.
+ * @return {(err: *) => void} What `process.on(event, …)` takes.
+ */
+function fatalListener(event, shutdown) {
+  return (err) => {
+    processLogger.fatal(
+      { logEvent: "process.crash", err },
+      `${event}, shutting down`,
+    );
+    shutdown(event);
+  };
+}
+
 module.exports = createComponentLogger;
 module.exports.createComponentLogger = createComponentLogger;
 module.exports.baseLogger = baseLogger;
 module.exports.requestContext = requestContext;
 module.exports.setLogWriter = setLogWriter;
 module.exports.requestLogger = requestLogger;
+module.exports.failRequestWith = failRequestWith;
 module.exports.startHeartbeat = startHeartbeat;
+module.exports.fatalListener = fatalListener;

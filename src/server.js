@@ -15,6 +15,7 @@ const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
 const {
   createComponentLogger,
+  fatalListener,
   requestContext,
   requestLogger,
   startHeartbeat,
@@ -236,14 +237,13 @@ async function gracefulShutdown(signal) {
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
-process.on("uncaughtException", (err) => {
-  logger.error("Uncaught Exception", err);
-  gracefulShutdown("uncaughtException");
-});
-
-process.on("unhandledRejection", (reason, promise) => {
-  logger.error("Unhandled Rejection at:", promise, "reason:", reason);
-  gracefulShutdown("unhandledRejection");
-});
+process.on(
+  "uncaughtException",
+  fatalListener("uncaughtException", gracefulShutdown),
+);
+process.on(
+  "unhandledRejection",
+  fatalListener("unhandledRejection", gracefulShutdown),
+);
 
 module.exports = app;

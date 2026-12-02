@@ -36,6 +36,7 @@ const {
   emptyReview,
 } = require("../../../commons/services/supervision/review-transitions");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 
 const logger = createComponentLogger("bookable-controller.js");
 
@@ -319,10 +320,10 @@ class BookableController {
       );
       response.status(201).send(bookable);
     } catch (err) {
-      logger.error(err);
       if (err instanceof BaseError) {
         return next(err);
       }
+      failRequestWith(response, err);
       if (err.statusCode) {
         return response.status(err.statusCode).send(err.message);
       }
@@ -403,10 +404,10 @@ class BookableController {
       );
       response.status(201).send(bookable);
     } catch (err) {
-      logger.error(err);
       if (err instanceof BaseError) {
         return next(err);
       }
+      failRequestWith(response, err);
       if (err.statusCode) {
         return response.status(err.statusCode).send(err.message);
       }
