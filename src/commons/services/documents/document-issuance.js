@@ -121,8 +121,9 @@ const DOCUMENT_TYPES = Object.freeze({
  * @param {Object[]} [params.bookings] The loaded bookings, if the caller
  *   holds them.
  * @param {Object} [params.options] Passed through to the renderer.
- * @returns {Promise<{ attachment: Object, file: { name: string, buffer: Buffer } }>}
- *   The attachment as pushed to the first booking, and the file.
+ * @returns {Promise<{ attachment: Object, number: string, file: { name: string, buffer: Buffer } }>}
+ *   The attachment as pushed to the first booking, the document number as
+ *   printed, and the file.
  */
 async function issue({
   tenantId,
@@ -240,6 +241,7 @@ async function issue({
 
   return {
     attachment: attachmentFor(loaded[0].id),
+    number,
     file: { name: rendered.name, buffer: rendered.buffer },
   };
 }

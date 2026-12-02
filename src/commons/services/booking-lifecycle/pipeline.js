@@ -25,6 +25,12 @@
 
 const createComponentLogger = require("../../../middleware/logger");
 const { ConflictError } = require("../../../errors/BaseError");
+const {
+  TRANSITION_RESULT,
+  FAILURE_REASON,
+  logTransition,
+  logEffect,
+} = require("./booking-log");
 
 const logger = createComponentLogger("booking-lifecycle-pipeline.js");
 
@@ -69,8 +75,51 @@ const POLICY_TABLE = Object.freeze({
   "workflow.emit": POLICY.RECORD,
 });
 
-/** What a step's `run` answers to say the effect did not apply. */
+/** The mark of what a step's `run` answers to say the effect did not apply. */
 const SKIPPED = Symbol("skipped");
+
+/**
+ * What a step's `run` - an adapter - answers to say the effect did not
+ * apply, with the code why (`no_payment_service`, `mail_disabled`): every
+ * skip carries a reason.
+ *
+ * @param {string} reason
+ * @returns {{ [SKIPPED]: string }}
+ */
+function skip(reason) {
+  if (typeof reason !== "string" || !reason) {
+    throw new Error("booking-lifecycle: a skip needs a reason");
+  }
+  return Object.freeze({ [SKIPPED]: reason });
+}
+
+/** Whether an answer is a skip. */
+function isSkipped(value) {
+  return Boolean(value) && typeof value === "object" && SKIPPED in value;
+}
+
+/** The reason of a skip, undefined for anything else. */
+function skipReasonOf(value) {
+  return isSkipped(value) ? value[SKIPPED] : undefined;
+}
+
+/**
+ * The condition of every one of `conditions`, in order: the step runs where
+ * each answers `true`, else it is skipped with the code the first other
+ * one answers.
+ *
+ * @param {...function(Object, Object): (true|string)} conditions
+ * @returns {function(Object, Object): (true|string)}
+ */
+function all(...conditions) {
+  return (ctx, outcome) => {
+    for (const condition of conditions) {
+      const answer = condition(ctx, outcome);
+      if (answer !== true) return answer;
+    }
+    return true;
+  };
+}
 
 /**
  * The rows of an operation this run recorded as failed, in execution
@@ -121,7 +170,7 @@ function policyOf(adapter, op) {
  * @param {Object|function(): Object} ctx The context of `compose`; a
  *   function is read when the step runs, for a context an earlier step of
  *   the run fills in (the answer of the payment request)
- * @param {{ when?: function(Object): boolean, bookingId?: string }} [options]
+ * @param {{ when?: function(Object, Object): (true|string), bookingId?: string }} [options]
  * @returns {Object} The step
  */
 function noticeStep(mail, type, ctx, options) {
@@ -184,11 +233,11 @@ class LifecycleError extends Error {
  * @param {string} adapter The adapter that runs it, for the effect row
  * @param {string} op The adapter operation, for the effect row and the policy
  * @param {function(Object): Promise<*>} run Runs the effect; answers
- *   `SKIPPED` to say it did not apply (no payment service configured)
- * @param {{ when?: function(Object): boolean, bookingId?: string }} [options]
- *   The condition under which the step runs - a step whose condition is
- *   false is `skipped` - and, for a step of one member of a group, the
- *   member's id, which the effect row carries
+ *   `skip(reason)` to say it did not apply (no payment service configured)
+ * @param {{ when?: function(Object, Object): (true|string), bookingId?: string }} [options]
+ *   The condition under which the step runs: `true` where it does, else
+ *   the code why it is `skipped` (`trigger_workflow`); and, for a step of
+ *   one member of a group, the member's id, which the effect row carries
  * @returns {Object} The step
  * @throws {Error} For an unknown phase or an operation without a policy
  */
@@ -232,6 +281,8 @@ function isSnapshotStep(s) {
  * @property {string} policy
  * @property {string} [bookingId] The member of a group the effect is of
  * @property {string} status One of EFFECT_STATUS
+ * @property {string} [reason] The code why the effect was `skipped`
+ * @property {string} [documentNumber] The number of an issued document
  * @property {Error} [error] Set where the status is `recorded` or `failed`
  */
 
@@ -250,13 +301,26 @@ function isSnapshotStep(s) {
  */
 
 /**
- * Runs the steps of a transition in order and answers the outcome.
+ * Runs the steps of a transition in order and answers the outcome. Every
+ * effect row is written as a line `booking.effect` as it happens, the
+ * transition as a line `booking.transition` once the run is over: `ok`,
+ * or `failed` with `effect_aborted` and the effect, or with
+ * `invalid_transition` where the conditional write found the booking in
+ * another state - the guard's answer, not a failed effect, so that write
+ * has no effect line.
  *
  * @param {Object} ctx
  * @param {string} ctx.transition
  * @param {string} ctx.tenantId
+ * @param {string} ctx.trigger Who set the transition off (glossary "Auslöser")
+ * @param {string|Map<string, string>} ctx.stateFrom The state the booking
+ *   was in before; for a group whose members come from different states,
+ *   the state per member
+ * @param {string|null} [ctx.actorId] The staff member of a transition the
+ *   administration set off
  * @param {string} [ctx.bookingId]
  * @param {string[]} [ctx.bookingIds]
+ * @param {string|null} [ctx.groupBookingId] The group of a group transition
  * @param {Object} [ctx.booking] The booking the transition works on; the
  *   outcome carries it and its state afterwards
  * @param {Object[]} [ctx.bookings] The members a group transition works on
@@ -264,14 +328,15 @@ function isSnapshotStep(s) {
  *   The store adapter, for the restore of an abort
  * @param {Object[]} steps The declared steps
  * @returns {Promise<Outcome>}
- * @throws {LifecycleError} When a step with abort policy fails
+ * @throws {LifecycleError} When a step with abort policy failed
  * @throws {ConflictError} When the conditional write of a persist step
  *   finds the booking in another state
  */
 async function runPipeline(ctx, steps) {
-  const { transition, tenantId, bookingId, bookingIds } = ctx;
+  const { transition, bookingId, bookingIds } = ctx;
   assertPhaseOrder(transition, steps);
 
+  const members = bookingIds ?? [bookingId];
   const outcome = {
     transition,
     ...(bookingIds ? { bookingIds } : { bookingId }),
@@ -281,6 +346,10 @@ async function runPipeline(ctx, steps) {
     failure: null,
   };
   const snapshots = [];
+  const record = (row) => {
+    outcome.effects.push(row);
+    logEffect(ctx, members, row);
+  };
 
   for (const s of steps) {
     const effect = {
@@ -291,37 +360,47 @@ async function runPipeline(ctx, steps) {
       ...(s.bookingId ? { bookingId: s.bookingId } : {}),
     };
 
-    if (!s.when(ctx, outcome)) {
-      outcome.effects.push({ ...effect, status: EFFECT_STATUS.SKIPPED });
+    const condition = s.when(ctx, outcome);
+    if (condition !== true) {
+      record({
+        ...effect,
+        status: EFFECT_STATUS.SKIPPED,
+        reason: skipReasonOfCondition(s, condition),
+      });
       continue;
     }
 
     try {
       const result = await s.run(ctx, outcome);
-      if (result === SKIPPED) {
-        outcome.effects.push({ ...effect, status: EFFECT_STATUS.SKIPPED });
+      if (isSkipped(result)) {
+        record({
+          ...effect,
+          status: EFFECT_STATUS.SKIPPED,
+          reason: skipReasonOf(result),
+        });
         continue;
       }
-      outcome.effects.push({ ...effect, status: EFFECT_STATUS.OK });
+      record({
+        ...effect,
+        status: EFFECT_STATUS.OK,
+        ...documentNumberOf(result),
+      });
       if (isSnapshotStep(s) && result) {
         snapshots.push(result);
       }
     } catch (err) {
       if (s.policy === POLICY.RECORD) {
-        outcome.effects.push({
-          ...effect,
-          status: EFFECT_STATUS.RECORDED,
-          error: err,
-        });
-        logger.error(
-          { err, tenantId, bookingId: bookingId ?? bookingIds, transition },
-          `${transition}: ${s.adapter}.${s.op} failed and is recorded: ${err.message}`,
-        );
+        record({ ...effect, status: EFFECT_STATUS.RECORDED, error: err });
         continue;
       }
 
       const failed = { ...effect, status: EFFECT_STATUS.FAILED, error: err };
-      outcome.effects.push(failed);
+      const refused = err instanceof ConflictError;
+      if (refused) {
+        outcome.effects.push(failed);
+      } else {
+        record(failed);
+      }
       outcome.failure = {
         effect: failed,
         compensated: await restoreSnapshots(ctx, snapshots),
@@ -334,13 +413,23 @@ async function runPipeline(ctx, steps) {
         outcome.status = outcome.booking?.status ?? null;
       }
 
-      if (err instanceof ConflictError) {
+      logTransition(
+        ctx,
+        membersOf(ctx, outcome.bookings ?? [outcome.booking]),
+        refused
+          ? {
+              result: TRANSITION_RESULT.FAILED,
+              reason: FAILURE_REASON.INVALID_TRANSITION,
+            }
+          : {
+              result: TRANSITION_RESULT.FAILED,
+              reason: FAILURE_REASON.EFFECT_ABORTED,
+              effect: `${s.adapter}.${s.op}`,
+            },
+      );
+      if (refused) {
         throw err;
       }
-      logger.error(
-        { err, tenantId, bookingId: bookingId ?? bookingIds, transition },
-        `${transition} aborted at ${s.adapter}.${s.op}: ${err.message}`,
-      );
       throw new LifecycleError(transition, failed, outcome, err);
     }
   }
@@ -352,7 +441,49 @@ async function runPipeline(ctx, steps) {
   } else {
     outcome.status = ctx.booking?.status ?? null;
   }
+  logTransition(ctx, membersOf(ctx, outcome.bookings ?? [outcome.booking]), {
+    result: TRANSITION_RESULT.OK,
+  });
   return outcome;
+}
+
+/**
+ * The code a step's condition answered for a skip. A condition that
+ * answers anything but `true` or a code is a declaration without a reason.
+ */
+function skipReasonOfCondition(s, answer) {
+  if (typeof answer !== "string" || !answer) {
+    throw new Error(
+      `booking-lifecycle: the condition of ${s.adapter}.${s.op} names no reason for its skip`,
+    );
+  }
+  return answer;
+}
+
+/** The number of an issued document, for its effect row. */
+function documentNumberOf(result) {
+  return result && typeof result === "object" && result.number
+    ? { documentNumber: result.number }
+    : {};
+}
+
+/**
+ * Each member of the run with the state it came from and the state it is
+ * in now, as `bookings` holds it; a member the store no longer answers
+ * keeps its id and the state it came from.
+ */
+function membersOf(ctx, bookings) {
+  const ids = ctx.bookingIds ?? [ctx.bookingId];
+  return ids.map((id) => ({
+    bookingId: id,
+    stateFrom: stateFromOf(ctx, id),
+    stateTo: bookings.find((booking) => booking?.id === id)?.status ?? null,
+  }));
+}
+
+/** The state a member came from. */
+function stateFromOf({ stateFrom }, bookingId) {
+  return stateFrom instanceof Map ? stateFrom.get(bookingId) : stateFrom;
 }
 
 /** The state every member is in, or null where they differ. */
@@ -370,7 +501,7 @@ async function restoreSnapshots({ store, tenantId, transition }, snapshots) {
     } catch (err) {
       logger.error(
         { err, tenantId, bookingId: previous.id, transition },
-        `${transition}: could not restore booking ${previous.id} after the abort: ${err.message}`,
+        "Booking could not be restored after the abort",
       );
     }
   }
@@ -403,6 +534,10 @@ module.exports = {
   POLICY_TABLE,
   EFFECT_STATUS,
   SKIPPED,
+  skip,
+  isSkipped,
+  skipReasonOf,
+  all,
   noticeStep,
   noticesOf,
   recordedFailures,
