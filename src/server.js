@@ -31,6 +31,7 @@ const {
 } = require("./commons/services/media/media-import-status");
 const { applyTrustedProxies } = require("./commons/utilities/trusted-proxies");
 const { warnIfContactMissing } = require("./commons/services/geo/user-agent");
+const { reportIfHashSecretMissing } = require("./middleware/log-hash");
 const {
   CustomerUploadJobs,
 } = require("./commons/services/customer-upload/customer-upload-jobs");
@@ -40,6 +41,10 @@ assertStorageConfig();
 
 // The geo services work without a contact mail, but say so once.
 warnIfContactMissing();
+
+// Without its key the API logs no person (no user_hash, no actor_hash), but
+// says so once with an error line.
+reportIfHashSecretMissing();
 
 // Size the libvips thread pool to the container, not to the detected cores.
 applySharpConcurrency();
