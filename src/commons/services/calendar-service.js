@@ -4,6 +4,10 @@ const {
   generateBlockPeriodInstances,
   isBlockPeriodBookable,
 } = require("../utilities/block-period-generator");
+const {
+  isWithinValidityPeriod,
+  restrictPeriodsToValidityPeriod,
+} = require("../availability/availability-rules");
 const TenantManager = require("../data-managers/tenant-manager");
 const { NotFoundError } = require("../../errors/BaseError");
 const { DOMAIN } = require("./authorization/reach");
@@ -129,11 +133,14 @@ class CalendarService {
           ...parentBookables,
         ]);
 
-    const availablePeriods = mergePeriods(
-      availableOpeningHoursPeriods,
-      availableSpecialOpeningHoursPeriods,
-      availableTimePeriods,
-      maxBookingAdvancePeriods,
+    const availablePeriods = restrictPeriodsToValidityPeriod(
+      mergePeriods(
+        availableOpeningHoursPeriods,
+        availableSpecialOpeningHoursPeriods,
+        availableTimePeriods,
+        maxBookingAdvancePeriods,
+      ),
+      bookable,
     );
 
     const items = [];
@@ -645,10 +652,16 @@ function generateTimePeriodsFromBlockPeriods(startDate, endDate, bookable) {
     bookable.blockPeriods,
   );
 
+  // A block is booked whole: one that reaches beyond the validity period
+  // of the bookable is not offered at all.
   return instances.map((instance) => ({
     start: instance.timeBegin,
     end: instance.timeEnd,
-    available: true,
+    available: isWithinValidityPeriod(
+      bookable,
+      instance.timeBegin,
+      instance.timeEnd,
+    ),
     blockPeriodId: instance.blockPeriodId,
     label: instance.label,
   }));

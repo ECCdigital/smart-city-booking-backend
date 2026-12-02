@@ -5,6 +5,7 @@ const { uploadFieldDefinitionSchema } = require("./uploadFieldDefinition");
 const { mediaReferenceSchema } = require("./mediaSchema");
 const { reviewField } = require("./reviewSchema");
 const { DEFAULT_SORT_PRIORITY } = require("../entities/bookable/sort-priority");
+const { isValidityDate } = require("../utilities/validity-period");
 
 const priceCategorySchemaDefinition = {
   priceEur: { type: Number, required: true },
@@ -196,6 +197,17 @@ const bookableSchemaDefinition = {
   blockPeriods: {
     type: [new Schema(blockPeriodSchemaDefinition, { _id: false })],
     default: [],
+  },
+  // The validity period: the first and the last day ("YYYY-MM-DD", both
+  // inclusive, in the server's time zone) the bookable can be booked on.
+  // It bounds time periods, block periods and opening hours alike; null
+  // is unbounded on that side.
+  validFrom: { type: String, default: null, validate: isValidityDate },
+  validUntil: {
+    type: String,
+    default: null,
+    validate: isValidityDate,
+    greaterEqualThan: "validFrom",
   },
 
   // Price properties

@@ -12,6 +12,9 @@ const {
 const {
   isBlockPeriodBookable,
 } = require("../utilities/block-period-generator");
+const {
+  restrictPeriodsToValidityPeriod,
+} = require("../availability/availability-rules");
 const { AvailabilityContext } = require("./availability/availability-context");
 const {
   computeWindowAvailability,
@@ -162,11 +165,14 @@ class CalendarServiceV2 {
       maxBookingAdvanceInMonths,
     );
 
-    const availablePeriods = mergePeriods(
-      availableOpeningHoursPeriods,
-      availableSpecialOpeningHoursPeriods,
-      availableTimePeriods,
-      maxBookingAdvancePeriods,
+    const availablePeriods = restrictPeriodsToValidityPeriod(
+      mergePeriods(
+        availableOpeningHoursPeriods,
+        availableSpecialOpeningHoursPeriods,
+        availableTimePeriods,
+        maxBookingAdvancePeriods,
+      ),
+      bookable,
     );
 
     const leadTimeBlockedPeriods = generateLeadTimeBlockedPeriods(

@@ -513,6 +513,7 @@ class BookableService {
         };
 
       case CHECK_TYPES.BOOKING_DURATION:
+      case CHECK_TYPES.VALIDITY_PERIOD:
         return {
           bookableId: reasonObj.bookableId ?? null,
           title: reasonObj.title ?? null,
