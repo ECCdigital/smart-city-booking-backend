@@ -1,4 +1,8 @@
 # swagger/routes/bookables.yaml
+#
+# Reading and managing bookables. The occupancy of many bookables in one
+# period is `bookable-occupancy.yaml`, the review of a bookable
+# `supervision.yaml`.
 
 /api/{tenant}/bookables:
   post:
@@ -71,6 +75,231 @@
         description: >-
           Missing `manageBookables.create`, or the picker right does not
           cover a referenced medium
+      "500":
+        description: |
+          The bookable could not be stored (plain text). Also answered for
+          a `type` or `priceType` outside the listed values, a minimum
+          booking duration above the maximum, invalid block periods, and
+          a bookable that wishes to be published (`isPublic` or
+          `isListedInCatalog`) past the instance's limit of public
+          bookables (`MAX_BOOKABLES`).
+  get:
+    tags:
+      - Bookables
+    summary: The bookables of a tenant, for the administration
+    description: |
+      The bookables within the reach of the request (`bookable.read`):
+      every bookable of the tenant with `manageBookables.readAny`, the
+      caller's own (`ownerUserId`) with `manageBookables.readOwn`. Each
+      comes as stored, with its review and `lockerDetails`.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookablePopulateQuery"
+    responses:
+      "200":
+        description: The bookables
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/Bookable"
+      "401":
+        description: Not authenticated
+      "403":
+        description: Missing permission to read bookables
+      "500":
+        description: The bookables could not be read (plain text)
+  put:
+    tags:
+      - Bookables
+    summary: Update a bookable
+    description: |
+      Replaces the bookable named by `id` in the body, within the reach of
+      the request (`bookable.update`): every bookable of the tenant with
+      `manageBookables.updateAny`, the caller's own with
+      `manageBookables.updateOwn`. The body is the whole bookable: a field
+      left out falls back to its default, but for `isListedInCatalog`,
+      which keeps the stored switch when the body leaves it out. The stored
+      review stays whatever the body carries; an `ownerUserId` left out,
+      `null` or blank keeps the stored owner; `tenantId` is the tenant of
+      the path. A location sent as it is stored passes, also an old one
+      without a point. The rules of `POST` apply to fields, media, access
+      points and the review of a bookable that turns to a publication
+      wish (`isPublic` or `isListedInCatalog`). Creating is `POST` on the
+      same path.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/BookableWrite"
+              - type: object
+                required:
+                  - id
+                properties:
+                  id:
+                    type: string
+                    description: The bookable to update
+                  ownerUserId:
+                    type: string
+                    description: The new owner; left out, the stored owner stays
+    responses:
+      "201":
+        description: The bookable as stored
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Bookable"
+      "400":
+        description: |
+          As `POST /api/{tenant}/bookables`: `validation_failed`
+          (`ValidationErrorResponse`) for a field of the bookable
+          (`required`, `invalid_type_number`, a listing switch that is no
+          boolean `invalid_type_boolean`, ...), the location, or an access
+          point the tenant does not have (`unknown_access_point`).
+          `media_reference_unknown`, `media_reference_not_public` (the body
+          of the central error handler): a medium that cannot be pinned.
+          Plain text: an access buffer that is no whole number of minutes
+          between 0 and the maximum (`ACCESS_MAX_BUFFER_MINUTES`, default
+          1440).
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - $ref: "#/components/schemas/ValidationErrorResponse"
+                - $ref: "#/components/schemas/BookableApiError"
+      "401":
+        description: Not authenticated
+      "403":
+        description: |
+          Missing permission to update bookables, or a medium outside the
+          caller's reach of the media library (`forbidden`)
+      "404":
+        description: No bookable with this id within the reach of the request (plain text)
+      "500":
+        description: The bookable could not be stored (plain text), as `POST /api/{tenant}/bookables`
+
+/api/{tenant}/bookables/public:
+  get:
+    tags:
+      - Bookables
+    summary: The bookables the caller reaches in a tenant
+    description: |
+      The public's list of the tenant's bookables (ADR 0003), or the
+      tenant's whole for a holder of `manageBookables.readAny`. A tenant
+      without a public projection answers `404 tenant_not_found`.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: populate
+        in: query
+        required: false
+        description: "`true` adds `_populated` with the event and the related bookables"
+        schema:
+          type: string
+          enum: ["true", "false"]
+    responses:
+      "200":
+        description: The bookables, in their public form
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/PublicBookable"
+      "404":
+        description: The tenant has no public projection (`tenant_not_found`)
+      "500":
+        description: The bookables could not be read (plain text)
+
+/api/{tenant}/bookables/public/{id}:
+  get:
+    tags:
+      - Bookables
+    summary: A bookable the caller reaches
+    description: |
+      The bookable within the reach of the caller: what the public reaches
+      by a direct link (ADR 0003), the tenant's whole for a holder of
+      `manageBookables.readAny`; otherwise a 404 that names no reason. It
+      carries the tenant's refund scale as `cancellationRefundTiers`.
+
+      `checkoutUploadFields` are the upload fields the checkout asks for,
+      empty while customer uploads are off for the tenant (its switch or
+      the instance's).
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: populate
+        in: query
+        required: false
+        description: "`true` adds `_populated` with the event and the related bookables"
+        schema:
+          type: string
+          enum: ["true", "false"]
+      - name: channel
+        in: query
+        required: false
+        description: "The listing the related bookables follow: `catalog`, the websites if none"
+        schema:
+          type: string
+    responses:
+      "200":
+        description: The bookable, in its public form
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/PublicBookable"
+              type: object
+              additionalProperties: true
+              properties:
+                checkoutUploadFields:
+                  type: array
+                  description: |
+                    The fields "in the checkout" (`timing: checkout`), with
+                    the size limit that counts: the field's, at most the
+                    instance's. Empty while customer uploads are off.
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      label:
+                        type: string
+                      hint:
+                        type: string
+                      consentText:
+                        type: string
+                      required:
+                        type: boolean
+                      maxFiles:
+                        type: integer
+                      formats:
+                        type: array
+                        items:
+                          type: string
+                      maxFileSizeMb:
+                        type: number
+                cancellationRefundTiers:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+      "404":
+        description: Not there, or not within the reach of the caller
+      "500":
+        description: The bookable could not be read (plain text)
 
 /api/bookables/public/{id}/tenants:
   get:
@@ -119,3 +348,1485 @@
         description: No tenant named (`tenant_ids_required`)
       "401":
         description: An expired or invalid token was sent along
+
+/api/{tenant}/bookables/{id}/bookings:
+  get:
+    tags:
+      - Bookables
+    summary: The bookings of a bookable
+    description: |
+      The bookings that hold the bookable (`bookable.relatedBookings`),
+      each once.
+
+      With `public=true` the answer is anonymized - `id`, `tenantId`,
+      `bookableId`, `timeBegin`, `timeEnd` per booking - and read as the
+      public, whoever asks: the bookable has to be one the public reaches.
+      Without it the full bookings come within the reach of the request: a
+      signed-in user gets their own (`assignedUserId`), staff with
+      `manageBookings.readAny` every booking; an anonymous request is
+      refused.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - name: public
+        in: query
+        required: false
+        description: "`true`: the anonymized list, read as the public"
+        schema:
+          type: boolean
+      - name: related
+        in: query
+        required: false
+        description: "`true`: add the bookings of the related bookables"
+        schema:
+          type: boolean
+      - name: parent
+        in: query
+        required: false
+        description: "`true`: add the bookings of the ancestors of the bookable"
+        schema:
+          type: boolean
+    responses:
+      "200":
+        description: The bookings, anonymized with `public=true`
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                anyOf:
+                  - $ref: "#/components/schemas/BookableAnonymizedBooking"
+                  - type: object
+                    description: A booking as stored
+                    additionalProperties: true
+            example:
+              - id: ABCD-EFGH
+                tenantId: default
+                bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                timeBegin: 1798794000000
+                timeEnd: 1798801200000
+      "403":
+        description: "`forbidden`: an anonymous request without `public=true`"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "404":
+        description: |
+          With `public=true`: `offer_not_found` for a bookable the public
+          cannot reach, `tenant_not_found` for a tenant without a public
+          projection
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "500":
+        description: The bookings could not be read (plain text)
+
+/api/{tenant}/bookables/{id}/openingHours:
+  get:
+    tags:
+      - Bookables
+    summary: The opening hours that apply to a bookable
+    description: |
+      Public (`bookable.readPublic`). The opening hours of the bookable
+      combined with those of its parents: per weekday the narrowest
+      window, and the special opening hours of every one of them that is
+      bound to special opening hours, one entry per date.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+    responses:
+      "200":
+        description: The combined opening hours
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                regularOpeningHours:
+                  type: object
+                  description: |
+                    Keyed by weekday (`0` Sunday to `6` Saturday); a weekday
+                    without opening hours has no key.
+                  additionalProperties:
+                    $ref: "#/components/schemas/BookableOpeningHours"
+                specialOpeningHours:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/BookableSpecialOpeningHours"
+            example:
+              regularOpeningHours:
+                "1":
+                  weekdays: [1, 2, 3, 4, 5]
+                  startTime: "08:00"
+                  endTime: "18:00"
+              specialOpeningHours:
+                - date: "2027-01-01"
+                  startTime: "00:00"
+                  endTime: "00:00"
+      "404":
+        description: |
+          No bookable with this id within the reach of the request (plain
+          text), or `tenant_not_found` (JSON)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "500":
+        description: The opening hours could not be read (plain text)
+
+/api/{tenant}/bookables/{id}/availability:
+  get:
+    tags:
+      - Bookables
+    summary: The availability of a bookable over a range of days
+    description: |
+      Public. The range is cut into segments that are available for
+      `amount` units or not: opening hours and special opening hours of
+      the bookable and its parents, time periods or block periods, the
+      tenant's maximum booking advance, the lead time, the booking
+      duration rules and the capacity left by the bookings of the bookable
+      and its relatives. The range runs from the start of `startDate` to
+      the end of `endDate`, in the server's time zone.
+
+      The whole range answers as one unavailable segment where the
+      bookable is not bookable, holds fewer than `amount` units, the
+      caller may not book it, or its event is over or sold out. The
+      bookable is read as the public reaches it.
+
+      `GET /api/{tenant}/bookables/{id}/availability/v2` is an alias of
+      this route.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - $ref: "#/components/parameters/BookableAmountQuery"
+      - $ref: "#/components/parameters/BookableStartDateQuery"
+      - $ref: "#/components/parameters/BookableEndDateQuery"
+    responses:
+      "200":
+        description: The segments of the range
+        headers:
+          X-Availability-Engine:
+            description: The engine that answered, `v2`
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/BookableAvailability"
+                - type: object
+                  properties:
+                    _metrics:
+                      type: object
+                      description: Diagnostics of the calculation, no contract
+                      properties:
+                        version:
+                          type: string
+                        durationMs:
+                          type: number
+                        dbQueryCount:
+                          type: number
+                        segmentChecks:
+                          type: number
+            example:
+              title: Meeting room 1
+              availability:
+                - timeBegin: 1798758000000
+                  timeEnd: 1798786800000
+                  available: false
+                - timeBegin: 1798786800000
+                  timeEnd: 1798822800000
+                  available: true
+                - timeBegin: 1798822800000
+                  timeEnd: 1798844400000
+                  available: false
+              _metrics:
+                version: v2-r5
+                durationMs: 12
+                dbQueryCount: 4
+                segmentChecks: 1
+      "404":
+        description: |
+          `bookable_not_found`: no bookable with this id the public reaches;
+          `tenant_not_found`: the tenant has no public projection
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+            example:
+              error: Bookable with id 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60 not found
+              code: bookable_not_found
+      "500":
+        description: The availability could not be calculated
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+
+/api/{tenant}/bookables/{id}/availability/v2:
+  get:
+    tags:
+      - Bookables
+    summary: The availability of a bookable (alias)
+    description: |
+      Alias of `GET /api/{tenant}/bookables/{id}/availability`, kept while
+      clients migrate. Same parameters, same answer.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - $ref: "#/components/parameters/BookableAmountQuery"
+      - $ref: "#/components/parameters/BookableStartDateQuery"
+      - $ref: "#/components/parameters/BookableEndDateQuery"
+    responses:
+      "200":
+        description: The segments of the range, as the primary route answers them
+        headers:
+          X-Availability-Engine:
+            description: The engine that answered, `v2`
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailability"
+      "404":
+        description: "`bookable_not_found` or `tenant_not_found`"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+      "500":
+        description: The availability could not be calculated
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+
+/api/{tenant}/bookables/{id}/availability/v1:
+  get:
+    tags:
+      - Bookables
+    summary: The availability of a bookable (legacy engine)
+    deprecated: true
+    description: |
+      The engine before `GET /api/{tenant}/bookables/{id}/availability`.
+      Same parameters and the same answer without `_metrics`. Every answer
+      carries the deprecation headers; the route is announced to end on
+      1 January 2027.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - $ref: "#/components/parameters/BookableAmountQuery"
+      - $ref: "#/components/parameters/BookableStartDateQuery"
+      - $ref: "#/components/parameters/BookableEndDateQuery"
+    responses:
+      "200":
+        description: The segments of the range
+        headers:
+          Deprecation:
+            description: "`true`"
+            schema:
+              type: string
+          Sunset:
+            description: "`Thu, 01 Jan 2027 00:00:00 GMT`"
+            schema:
+              type: string
+          Link:
+            description: The successor, `rel="successor-version"`
+            schema:
+              type: string
+          Warning:
+            description: The deprecation in words (`299`)
+            schema:
+              type: string
+          X-Availability-Engine:
+            description: The engine that answered, `v1-legacy`
+            schema:
+              type: string
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailability"
+      "404":
+        description: "`bookable_not_found` or `tenant_not_found`"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+      "500":
+        description: The availability could not be calculated
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+
+/api/{tenant}/bookables/{id}/block-periods:
+  get:
+    tags:
+      - Bookables
+    summary: The block periods of a bookable in a range of days
+    description: |
+      Public. For a bookable booked in block periods
+      (`isBlockPeriodRelated`): every instance of its block periods in the
+      range, whether it is available for `amount` units and, where it is,
+      its regular price. The range runs from the start of `startDate` to
+      the end of `endDate` and spans at most 62 days. The bookable is read
+      as the public reaches it.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - $ref: "#/components/parameters/BookableAmountQuery"
+      - $ref: "#/components/parameters/BookableStartDateQuery"
+      - $ref: "#/components/parameters/BookableEndDateQuery"
+    responses:
+      "200":
+        description: The instances of the block periods in the range
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                title:
+                  type: string
+                blockPeriods:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      blockPeriodId:
+                        type: string
+                      label:
+                        type: string
+                      timeBegin:
+                        type: number
+                        description: Epoch milliseconds
+                      timeEnd:
+                        type: number
+                        description: Epoch milliseconds
+                      available:
+                        type: boolean
+                      reason:
+                        type: string
+                        description: Present where the instance is not available - the check that refused it
+                        enum:
+                          - not-found
+                          - permission
+                          - opening-hours
+                          - booking-duration
+                          - block-period-mismatch
+                          - time-period-mismatch
+                          - availability
+                          - event-date
+                          - event-seats
+                          - parent-availability
+                          - child-bookings
+                          - max-booking-date
+                          - insufficient-lead-time
+                      priceEur:
+                        type: number
+                        description: Present where the instance is available - the regular price of one unit for the instance
+            example:
+              title: Holiday flat
+              blockPeriods:
+                - blockPeriodId: week
+                  label: Saturday to Saturday
+                  timeBegin: 1798894800000
+                  timeEnd: 1799481600000
+                  available: true
+                  priceEur: 420
+                - blockPeriodId: week
+                  label: Saturday to Saturday
+                  timeBegin: 1799499600000
+                  timeEnd: 1800086400000
+                  available: false
+                  reason: availability
+      "400":
+        description: |
+          `not_block_period_bookable`: the bookable is not booked in block
+          periods; `invalid_date_range`: a date that cannot be read, or an
+          end not after the start; `date_range_too_large`: more than 62 days
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+            example:
+              error: Date range exceeds maximum limit
+              code: date_range_too_large
+      "404":
+        description: "`bookable_not_found` or `tenant_not_found`"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+      "500":
+        description: The block periods could not be calculated
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableAvailabilityError"
+
+/api/{tenant}/bookables/{id}/occupancy:
+  get:
+    tags:
+      - Bookables
+    summary: Occupancy of one bookable in one period
+    description: |
+      Public (`bookable.readPublic`): runs the checks of the checkout for
+      one unit of the bookable in the period and answers whether it is
+      available, with the capacity numbers of the availability check. A
+      refusal carries `failedCheck` with the numbers of the first check
+      that refused, without the parent or child that refused - it may be
+      one the request cannot reach - and names some checks as `reason`.
+      Where the checks could not run, the answer is `isAvailable: false`
+      with `title: null` and no `reason`.
+
+      `POST /api/{tenant}/bookables/occupancy` asks the same of many
+      bookables and adds the price.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - name: timeBegin
+        in: query
+        required: false
+        description: Begin of the period, epoch milliseconds; needed for a bookable bound to a schedule
+        schema:
+          type: number
+      - name: timeEnd
+        in: query
+        required: false
+        description: End of the period, epoch milliseconds
+        schema:
+          type: number
+      - name: ignoreRelatedEntities
+        in: query
+        required: false
+        description: "`true`: check the capacity of the bookable alone, none of the other checks"
+        schema:
+          type: boolean
+    responses:
+      "200":
+        description: The occupancy
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableOccupancy"
+            examples:
+              available:
+                summary: Available
+                value:
+                  bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                  title: Meeting room 1
+                  isAvailable: true
+                  totalCapacity: 1
+                  booked: 0
+                  remaining: 1
+              refused:
+                summary: Booked out
+                value:
+                  bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                  title: Meeting room 1
+                  isAvailable: false
+                  totalCapacity: 1
+                  booked: 1
+                  remaining: 0
+                  reason: availability
+                  failedCheck:
+                    totalCapacity: 1
+                    booked: 1
+                    remaining: 0
+                    reason: availability
+      "404":
+        description: |
+          No bookable with this id within the reach of the request (plain
+          text), or `tenant_not_found` (JSON)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "500":
+        description: The occupancy could not be read (plain text)
+
+/api/{tenant}/bookables/{id}/prices:
+  get:
+    tags:
+      - Bookables
+    summary: The price categories of a bookable
+    description: |
+      Public (`bookable.prices`): the price categories of a bookable the
+      public reaches by its direct link, for staff with
+      `manageBookables.readAny` of every bookable of the tenant. A
+      bookable priced by an external provider answers the categories of
+      that provider instead of its own.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+    responses:
+      "200":
+        description: The price categories
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/BookablePriceCategory"
+            example:
+              - priceEur: 12.5
+                interval:
+                  start: null
+                  end: null
+                fixedPrice: false
+                holidays: []
+                weekdays: []
+      "404":
+        description: |
+          No bookable with this id within the reach of the request (plain
+          text), or `tenant_not_found` (JSON)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "500":
+        description: The price categories could not be read (plain text)
+
+/api/{tenant}/bookables/_template:
+  get:
+    tags:
+      - Bookables
+    summary: An empty bookable to start a new one from
+    description: |
+      A bookable with the default of every field, nothing stored
+      (`manageBookables.create`). `customFields` carries the custom fields
+      of the instance and the tenant, each without a value.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    responses:
+      "200":
+        description: The template
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Bookable"
+      "401":
+        description: Not authenticated
+      "403":
+        description: Missing permission to create bookables
+      "500":
+        description: The template could not be built (plain text)
+
+/api/{tenant}/bookables/{id}:
+  get:
+    tags:
+      - Bookables
+    summary: One bookable, for the administration
+    description: |
+      The bookable within the reach of the request (`bookable.read`), as
+      stored, with its review and `lockerDetails`.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+      - $ref: "#/components/parameters/BookablePopulateQuery"
+    responses:
+      "200":
+        description: The bookable
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/Bookable"
+      "401":
+        description: Not authenticated
+      "403":
+        description: Missing permission to read bookables
+      "404":
+        description: No bookable with this id within the reach of the request (plain text)
+      "500":
+        description: The bookable could not be read (plain text)
+  delete:
+    tags:
+      - Bookables
+    summary: Delete a bookable
+    description: |
+      Removes the bookable within the reach of the request
+      (`bookable.delete`: `manageBookables.deleteAny`, or
+      `manageBookables.deleteOwn` for the caller's own) and takes it out of
+      `checkoutBookableIds` of the tenant's other bookables. Its bookings
+      stay.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/BookableIdParam"
+    responses:
+      "200":
+        description: Removed (plain text `OK`)
+      "401":
+        description: Not authenticated
+      "403":
+        description: Missing permission to delete bookables
+      "404":
+        description: No bookable with this id within the reach of the request (plain text)
+      "500":
+        description: The bookable could not be removed (plain text)
+
+/api/{tenant}/bookables/_meta/tags:
+  get:
+    tags:
+      - Bookables
+    summary: The tags in use
+    description: |
+      Public (`bookable.meta`): each tag of the bookables in the public's
+      list once, for staff with `manageBookables.readAny` of every
+      bookable of the tenant.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    responses:
+      "200":
+        description: The tags
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+            example:
+              - meeting
+              - outdoor
+      "404":
+        description: "`tenant_not_found`: the tenant has no public projection and the request reads as the public"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "500":
+        description: The tags could not be read (plain text)
+
+/api/{tenant}/bookables/_meta/flags:
+  get:
+    tags:
+      - Bookables
+    summary: The flags in use
+    description: |
+      Public (`bookable.meta`): each flag of the bookables within the
+      reach once, as `GET /api/{tenant}/bookables/_meta/tags` answers the
+      tags.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    responses:
+      "200":
+        description: The flags
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: string
+            example:
+              - barrier-free
+      "404":
+        description: "`tenant_not_found`: the tenant has no public projection and the request reads as the public"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/BookableApiError"
+      "500":
+        description: The flags could not be read (plain text)
+
+/api/{tenant}/bookables/count/check:
+  get:
+    tags:
+      - Bookables
+    summary: Whether the tenant may publish another bookable
+    description: |
+      Public (`bookable.meta`). `true` while the tenant holds fewer public
+      bookables - those that wish to be published, `isPublic` or
+      `isListedInCatalog` - than the instance allows (`MAX_BOOKABLES`), or
+      the instance names no limit; `false` at the limit. The answer is the
+      same for everyone who asks.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    responses:
+      "200":
+        description: Whether another public bookable fits
+        content:
+          application/json:
+            schema:
+              type: boolean
+            example: true
+      "500":
+        description: The bookables could not be counted (plain text)
+
+components:
+  parameters:
+    BookableIdParam:
+      name: id
+      in: path
+      required: true
+      description: Bookable identifier
+      schema:
+        type: string
+    BookablePopulateQuery:
+      name: populate
+      in: query
+      required: false
+      description: |
+        `true`: each bookable carries `_populated` with its event and its
+        related bookables. On the public routes both are what the request
+        reaches, in the public form.
+      schema:
+        type: boolean
+    BookableAmountQuery:
+      name: amount
+      in: query
+      required: false
+      description: The units asked for
+      schema:
+        type: integer
+        default: 1
+    BookableStartDateQuery:
+      name: startDate
+      in: query
+      required: false
+      description: First day of the range, a date JavaScript's `Date` reads; today when left out
+      schema:
+        type: string
+        example: "2027-01-04"
+    BookableEndDateQuery:
+      name: endDate
+      in: query
+      required: false
+      description: Last day of the range; seven days after the start when left out
+      schema:
+        type: string
+        example: "2027-01-10"
+
+  schemas:
+    BookableApiError:
+      type: object
+      description: The body of the central error handler.
+      properties:
+        error:
+          type: string
+          example: NotFoundError
+        code:
+          type: string
+          example: tenant_not_found
+        statusCode:
+          type: integer
+          example: 404
+        params:
+          type: object
+          additionalProperties: true
+
+    BookableAvailabilityError:
+      type: object
+      description: The error body of the availability and block period routes.
+      properties:
+        error:
+          type: string
+          description: The failure in words
+        code:
+          type: string
+          description: The code of the failure; missing on a `500`
+
+    BookableAnonymizedBooking:
+      type: object
+      description: A booking as the public sees it in the list of a bookable.
+      properties:
+        id:
+          type: string
+        tenantId:
+          type: string
+        bookableId:
+          type: string
+        timeBegin:
+          type: number
+          description: Epoch milliseconds
+        timeEnd:
+          type: number
+          description: Epoch milliseconds
+
+    BookableOpeningHours:
+      type: object
+      description: One window of opening hours.
+      properties:
+        weekdays:
+          type: array
+          description: "`0` Sunday to `6` Saturday"
+          items:
+            type: integer
+        startTime:
+          type: string
+          example: "08:00"
+        endTime:
+          type: string
+          example: "18:00"
+      additionalProperties: true
+
+    BookableSpecialOpeningHours:
+      type: object
+      description: The opening hours of one date; equal start and end close the day.
+      properties:
+        date:
+          type: string
+        startTime:
+          type: string
+        endTime:
+          type: string
+      additionalProperties: true
+
+    BookableAvailability:
+      type: object
+      properties:
+        title:
+          type: string
+          description: The title of the bookable
+        availability:
+          type: array
+          items:
+            type: object
+            properties:
+              timeBegin:
+                type: number
+                description: Epoch milliseconds
+              timeEnd:
+                type: number
+                description: Epoch milliseconds
+              available:
+                type: boolean
+
+    BookableOccupancy:
+      type: object
+      properties:
+        bookableId:
+          type: string
+        title:
+          type: string
+          nullable: true
+        isAvailable:
+          type: boolean
+        totalCapacity:
+          type: number
+          nullable: true
+        booked:
+          type: number
+          nullable: true
+        remaining:
+          type: number
+          nullable: true
+        reason:
+          type: string
+          description: |
+            The type of the check that refused the period, for the checks
+            listed; a refusal by any other check (the opening hours, say)
+            carries no `reason`.
+          enum:
+            - availability
+            - parent-availability
+            - child-bookings
+            - event-seats
+            - event-date
+            - time-relation
+            - booking-duration
+        failedCheck:
+          type: object
+          description: The numbers of the check that refused, where it has some
+          properties:
+            eventId:
+              type: string
+              nullable: true
+            totalCapacity:
+              type: number
+              nullable: true
+            booked:
+              type: number
+              nullable: true
+            remaining:
+              type: number
+              nullable: true
+            reason:
+              type: string
+              nullable: true
+
+    BookablePriceCategory:
+      type: object
+      required:
+        - priceEur
+      properties:
+        priceEur:
+          type: number
+          description: The price of one unit, per unit of `priceType`
+        interval:
+          type: object
+          description: |
+            The range the category applies to: of the booking's duration in
+            hours (`per-hour`) or days (`per-day`), of the amount for
+            `per-item` and `per-square-meter`. `null` leaves the side open.
+          properties:
+            start:
+              type: number
+              nullable: true
+            end:
+              type: number
+              nullable: true
+        fixedPrice:
+          type: boolean
+          description: A flat rate - charged once per booking, whatever its duration
+        holidays:
+          type: array
+          description: The holidays the category applies to, each named by `name`, `countryCode` and `stateCode`
+          items:
+            type: object
+            additionalProperties: true
+        weekdays:
+          type: array
+          description: The weekdays the category applies to, `0` Sunday to `6` Saturday
+          items:
+            type: integer
+      additionalProperties: true
+
+    BookableAttachment:
+      type: object
+      required:
+        - id
+        - title
+        - type
+      properties:
+        id:
+          type: string
+        title:
+          type: string
+        caption:
+          type: string
+        type:
+          type: string
+        reference:
+          $ref: "#/components/schemas/MediaReference"
+        url:
+          type: string
+          description: The address the file is served under; on a write the legacy raw address
+        show:
+          type: boolean
+        required:
+          type: boolean
+        mailAttach:
+          type: boolean
+
+    BookableLockerDetails:
+      type: object
+      description: |
+        Derived from the locker systems among the access points of the
+        bookable; never written.
+      properties:
+        active:
+          type: boolean
+        units:
+          type: array
+          items:
+            type: object
+            properties:
+              id:
+                type: string
+              lockerSystem:
+                type: string
+              locationId:
+                type: string
+              amount:
+                type: number
+
+    BookableFields:
+      type: object
+      description: The fields a bookable is written with and read back as.
+      properties:
+        type:
+          type: string
+          enum:
+            - event-location
+            - room
+            - resource
+            - ticket
+        title:
+          type: string
+        description:
+          type: string
+        isPublic:
+          type: boolean
+          description: The bookable asks to be listed on websites
+        isListedInCatalog:
+          type: boolean
+          description: |
+            The bookable asks to be listed in the catalog of the storefront.
+            Left out, a create takes it from `isPublic` and an update keeps
+            the stored switch
+        sortPriority:
+          type: integer
+          minimum: 0
+          maximum: 100
+          default: 50
+          description: |
+            Higher stands further ahead in the lists of the JSON and HTML
+            interfaces (`sort=priority`, their default). Lenient: a number
+            is rounded and held to 0..100, anything else is 50
+        images:
+          type: array
+          description: The image list; position 0 is the cover image
+          items:
+            $ref: "#/components/schemas/MediaReference"
+        flags:
+          type: array
+          items:
+            type: string
+        tags:
+          type: array
+          items:
+            type: string
+        location:
+          type: object
+          description: The location with `coordinates`, `display_address`, `address` and `meta`
+          additionalProperties: true
+        isBookable:
+          type: boolean
+        amount:
+          type: number
+          nullable: true
+          description: The units of the bookable; `null` is unlimited
+        maxAmountPerBooking:
+          type: integer
+          nullable: true
+          minimum: 1
+          description: The units one booking may hold at most, those as a mandatory add-on included; `null` is unlimited
+        minBookingDuration:
+          type: number
+          nullable: true
+        maxBookingDuration:
+          type: number
+          nullable: true
+        autoCommitBooking:
+          type: boolean
+          description: |
+            A booking whose bookables all carry it starts confirmed, or due
+            for payment where it has a price; otherwise it starts as a
+            request
+        bookingNotes:
+          type: string
+        groupBooking:
+          type: object
+          description: Whether the bookable takes series bookings, and the roles that may make them (none named - everyone)
+          properties:
+            enabled:
+              type: boolean
+            permittedRoles:
+              type: array
+              items:
+                type: string
+        isScheduleRelated:
+          type: boolean
+        isTimePeriodRelated:
+          type: boolean
+        timePeriods:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+        isOpeningHoursRelated:
+          type: boolean
+        openingHours:
+          type: array
+          items:
+            $ref: "#/components/schemas/BookableOpeningHours"
+        preparationLeadTimeMinutes:
+          type: number
+          nullable: true
+          minimum: 0
+        serviceHours:
+          type: array
+          items:
+            type: object
+            required:
+              - weekdays
+              - startTime
+              - endTime
+            properties:
+              weekdays:
+                type: array
+                items:
+                  type: integer
+              startTime:
+                type: string
+                description: "`HH:mm`"
+              endTime:
+                type: string
+                description: "`HH:mm`"
+        bufferTimeBeforeMinutes:
+          type: number
+          nullable: true
+          minimum: 0
+        bufferTimeAfterMinutes:
+          type: number
+          nullable: true
+          minimum: 0
+        isSpecialOpeningHoursRelated:
+          type: boolean
+        specialOpeningHours:
+          type: array
+          items:
+            $ref: "#/components/schemas/BookableSpecialOpeningHours"
+        isLongRange:
+          type: boolean
+        longRangeOptions:
+          type: object
+          nullable: true
+          additionalProperties: true
+        isBlockPeriodRelated:
+          type: boolean
+          description: The bookable is booked in block periods; excludes the other booking modes
+        blockPeriods:
+          type: array
+          items:
+            type: object
+            required:
+              - id
+              - label
+              - startWeekday
+              - startTime
+              - endWeekday
+              - endTime
+            properties:
+              id:
+                type: string
+              label:
+                type: string
+              startWeekday:
+                type: integer
+                minimum: 0
+                maximum: 6
+              startTime:
+                type: string
+                description: "`HH:mm`"
+              endWeekday:
+                type: integer
+                minimum: 0
+                maximum: 6
+              endTime:
+                type: string
+                description: "`HH:mm`"
+        priceCategories:
+          type: array
+          items:
+            $ref: "#/components/schemas/BookablePriceCategory"
+        priceType:
+          type: string
+          enum:
+            - per-hour
+            - per-day
+            - per-item
+            - per-square-meter
+          default: per-item
+        priceValueAddedTax:
+          type: number
+          description: The value added tax in percent
+        enableCoupons:
+          type: boolean
+        requiresLogin:
+          type: boolean
+          description: Only a signed-in customer may book
+        permittedRoles:
+          type: array
+          description: The roles that may book; with `permittedUsers` empty too, everyone may
+          items:
+            type: string
+        cancellationPolicy:
+          type: object
+          properties:
+            userCancellable:
+              type: boolean
+            contactHint:
+              type: string
+          additionalProperties: true
+        relatedBookableIds:
+          type: array
+          items:
+            type: string
+        checkoutBookableIds:
+          type: array
+          description: The add-ons offered at the checkout of the bookable
+          items:
+            type: object
+            properties:
+              bookableId:
+                type: string
+              mandatory:
+                type: boolean
+                description: Booked with the bookable, added by the server where it is missing
+              freeAmount:
+                type: boolean
+                default: false
+                description: |
+                  For a mandatory add-on. `false`: its amount follows the
+                  position that requires it, the largest of several.
+                  `true`: it keeps the amount chosen and is added with one
+                  unit where the booking names none
+            additionalProperties: true
+        eventId:
+          type: string
+          description: The event a ticket belongs to
+        attachments:
+          type: array
+          items:
+            $ref: "#/components/schemas/BookableAttachment"
+        accessPointDetails:
+          type: object
+          description: The access points of the bookable and the buffer around a booking in which they open
+          properties:
+            active:
+              type: boolean
+            accessBuffer:
+              type: object
+              properties:
+                before:
+                  type: integer
+                  description: Minutes
+                after:
+                  type: integer
+                  description: Minutes
+            accessPointIds:
+              type: array
+              items:
+                type: string
+          additionalProperties: true
+        requiredFields:
+          type: array
+          items:
+            type: string
+        externalProviders:
+          type: array
+          items:
+            type: object
+            required:
+              - provider
+            properties:
+              active:
+                type: boolean
+              provider:
+                type: string
+              handles:
+                type: array
+                items:
+                  type: string
+                  enum:
+                    - pricing
+                    - availability
+                    - maxAmount
+              config:
+                type: object
+                additionalProperties: true
+        customFieldDefinitions:
+          type: array
+          description: The custom fields of this bookable alone
+          items:
+            type: object
+            additionalProperties: true
+        customFieldValues:
+          type: array
+          items:
+            type: object
+            required:
+              - fieldId
+            properties:
+              fieldId:
+                type: string
+              value:
+                nullable: true
+
+    BookableWrite:
+      allOf:
+        - $ref: "#/components/schemas/BookableFields"
+        - type: object
+          required:
+            - title
+            - type
+          properties:
+            permittedUsers:
+              type: array
+              description: The users that may book
+              items:
+                type: string
+            bookingDiscounts:
+              $ref: "#/components/schemas/BookableBookingDiscounts"
+
+    BookableBookingDiscounts:
+      type: object
+      description: The discounts of users and roles in whole percent, 0 to 100
+      properties:
+        users:
+          type: array
+          items:
+            type: object
+            required:
+              - userId
+            properties:
+              userId:
+                type: string
+              discountPercent:
+                type: integer
+                minimum: 0
+                maximum: 100
+        roles:
+          type: array
+          items:
+            type: object
+            required:
+              - roleId
+            properties:
+              roleId:
+                type: string
+              discountPercent:
+                type: integer
+                minimum: 0
+                maximum: 100
+
+    BookableRead:
+      type: object
+      description: What every answer adds to the fields of a bookable.
+      properties:
+        id:
+          type: string
+        tenantId:
+          type: string
+        imgUrl:
+          type: string
+          description: The address of the cover image, derived from `images`; empty without one
+        customFields:
+          type: array
+          description: |
+            The custom fields of the instance, the tenant and the bookable,
+            each definition with its `value` and `hasValue`
+          items:
+            type: object
+            additionalProperties: true
+        lockerDetails:
+          $ref: "#/components/schemas/BookableLockerDetails"
+        timeCreated:
+          type: number
+          description: Epoch milliseconds
+        timeUpdated:
+          type: number
+          description: Epoch milliseconds
+
+    Bookable:
+      description: A bookable as the administration reads it.
+      allOf:
+        - $ref: "#/components/schemas/BookableFields"
+        - $ref: "#/components/schemas/BookableRead"
+        - type: object
+          properties:
+            review:
+              $ref: "#/components/schemas/OfferReview"
+            ownerUserId:
+              type: string
+              description: The member who owns the bookable
+            permittedUsers:
+              type: array
+              items:
+                type: string
+            bookingDiscounts:
+              $ref: "#/components/schemas/BookableBookingDiscounts"
+            _populated:
+              type: object
+              description: Present with `populate=true`
+              properties:
+                event:
+                  type: object
+                  nullable: true
+                  additionalProperties: true
+                relatedBookables:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+
+    PublicBookable:
+      description: |
+        A bookable as the public routes answer it: without `review`,
+        `ownerUserId`, `permittedUsers` and `bookingDiscounts`, the
+        addresses of `images`, `imgUrl` and `attachments` absolute.
+      allOf:
+        - $ref: "#/components/schemas/BookableFields"
+        - $ref: "#/components/schemas/BookableRead"
+        - type: object
+          properties:
+            _populated:
+              type: object
+              description: Present with `populate=true`
+              properties:
+                event:
+                  type: object
+                  nullable: true
+                  description: The event of the bookable as the request reaches it, without its review and owner
+                  additionalProperties: true
+                relatedBookables:
+                  type: array
+                  description: The related bookables the request reaches, in this form
+                  items:
+                    type: object
+                    additionalProperties: true
+      example:
+        id: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+        tenantId: default
+        type: room
+        title: Meeting room 1
+        description: Room for up to twelve people on the first floor.
+        isPublic: true
+        images:
+          - source: media
+            mediaId: 0b0f4c1e-7d4f-4a52-9a5e-3c1d2e4f5a6b
+            url: https://booking.example.org/api/v2/default/media/0b0f4c1e-7d4f-4a52-9a5e-3c1d2e4f5a6b/file
+        imgUrl: https://booking.example.org/api/v2/default/media/0b0f4c1e-7d4f-4a52-9a5e-3c1d2e4f5a6b/file
+        flags: []
+        tags:
+          - meeting
+        isBookable: true
+        amount: 1
+        maxAmountPerBooking: null
+        autoCommitBooking: false
+        groupBooking:
+          enabled: false
+          permittedRoles: []
+        isScheduleRelated: true
+        isOpeningHoursRelated: true
+        openingHours:
+          - weekdays: [1, 2, 3, 4, 5]
+            startTime: "08:00"
+            endTime: "18:00"
+        priceType: per-hour
+        priceValueAddedTax: 19
+        priceCategories:
+          - priceEur: 12.5
+            interval:
+              start: null
+              end: null
+            fixedPrice: false
+            holidays: []
+            weekdays: []
+        requiresLogin: false
+        permittedRoles: []
+        cancellationPolicy:
+          userCancellable: true
+          contactHint: ""
+        relatedBookableIds: []
+        checkoutBookableIds: []
+        eventId: ""
+        attachments: []
+        requiredFields:
+          - address
+          - zipCode
+          - city
+        lockerDetails:
+          active: false
+          units: []
+        timeCreated: 1796083200000
+        timeUpdated: 1796083200000
