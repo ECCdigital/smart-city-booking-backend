@@ -15,6 +15,9 @@ const MembershipService = require("../../../commons/services/membership/membersh
 const AccessAppLifecycleService = require("../../../commons/services/access/access-app-lifecycle-service");
 const StoredSecretService = require("../../../commons/services/stored-secret-service");
 const {
+  assertWebhookApplications,
+} = require("../../../commons/services/domain-event/webhook-application-validation");
+const {
   validateMailSnippets,
   validateMailSubjects,
 } = require("../../../commons/mail-service/templates/mail-snippet-overrides");
@@ -464,6 +467,7 @@ class TenantController {
 
       // A new tenant has no stored secret a marker could stand for.
       StoredSecretService.restore(null, request.body);
+      assertWebhookApplications(request.body.applications);
 
       // `storeTenant` routes an unknown id here too: both creation paths
       // share the one contract of the creation service.
@@ -666,6 +670,10 @@ class TenantController {
       // it stays, for its own server and account only.
       StoredSecretService.markOmitted(tenant, request.body);
       StoredSecretService.restore(previousTenant, tenant);
+      // Checked is what the request brings, with the secrets it stands for.
+      if (Object.prototype.hasOwnProperty.call(request.body, "applications")) {
+        assertWebhookApplications(tenant.applications);
+      }
 
       const updatedTenant = await TenantManager.storeTenant(tenant);
       logger.info({ tenantId: tenant.id }, "Tenant updated");
