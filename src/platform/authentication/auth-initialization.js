@@ -84,7 +84,6 @@ passport.use(
 
         done(null, user);
       } catch (error) {
-        // The request line names it, once.
         failRequestWith(request.res, error);
         done({ message: "Authentication failed", status: 500 }, false);
       }

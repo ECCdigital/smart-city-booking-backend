@@ -68,7 +68,6 @@ class PaymentController {
       `Create payment request received for tenant ${tenantId}, bookingIds ${bookingIds}, aggregated ${aggregated}`,
     );
 
-    // One line `payment.start` per booking of this start.
     let bookings = null;
     let groupBookingId = null;
     const logStart = (outcome) =>

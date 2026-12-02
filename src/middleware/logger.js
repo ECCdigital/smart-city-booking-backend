@@ -364,7 +364,6 @@ function logRequestLine(req, res) {
     };
     const err = requestErrors.get(res);
     if (status >= 500) {
-      // `err` becomes err_code, err_message and err_stack.
       line.err = err ?? { code: INTERNAL_ERROR, message: "" };
       requestLineLogger.error(line, `${req.method} ${httpRoute} ${status}`);
       return;
