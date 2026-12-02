@@ -693,20 +693,78 @@ async function generateGroupBookingReference(
  * admitted; where that fails, the members go again. A booking the staff
  * makes asks for none.
  *
- * @param {{ tenantId: string, user?: Object, contactData: Object, bookingAttempts: Object[], paymentProvider: string, simulate: boolean, policy?: string, customerUploadFiles?: Array<{key: string, file: Object}>, customerUploadTargets?: Object }} params
+ * One line `checkout.complete` stands for the checkout (`checkout-log.js`):
+ * `ok` for every member, or the refusal, a refused window with its index
+ * among `bookingAttempts`.
+ *
+ * @param {{ tenantId: string, user?: Object, contactData: Object, bookingAttempts: Object[], paymentProvider: string, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{key: string, file: Object}>, customerUploadTargets?: Object }} params
  * @returns {Promise<GroupBooking>} The group with its members as stored after the admission; under `simulate` the group it would book, unstored, with the computed members
  */
-async function createGroupBooking({
-  tenantId,
-  user,
-  contactData,
-  bookingAttempts,
-  paymentProvider,
-  simulate,
-  policy = CheckoutPolicy.SELF_SERVICE,
-  customerUploadFiles = [],
-  customerUploadTargets = {},
-}) {
+async function createGroupBooking(params) {
+  const {
+    tenantId,
+    user,
+    contactData,
+    bookingAttempts,
+    simulate,
+    policy = CheckoutPolicy.SELF_SERVICE,
+    checkoutId = uuidV4(),
+  } = params;
+  const checkout = {
+    tenantId,
+    checkoutId,
+    simulate: Boolean(simulate),
+    bookableId: Array.isArray(bookingAttempts)
+      ? bookingAttempts[0]?.bookableItems?.[0]?.bookableId
+      : undefined,
+    ...checkoutPersonOf({ user, mail: contactData?.mail, policy }),
+  };
+
+  let group;
+  try {
+    group = await bookGroup({ ...params, policy }, checkout);
+  } catch (err) {
+    logCheckoutRefused(checkout, err);
+    throw err;
+  }
+
+  // What fails after the admission is no refusal of the checkout.
+  logCheckoutCompleted(
+    checkout,
+    group.bookings,
+    simulate ? undefined : group.groupBooking.id,
+  );
+
+  if (simulate) {
+    return group.groupBooking;
+  }
+  return await GroupBookingManager.getGroupBooking(
+    tenantId,
+    group.groupBooking.id,
+    true,
+    DOMAIN,
+  );
+}
+
+/**
+ * The group checkout up to the admission: answers the group and its
+ * members, the group stored and admitted - under `simulate` unstored, with
+ * the computed members. A refused window is logged with its index here.
+ */
+async function bookGroup(
+  {
+    tenantId,
+    user,
+    contactData,
+    bookingAttempts,
+    paymentProvider,
+    simulate,
+    policy,
+    customerUploadFiles = [],
+    customerUploadTargets = {},
+  },
+  checkout,
+) {
   if (!Array.isArray(bookingAttempts) || bookingAttempts.length === 0) {
     throw new BadRequestError("missing_booking_attempts");
   }
@@ -753,7 +811,7 @@ async function createGroupBooking({
         )
       : [];
 
-  const checkoutId = uuidV4();
+  const { checkoutId } = checkout;
   logger.info(
     `${tenantId}, cid ${checkoutId} -- multiple checkout request by user ${user?.id}, simulate=${simulate}`,
   );
@@ -773,13 +831,22 @@ async function createGroupBooking({
     bookingAttempt.paymentProvider = paymentProvider;
     bookingAttempt.comment = contactData.comment || "";
 
-    const booking = await createBooking({
-      tenantId,
-      user,
-      bookingAttempt,
-      simulate,
-      policy,
-    });
+    let booking;
+    try {
+      booking = await createBooking({
+        tenantId,
+        user,
+        bookingAttempt,
+        simulate,
+        policy,
+      });
+    } catch (err) {
+      logCheckoutRefused(
+        { ...checkout, attemptIndex: bookingAttempts.indexOf(bookingAttempt) },
+        err,
+      );
+      throw err;
+    }
 
     allBookings.push(booking);
     bookingOfAttempt.set(bookingAttempt, booking);
@@ -841,7 +908,7 @@ async function createGroupBooking({
   // answers the group it would book, with the members it computed.
   if (simulate) {
     groupBooking.bookings = allBookings;
-    return groupBooking;
+    return { groupBooking, bookings: allBookings };
   }
 
   try {
@@ -869,12 +936,7 @@ async function createGroupBooking({
     throw causeOf(err);
   }
 
-  return await GroupBookingManager.getGroupBooking(
-    tenantId,
-    uniqueId,
-    true,
-    DOMAIN,
-  );
+  return { groupBooking, bookings: allBookings };
 }
 
 /**

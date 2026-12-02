@@ -264,6 +264,15 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
+    const validation = {
+      tenantId,
+      checkoutId,
+      bookableId: Array.isArray(rawBookableItems)
+        ? rawBookableItems[0]?.bookableId
+        : undefined,
+      ...checkoutPersonOf({ user }),
+    };
+
     const resolved = await CheckoutControllerV2._resolveGroupCheckoutRequest({
       scope: scopeOf(req),
       tenantId,
@@ -273,6 +282,7 @@ class CheckoutControllerV2 {
     });
 
     if (resolved.error) {
+      logCheckoutValidate(validation, resolved.error.reason);
       return res.status(200).json({
         success: false,
         checkoutId,
@@ -316,16 +326,9 @@ class CheckoutControllerV2 {
             };
           } catch (checkErr) {
             const normalized = normalizeCheckError(checkErr);
-            logger.info(
-              {
-                tenantId,
-                userId: user?.id,
-                attemptIndex: index,
-                reason: normalized.reason,
-                checkType: normalized.checkType,
-                debugMessage: normalized.debugMessage,
-              },
-              "validateGroup: attempt failed",
+            logCheckoutValidate(
+              { ...validation, attemptIndex: index },
+              checkErr,
             );
             return {
               ...base,
@@ -345,16 +348,6 @@ class CheckoutControllerV2 {
         ? CheckoutControllerV2._sumAttemptTotals(attempts)
         : null;
 
-      logger.info(
-        {
-          tenantId,
-          userId: user?.id,
-          attemptCount: attempts.length,
-          allValid,
-        },
-        "validateGroup: done",
-      );
-
       return res.status(200).json({
         success: true,
         checkoutId,
@@ -366,10 +359,7 @@ class CheckoutControllerV2 {
         },
       });
     } catch (err) {
-      logger.error(
-        { err, tenantId, userId: user?.id },
-        "validateGroup: unexpected error",
-      );
+      logCheckoutValidate(validation, err);
 
       return res.status(200).json({
         success: false,
@@ -385,29 +375,48 @@ class CheckoutControllerV2 {
   }
 
   static async groupCheckout(req, res) {
-    try {
-      const tenantId = req.params.tenant;
-      const user = req.user;
-      const simulate = req.query.simulate === "true";
+    const tenantId = req.params.tenant;
+    const user = req.user;
+    const simulate = req.query.simulate === "true";
 
-      const {
-        bookableItems: rawBookableItems,
-        bookingAttempts: rawBookingAttempts,
-        bookWithoutDiscount,
-        paymentProvider,
-        customFieldValues,
-        couponCode,
-        name,
-        mail,
-        phone,
-        company,
-        isBusiness,
-        street,
-        zipCode,
-        location,
-        comment,
-        customerUploadTargets,
-      } = req.body;
+    const {
+      checkoutId: requestCheckoutId,
+      bookableItems: rawBookableItems,
+      bookingAttempts: rawBookingAttempts,
+      bookWithoutDiscount,
+      paymentProvider,
+      customFieldValues,
+      couponCode,
+      name,
+      mail,
+      phone,
+      company,
+      isBusiness,
+      street,
+      zipCode,
+      location,
+      comment,
+      customerUploadTargets,
+    } = req.body;
+
+    const checkout = {
+      tenantId,
+      simulate,
+      checkoutId: requestCheckoutId,
+      bookableId: Array.isArray(rawBookableItems)
+        ? rawBookableItems[0]?.bookableId
+        : undefined,
+      ...checkoutPersonOf({ user, mail }),
+    };
+
+    let groupBooking;
+    try {
+      const { checkoutId } = await resolveCheckoutId(
+        requestCheckoutId,
+        user?.id,
+        tenantId,
+      );
+      checkout.checkoutId = checkoutId;
 
       const resolved = await CheckoutControllerV2._resolveGroupCheckoutRequest({
         scope: scopeOf(req),
@@ -449,13 +458,14 @@ class CheckoutControllerV2 {
         comment,
       };
 
-      const groupBooking = await BookingCheckout.createGroupBooking({
+      groupBooking = await BookingCheckout.createGroupBooking({
         tenantId,
         user,
         contactData,
         bookingAttempts,
         paymentProvider,
         simulate,
+        checkoutId,
         // A multipart checkout's files, each for the bookings and fields
         // its key names.
         customerUploadFiles: (req.customerUploadFiles ?? []).map(
@@ -463,14 +473,24 @@ class CheckoutControllerV2 {
         ),
         customerUploadTargets: customerUploadTargets ?? {},
       });
+    } catch (err) {
+      // The checkout wrote its line; what failed before it, writes it here.
+      logCheckoutRefused(checkout, err);
+      return CheckoutControllerV2._respondWithError(res, err, {
+        loginRefusalAs401: true,
+      });
+    }
 
-      if (simulate || !CheckoutControllerV2._needsGroupPayment(groupBooking)) {
-        return res.status(200).json({
-          success: true,
-          data: { groupBooking, payment: null },
-        });
-      }
+    if (simulate || !CheckoutControllerV2._needsGroupPayment(groupBooking)) {
+      return res.status(200).json({
+        success: true,
+        data: { groupBooking, payment: null },
+      });
+    }
 
+    // A payment that cannot start is `payment.start` `failed`; the
+    // checkout went through.
+    try {
       const payment = await CheckoutControllerV2._initiateGroupPayment({
         tenantId,
         groupBooking,
@@ -482,14 +502,7 @@ class CheckoutControllerV2 {
         data: { groupBooking, payment },
       });
     } catch (err) {
-      return CheckoutControllerV2._respondWithError(res, err, {
-        logMessage: "groupCheckout: failed",
-        context: {
-          tenantId: req.params.tenant,
-          userId: req.user?.id,
-        },
-        loginRefusalAs401: true,
-      });
+      return CheckoutControllerV2._respondWithError(res, err);
     }
   }
 

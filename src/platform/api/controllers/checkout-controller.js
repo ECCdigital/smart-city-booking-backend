@@ -21,6 +21,7 @@ const {
 } = require("../../../commons/services/checkout/checkout-reasons");
 const {
   checkoutPersonOf,
+  logCheckoutRefused,
   logCheckoutValidate,
 } = require("../../../commons/services/checkout/checkout-log");
 const logger = createComponentLogger("checkout-controller.js");
@@ -184,14 +185,41 @@ class CheckoutController {
     const bookingAttempts = Array.isArray(req.body.bookingAttempts)
       ? req.body.bookingAttempts
       : [];
+    const lead = bookingAttempts[0];
+    const bookableItem = lead?.bookableItems?.[0]?.bookable;
+
+    const { checkoutId } = await resolveCheckoutId(
+      req.body.checkoutId,
+      user?.id,
+      tenantId,
+    );
+    const checkout = {
+      tenantId,
+      checkoutId,
+      simulate,
+      bookableId: bookableItem?.id,
+      ...checkoutPersonOf({ user, mail: req.body.contactData?.mail }),
+    };
+    /** A refusal before the checkout, logged as the checkout would. */
+    const refuse = (status, text, reasonOrErr) => {
+      logCheckoutRefused(checkout, reasonOrErr);
+      return res.status(status).send(text);
+    };
+
     if (bookingAttempts.length === 0) {
-      return res.status(400).send("bookingAttempts missing or empty");
+      return refuse(
+        400,
+        "bookingAttempts missing or empty",
+        CHECKOUT_REASONS.BOOKING_ATTEMPTS_MISSING,
+      );
     }
 
-    const lead = bookingAttempts[0];
-    const bookableItem = lead.bookableItems?.[0]?.bookable;
     if (!bookableItem?.id) {
-      return res.status(400).send("Invalid bookableItems");
+      return refuse(
+        400,
+        "Invalid bookableItems",
+        CHECKOUT_REASONS.INVALID_BOOKABLE_ITEMS,
+      );
     }
 
     let bookable;
@@ -202,23 +230,27 @@ class CheckoutController {
         scopeOf(req),
       );
     } catch (err) {
-      logger.error(
-        `Error while loading ${bookableItem.id} for tenant ${tenantId}:`,
-        err,
+      return refuse(
+        404,
+        "Bookable not found",
+        err instanceof BaseError && err.statusCode === 404
+          ? CHECKOUT_REASONS.BOOKABLE_NOT_FOUND
+          : err,
       );
-      return res.status(404).send("Bookable not found");
     }
 
     const gb = bookable.groupBooking;
     if (!gb?.enabled) {
-      return res
-        .status(403)
-        .send("Group booking not enabled for this bookable");
+      return refuse(
+        403,
+        "Group booking not enabled for this bookable",
+        CHECKOUT_REASONS.GROUP_BOOKING_DISABLED,
+      );
     }
 
     const permitted = Array.isArray(gb.permittedRoles) ? gb.permittedRoles : [];
     if (permitted.length > 0 && !user) {
-      return res.status(401).send("Unauthorized");
+      return refuse(401, "Unauthorized", CHECKOUT_REASONS.UNAUTHORIZED);
     }
 
     let userRoles = [];
@@ -231,19 +263,16 @@ class CheckoutController {
           );
         userRoles = membership ? membership.roles : [];
       } catch (err) {
-        logger.error(
-          `Error while loading user roles for tenant ${tenantId}:`,
-          err,
-        );
-        return res.status(500).send("Error while loading user roles");
+        return refuse(500, "Error while loading user roles", err);
       }
     }
 
     if (!GroupBookingPermissions.isAllowed(bookable, user, userRoles)) {
-      logger.error(
-        `User ${user?.id} not allowed to create group booking for bookable ${bookableItem.id}`,
+      return refuse(
+        403,
+        "User not allowed to create group booking",
+        CHECKOUT_REASONS.GROUP_BOOKING_ROLE_REQUIRED,
       );
-      return res.status(403).send("User not allowed to create group booking");
     }
 
     try {
@@ -254,6 +283,7 @@ class CheckoutController {
         bookingAttempts,
         paymentProvider: req.body.paymentProvider,
         simulate,
+        checkoutId,
         // A multipart checkout's files, each for the bookings and fields
         // its key names.
         customerUploadFiles: (req.customerUploadFiles ?? []).map(
@@ -263,10 +293,7 @@ class CheckoutController {
       });
       return res.status(200).json(groupBooking);
     } catch (err) {
-      logger.error(
-        `Error while creating group booking for tenant ${tenantId}:`,
-        err,
-      );
+      // The checkout wrote its line.
       return res.status(statusOf(err)).send(bodyOf(err));
     }
   }

@@ -20,6 +20,8 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+
+const HOUR = 60 * 60 * 1000;
 const { captureLogLines } = require("./helpers/log-lines");
 const { personHash } = require("../src/middleware/log-hash");
 
@@ -231,6 +233,110 @@ describe("checkout events in the log", function () {
       };
       expect(lines.map(gist)).to.deep.equal([expected, expected]);
       expect(log.lines.filter((line) => line.level >= 50)).to.deep.equal([]);
+    });
+  });
+
+  describe("a group", function () {
+    // The first window fits, the second is three hours long.
+    const attempts = [
+      { timeBegin: TIME_BEGIN, timeEnd: TIME_BEGIN + HOUR },
+      { timeBegin: TIME_BEGIN + DAY, timeEnd: TIME_BEGIN + DAY + 3 * HOUR },
+    ];
+
+    it("validate-group: one rejected line for the refused window, with its index", async function () {
+      const res = await post(`/api/v2/${TENANT}/checkout/validate-group`, {
+        checkoutId: "cid-5",
+        bookableItems: [{ bookableId: "short-room", amount: 1 }],
+        bookingAttempts: attempts,
+      });
+      expect(res.body.data.allValid).to.equal(false);
+
+      expect(linesOf("checkout.validate").map(gist)).to.deep.equal([
+        {
+          log_event: "checkout.validate",
+          level: 30,
+          tenant_id: TENANT,
+          result: "rejected",
+          reason: "checkout.duration_too_long",
+          bookable_id: "short-room",
+          checkout_id: "cid-5",
+          attempt_index: 1,
+        },
+      ]);
+    });
+
+    it("a group checkout with a refused window: one rejected line with its index, v1 and v2", async function () {
+      const v2 = await post(`/api/v2/${TENANT}/checkout/group`, {
+        checkoutId: "cid-6",
+        bookableItems: [{ bookableId: "short-room", amount: 1 }],
+        bookingAttempts: attempts,
+        name: "Erika Muster",
+        mail: CUSTOMER,
+        paymentProvider: "giroCockpit",
+      });
+      expect(v2.body.error.reason).to.equal("checkout.duration_too_long");
+
+      const v1 = await post(`/api/${TENANT}/checkout/group`, {
+        checkoutId: "cid-6",
+        bookingAttempts: attempts.map((attempt) => ({
+          ...attempt,
+          bookableItems: [
+            {
+              bookableId: "short-room",
+              amount: 1,
+              bookable: { id: "short-room" },
+            },
+          ],
+        })),
+        contactData: { name: "Erika Muster", mail: CUSTOMER },
+        paymentProvider: "giroCockpit",
+      });
+      expect(v1.status).to.equal(409);
+
+      const expected = {
+        log_event: "checkout.complete",
+        level: 30,
+        tenant_id: TENANT,
+        result: "rejected",
+        reason: "checkout.duration_too_long",
+        bookable_id: "short-room",
+        checkout_id: "cid-6",
+        user_hash: personHash(CUSTOMER),
+        attempt_index: 1,
+        simulate: false,
+      };
+      expect(linesOf("checkout.complete").map(gist)).to.deep.equal([
+        expected,
+        expected,
+      ]);
+    });
+
+    it("a group checkout that goes through: one ok line per member with booking and group", async function () {
+      const res = await post(`/api/v2/${TENANT}/checkout/group`, {
+        checkoutId: "cid-7",
+        bookableItems: [{ bookableId: "room", amount: 1 }],
+        bookingAttempts: attempts,
+        name: "Erika Muster",
+        mail: CUSTOMER,
+        paymentProvider: "giroCockpit",
+      });
+      expect(res.body.success).to.equal(true);
+      const group = res.body.data.groupBooking;
+
+      const lines = linesOf("checkout.complete");
+      expect(lines).to.have.length(2);
+      expect(lines.map((line) => line.booking_id)).to.have.members(
+        group.bookingIds,
+      );
+      for (const line of lines) {
+        expect(line).to.include({
+          result: "ok",
+          group_id: group.id,
+          checkout_id: "cid-7",
+          bookable_id: "room",
+          simulate: false,
+        });
+      }
     });
   });
 });
