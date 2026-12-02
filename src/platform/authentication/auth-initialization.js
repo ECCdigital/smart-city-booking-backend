@@ -3,7 +3,7 @@ const { failRequestWith } = require("../../middleware/logger");
 const passwordHash = require("password-hash");
 const UserManager = require("../../commons/data-managers/user-manager");
 const LocalStrategy = require("passport-local").Strategy;
-const { logSignin } = require("./signin-log");
+const { SIGNIN_RESULT, logSignin } = require("./signin-log");
 
 /**
  * The one refusal of an unknown account, a wrong password and an account
@@ -45,7 +45,7 @@ function credentialsRefusal(user) {
 function refuseSignin(reason, user, id) {
   logSignin({
     method: "password",
-    result: "rejected",
+    result: SIGNIN_RESULT.REJECTED,
     reason,
     address: user?.id ?? id,
   });

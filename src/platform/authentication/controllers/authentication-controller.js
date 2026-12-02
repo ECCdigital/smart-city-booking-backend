@@ -7,7 +7,7 @@ const {
 } = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 const { logTokenRefusal } = require("../../../middleware/auth-middleware");
-const { logSignin } = require("../signin-log");
+const { SIGNIN_RESULT, logSignin } = require("../signin-log");
 const SsoService = require("../../../commons/services/sso/sso-service");
 const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
@@ -122,7 +122,11 @@ function cardRefusal(error) {
  */
 function logSigninFailure(method, error, refusalOf, response) {
   if (typeof error?.status === "number" && error.status < 500) {
-    logSignin({ method, result: "rejected", reason: refusalOf(error) });
+    logSignin({
+      method,
+      result: SIGNIN_RESULT.REJECTED,
+      reason: refusalOf(error),
+    });
   } else {
     failRequestWith(response, error);
   }
@@ -151,7 +155,11 @@ class AuthenticationController {
         context,
       );
 
-      logSignin({ method: "password", result: "ok", address: user.id });
+      logSignin({
+        method: "password",
+        result: SIGNIN_RESULT.OK,
+        address: user.id,
+      });
       response.status(200).json({
         user: requestedUser,
         permissions,
@@ -177,7 +185,7 @@ class AuthenticationController {
 
       const user = await SsoService.handleLogin(token);
 
-      logSignin({ method: "sso", result: "ok", address: user.id });
+      logSignin({ method: "sso", result: SIGNIN_RESULT.OK, address: user.id });
 
       response.status(200).json({
         success: true,
@@ -694,7 +702,7 @@ class AuthenticationController {
       const accessToken = await JwtHelper.generateToken(user, context);
       const refreshToken = await JwtHelper.generateRefreshToken(user, context);
 
-      logSignin({ method: "card", result: "ok", address: user.id });
+      logSignin({ method: "card", result: SIGNIN_RESULT.OK, address: user.id });
 
       return response.status(200).json({
         requiresRegistration: false,
