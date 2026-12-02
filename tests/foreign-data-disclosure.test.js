@@ -3,8 +3,9 @@
  * 8, 9 and 10 of the release check 4.3 in ECCdigital/tickets#138):
  *
  *   - the public bookables carry neither the mail address of the member
- *     who created them (`ownerUserId`) nor the permitted persons
- *     (`permittedUsers`) nor the discounts per person (`bookingDiscounts`);
+ *     who created them (`ownerUserId`) nor the user assigned to them
+ *     (`assignedUserId`) nor the permitted persons (`permittedUsers`) nor
+ *     the discounts per person (`bookingDiscounts`);
  *     the permitted roles and `requiresLogin` stay, so a client can offer
  *     the login;
  *   - a checkout refused for a taken bookable names no bookings of others;
@@ -56,6 +57,7 @@ const {
 const CREATOR = "ersteller@example.test";
 const PERMITTED = "berechtigt@example.test";
 const DISCOUNTED = "rabatt@example.test";
+const ASSIGNED = "zugewiesen@example.test";
 const ROLE = "role-werkstatt";
 
 /** A bookable that names persons wherever the schema lets it. */
@@ -65,6 +67,7 @@ function restricted(id, overrides = {}) {
     title: `Werkstatt ${id}`,
     isPublic: true,
     ownerUserId: CREATOR,
+    assignedUserId: ASSIGNED,
     permittedUsers: [PERMITTED],
     permittedRoles: [ROLE],
     requiresLogin: true,
@@ -77,11 +80,16 @@ function restricted(id, overrides = {}) {
 }
 
 /** Every mail address of a person that the bookables above carry. */
-const PERSONS = [CREATOR, PERMITTED, DISCOUNTED];
+const PERSONS = [CREATOR, PERMITTED, DISCOUNTED, ASSIGNED];
 
 function expectNoPersonData(body, path) {
   const text = JSON.stringify(body);
-  for (const field of ["ownerUserId", "permittedUsers", "bookingDiscounts"]) {
+  for (const field of [
+    "ownerUserId",
+    "assignedUserId",
+    "permittedUsers",
+    "bookingDiscounts",
+  ]) {
     expect(text, `${path} carries ${field}`).to.not.include(`"${field}"`);
   }
   for (const person of PERSONS) {
@@ -234,6 +242,7 @@ describe("no foreign data in public answers (ECCdigital/tickets#260)", function 
       );
       expect(res.status).to.equal(200);
       expect(res.body.ownerUserId).to.equal(CREATOR);
+      expect(res.body.assignedUserId).to.equal(ASSIGNED);
       expect(res.body.permittedUsers).to.deep.equal([PERMITTED]);
       expect(res.body.bookingDiscounts.users).to.have.length(1);
     });

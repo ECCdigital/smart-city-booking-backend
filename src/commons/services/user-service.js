@@ -296,6 +296,11 @@ class UserService {
           normalizedNewId,
           session,
         );
+        await BookableManager.reassignAssignedUserId(
+          previousId,
+          normalizedNewId,
+          session,
+        );
         await EventManager.reassignOwnerUserId(
           previousId,
           normalizedNewId,

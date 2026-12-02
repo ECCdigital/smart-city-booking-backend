@@ -149,6 +149,7 @@ describe("blacklist warnings of the administration", function () {
         [BookingManager, "reassignUserReferences"],
         [GroupBookingManager, "reassignUserReferences"],
         [BookableManager, "reassignOwnerUserId"],
+        [BookableManager, "reassignAssignedUserId"],
         [EventManager, "reassignOwnerUserId"],
         [CouponManager, "reassignOwnerUserId"],
         [MembershipManager, "reassignUserId"],

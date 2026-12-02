@@ -764,6 +764,48 @@ class BookableManager {
       options,
     );
   }
+
+  /**
+   * The assignments of a user whose id changes follow it, as the
+   * ownership does (`reassignOwnerUserId`).
+   */
+  static async reassignAssignedUserId(
+    previousUserId,
+    newUserId,
+    session = null,
+  ) {
+    const options = session ? { session } : {};
+    await BookableModel.updateMany(
+      { assignedUserId: previousUserId },
+      { $set: { assignedUserId: newUserId } },
+      options,
+    );
+  }
+
+  /**
+   * The ids of the bookables of a tenant that name a user in a field -
+   * the bookables assigned to them (`assignedUserId`, glossary
+   * "Zugewiesener User"). The domain's read behind an owner key that goes
+   * over the bookables (`OWNER_KEY` in the rights table): it answers ids
+   * alone and no record, so no reach narrows it.
+   *
+   * @param {string} tenantId
+   * @param {string} field - The field of the bookable that names the user.
+   * @param {string} userId
+   * @param {string[]} [ids] - Asks among these bookables alone.
+   * @returns {Promise<string[]>} None without a user: an empty field
+   *   names nobody.
+   */
+  static async getBookableIdsNaming(tenantId, field, userId, ids) {
+    if (!userId) {
+      return [];
+    }
+    return BookableModel.distinct("id", {
+      tenantId,
+      [field]: userId,
+      ...(ids && { id: { $in: ids } }),
+    });
+  }
 }
 
 module.exports = { BookableManager };
