@@ -531,7 +531,9 @@ async function qrCode(booking, tenantId) {
  * @param {string[]} loaded.recipients
  * @param {Object[]} loaded.attachments Nodemailer attachments, loaded, before the QR code
  * @param {Object} [loaded.templateData] The type's own template variables
- * @returns {Promise<Object[]>} The mail values (spec 2.1), html without media embedded
+ * @returns {Promise<Object[]>} The mail values (spec 2.1), html without media
+ *   embedded, each naming the bookings it is about (`bookingIds`,
+ *   `groupBookingId`) for its line `mail.send`
  */
 async function render(
   type,
@@ -663,6 +665,8 @@ async function render(
   return recipients.map((to) => ({
     type,
     tenantId,
+    bookingIds: bookings.map((member) => member.id),
+    groupBookingId: aggregated ? groupBookingId : null,
     to,
     bcc: sendBCC ? tenant.mail : undefined,
     subject,
