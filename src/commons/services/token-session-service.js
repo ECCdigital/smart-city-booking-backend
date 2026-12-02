@@ -119,9 +119,7 @@ class TokenSessionService {
         },
       );
 
-      logger.info(`Revoked ${result.modifiedCount} tokens for user ${userId}`, {
-        reason,
-      });
+      logger.info({ reason }, `Revoked ${result.modifiedCount} tokens`);
       return result.modifiedCount;
     } catch (error) {
       logger.error("Error revoking all user tokens:", error);

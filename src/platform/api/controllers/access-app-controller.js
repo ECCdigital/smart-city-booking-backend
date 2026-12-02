@@ -53,7 +53,6 @@ class AccessAppController {
   static async testConnection(request, response) {
     try {
       const { tenant, provider } = request.params;
-      const user = request.user;
 
       if (!hasTestHandler(provider)) {
         return response
@@ -67,7 +66,7 @@ class AccessAppController {
         { tenantId: tenant },
       );
       logger.info(
-        `${tenant} -- ${provider} access connection test by user ${user?.id}: ${result.success}`,
+        `${tenant} -- ${provider} access connection test: ${result.success}`,
       );
       return response.status(200).send(result);
     } catch (err) {

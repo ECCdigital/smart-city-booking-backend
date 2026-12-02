@@ -114,7 +114,6 @@ class BookingController {
   static async getBookings(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       if (request.query.public === "true") {
         // The public's view, whoever asks (ADR 0003: a handler asks
@@ -127,9 +126,6 @@ class BookingController {
           BookingController.anonymizeBooking(b),
         );
 
-        logger.info(
-          `${tenant} -- sending ${anonymizedBookings.length} anonymized bookings to user ${user?.id}`,
-        );
         return response.status(200).send(anonymizedBookings);
       }
 
@@ -162,9 +158,6 @@ class BookingController {
         customerUploadScopeOf(request),
       );
 
-      logger.info(
-        `${tenant} -- sending ${allowedBookings.length} allowed bookings to user ${user?.id}`,
-      );
       response.status(200).send(allowedBookings);
     } catch (err) {
       if (err instanceof BaseError) {
@@ -184,7 +177,6 @@ class BookingController {
   static async getAssignedBookings(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       // "My bookings" is the domain's read by the user (`self` reaches no
       // record, ticket 22). Not populated: `_populated` names the workflow
@@ -207,9 +199,6 @@ class BookingController {
       // a series at once.
       await withCustomerUploadState(view, bookings, null, { withGroup: true });
 
-      logger.info(
-        `${tenant} -- sending ${bookings.length} assigned bookings to user ${user?.id}`,
-      );
       response.status(200).send(view);
     } catch (err) {
       failRequestWith(response, err);
@@ -341,7 +330,6 @@ class BookingController {
    */
   static async getBooking(request, response) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const id = request.params.id;
 
@@ -361,7 +349,6 @@ class BookingController {
           [booking],
           customerUploadScopeOf(request),
         );
-        logger.info(`${tenantId} -- sending booking ${id} to user ${user?.id}`);
         response.status(200).send(booking);
       } else {
         response.sendStatus(400);
@@ -381,7 +368,6 @@ class BookingController {
    */
   static async getBookingStatus(request, response) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const ids = request.params.ids;
 
@@ -402,9 +388,6 @@ class BookingController {
           { withParticipationLink: false },
         );
 
-        logger.info(
-          `${tenantId} -- sending booking status ${bookingsStatus} for booking ${ids} to user ${user?.id}`,
-        );
         response.status(200).send(bookingsStatus);
       } else {
         logger.warn(
@@ -977,7 +960,6 @@ class BookingController {
   static async getEventBookings(request, response) {
     try {
       const tenantId = request.params.tenant;
-      const user = request.user;
       const eventId = request.params.id;
 
       // The public sees no bookings of an event; the rest is the reach's
@@ -999,9 +981,6 @@ class BookingController {
         customerUploadScopeOf(request),
       );
 
-      logger.info(
-        `${tenantId} -- sending ${allowedBookings.length} allowed event bookings to user ${user?.id}`,
-      );
       response.status(200).send(allowedBookings);
     } catch (err) {
       failRequestWith(response, err);
@@ -1012,7 +991,6 @@ class BookingController {
   static async getReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, receiptId },
-      user,
     } = request;
 
     try {
@@ -1037,9 +1015,6 @@ class BookingController {
         bookingId,
       );
 
-      logger.info(
-        `${tenant} -- sending receipt ${receiptId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1183,7 +1158,6 @@ class BookingController {
   static async getInvoice(request, response) {
     const {
       params: { tenant, id: bookingId, invoiceId },
-      user,
     } = request;
 
     try {
@@ -1208,9 +1182,6 @@ class BookingController {
         bookingId,
       );
 
-      logger.info(
-        `${tenant} -- sending invoice ${invoiceId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1301,7 +1272,6 @@ class BookingController {
   static async getCancellationReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, cancellationReceiptId },
-      user,
     } = request;
 
     try {
@@ -1327,9 +1297,6 @@ class BookingController {
           bookingId,
         );
 
-      logger.info(
-        `${tenant} -- sending cancellation receipt ${cancellationReceiptId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1346,7 +1313,6 @@ class BookingController {
   static async getWithdrawalReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, withdrawalReceiptId },
-      user,
     } = request;
 
     try {
@@ -1371,9 +1337,6 @@ class BookingController {
         bookingId,
       );
 
-      logger.info(
-        `${tenant} -- sending withdrawal receipt ${withdrawalReceiptId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",

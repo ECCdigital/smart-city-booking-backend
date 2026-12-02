@@ -14,11 +14,8 @@ const logger = createComponentLogger("workflow-controller.js");
 class WorkflowController {
   static async getWorkflow(req, res) {
     const tenantId = req.params.tenant;
-    const user = req.user;
     try {
       const workflow = await WorkflowManager.getWorkflow(tenantId);
-
-      logger.info(`${tenantId} -- sending workflow to user ${user?.id}`);
 
       res.status(200).send(workflow);
     } catch (error) {
@@ -29,7 +26,6 @@ class WorkflowController {
 
   static async createWorkflow(req, res) {
     const tenantId = req.params.tenant;
-    const user = req.user;
 
     try {
       const workflow = new Workflow(req.body);
@@ -39,7 +35,7 @@ class WorkflowController {
         workflow,
       );
 
-      logger.info(`${tenantId} -- User ${user?.id} created workflow`);
+      logger.info(`${tenantId} -- created workflow`);
       res.status(200).send(createdWorkflow);
     } catch (error) {
       failRequestWith(res, error);
@@ -49,7 +45,6 @@ class WorkflowController {
 
   static async updateWorkflow(req, res) {
     const tenantId = req.params.tenant;
-    const user = req.user;
     const workflow = req.body;
 
     try {
@@ -58,7 +53,7 @@ class WorkflowController {
         workflow,
       );
 
-      logger.info(`${tenantId} -- User ${user?.id} updated workflow`);
+      logger.info(`${tenantId} -- updated workflow`);
       res.status(200).send(updatedWorkflow);
     } catch (error) {
       failRequestWith(res, error);
@@ -68,14 +63,10 @@ class WorkflowController {
 
   static async getWorkflowStates(req, res) {
     const tenantId = req.params.tenant;
-    const user = req.user;
 
     try {
       const states = await WorkflowManager.getWorkflowStates(tenantId);
 
-      logger.info(
-        `${tenantId} -- sending workflow, inclusive bookings to user ${user?.id}`,
-      );
       res.status(200).send(states);
     } catch (error) {
       failRequestWith(res, error);
@@ -88,7 +79,6 @@ class WorkflowController {
       const {
         params: { tenant: tenantId },
         body: { taskId, destination, newIndex },
-        user,
       } = req;
 
       const updatedWorkflow = await WorkflowService.updateTask(
@@ -99,7 +89,7 @@ class WorkflowController {
       );
 
       logger.info(
-        `${tenantId} -- User ${user?.id} updated task ${taskId} to ${destination} at index ${newIndex}`,
+        `${tenantId} -- updated task ${taskId} to ${destination} at index ${newIndex}`,
       );
 
       res.status(200).send(updatedWorkflow);
@@ -113,7 +103,6 @@ class WorkflowController {
     const {
       params: { tenant: tenantId },
       body: { taskId },
-      user,
     } = req;
 
     try {
@@ -122,7 +111,7 @@ class WorkflowController {
         taskId,
       );
 
-      logger.info(`${tenantId} -- User ${user?.id} archived task ${taskId}`);
+      logger.info(`${tenantId} -- archived task ${taskId}`);
 
       res.status(200).send(updatedWorkflow);
     } catch (error) {
@@ -134,13 +123,10 @@ class WorkflowController {
   static async getBacklog(req, res) {
     const {
       params: { tenant: tenantId },
-      user,
     } = req;
 
     try {
       const backlog = await WorkflowService.getBacklog(tenantId);
-
-      logger.info(`${tenantId} -- sending backlog to user ${user?.id}`);
 
       res.status(200).send(backlog);
     } catch (error) {

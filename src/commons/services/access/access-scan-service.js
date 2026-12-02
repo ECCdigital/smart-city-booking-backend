@@ -82,7 +82,7 @@ class AccessScanService {
    */
   static async _fail(reason, { tenantId, scanCode, userId, accessPoint }) {
     logger.info(
-      `${tenantId} -- scan code presented by user ${userId} did not resolve: ${reason}`,
+      `${tenantId} -- scan code presented did not resolve: ${reason}`,
     );
 
     try {

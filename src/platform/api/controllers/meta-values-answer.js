@@ -7,11 +7,8 @@
  */
 
 const { failRequestWith } = require("../../../middleware/logger");
-const createComponentLogger = require("../../../middleware/logger");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { BaseError } = require("../../../errors/BaseError");
-
-const logger = createComponentLogger("meta-values-answer.js");
 
 /**
  * @param {import("express").Request} request
@@ -37,9 +34,6 @@ async function answerMetaValues(
     const offers = await offersOf(tenant, scopeOf(request));
     const values = [...new Set(offers.flatMap(valuesOf))];
 
-    logger.info(
-      `${tenant} -- sending ${values.length} ${name} to user ${request.user?.id}`,
-    );
     response.status(200).send(values);
   } catch (err) {
     if (err instanceof BaseError) {

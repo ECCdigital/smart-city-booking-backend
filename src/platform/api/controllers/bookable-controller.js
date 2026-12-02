@@ -56,7 +56,6 @@ class BookableController {
   static async getPublicBookables(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const bookables = await BookableManager.getBookables(
         tenant,
         scopeOf(request),
@@ -70,9 +69,6 @@ class BookableController {
           );
         }
       }
-      logger.info(
-        `${tenant} -- Returning ${bookables.length} public bookables to user ${user?.id}`,
-      );
 
       response.status(200).send(
         await withLockerDetails(
@@ -102,15 +98,11 @@ class BookableController {
   static async getBookables(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const allowedBookables = await BookableManager.getBookables(
         tenant,
         scopeOf(request),
         { populate: request.query.populate === "true" },
-      );
-      logger.info(
-        `${tenant} -- Returning ${allowedBookables.length} bookables to user ${user?.id}`,
       );
 
       response
@@ -132,7 +124,6 @@ class BookableController {
   static async getPublicBookable(request, response, next) {
     const tenant = request.params.tenant;
     try {
-      const user = request.user;
       const id = request.params.id;
 
       if (!id) {
@@ -157,9 +148,6 @@ class BookableController {
         );
       }
 
-      logger.info(
-        `${tenant} -- Returning bookable ${bookable.id} to user ${user?.id}`,
-      );
       const [withDetails] = await withLockerDetails(tenant, [
         bookable.withResolvedMediaUrls(),
       ]);
@@ -238,7 +226,6 @@ class BookableController {
   static async getBookable(request, response) {
     const tenant = request.params.tenant;
     try {
-      const user = request.user;
       const id = request.params.id;
 
       if (!id) {
@@ -257,9 +244,6 @@ class BookableController {
         return response.status(404).send(`Bookable with id ${id} not found`);
       }
 
-      logger.info(
-        `${tenant} -- Returning bookable ${bookable.id} to user ${user?.id}`,
-      );
       const [withDetails] = await withLockerDetails(tenant, [bookable]);
       response.status(200).send(withDetails);
     } catch (err) {
@@ -315,9 +299,7 @@ class BookableController {
       );
       await BookableManager.storeBookable(bookable);
       await BookableController._submitPublicationWish(request, bookable);
-      logger.info(
-        `${tenant} -- Bookable ${bookable.id} created by user ${user?.id}`,
-      );
+      logger.info(`${tenant} -- Bookable ${bookable.id} created`);
       response.status(201).send(bookable);
     } catch (err) {
       if (err instanceof BaseError) {
@@ -346,7 +328,6 @@ class BookableController {
   static async updateBookable(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const bookable = new Bookable(request.body);
       // An edit never moves the bookable out of the tenant of the route.
@@ -399,9 +380,7 @@ class BookableController {
       );
       await BookableManager.storeBookable(bookable);
       await BookableController._submitPublicationWish(request, bookable);
-      logger.info(
-        `${tenant} -- Bookable ${bookable.id} updated by user ${user?.id}`,
-      );
+      logger.info(`${tenant} -- Bookable ${bookable.id} updated`);
       response.status(201).send(bookable);
     } catch (err) {
       if (err instanceof BaseError) {
@@ -547,7 +526,6 @@ class BookableController {
   static async removeBookable(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const id = request.params.id;
 
       if (id) {
@@ -562,7 +540,7 @@ class BookableController {
         }
 
         await BookableManager.removeBookable(id, tenant);
-        logger.info(`${tenant} -- Bookable ${id} removed by user ${user?.id}`);
+        logger.info(`${tenant} -- Bookable ${id} removed`);
         response.sendStatus(200);
       } else {
         logger.warn(`${tenant} -- Could not remove bookable. No id provided.`);
@@ -805,17 +783,12 @@ class BookableController {
   static async getBookableTemplate(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const defs = await BookableManager.getCustomFieldDefinitions(tenant);
 
       const template = new Bookable({ tenantId: tenant });
 
       template.enrichCustomFields(defs);
-
-      logger.info(
-        `${tenant} -- Returning bookable template to user ${user?.id}`,
-      );
 
       response.status(200).send(template);
     } catch (err) {

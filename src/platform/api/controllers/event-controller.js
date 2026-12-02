@@ -32,12 +32,8 @@ class EventController {
   static async getEvents(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const events = await EventManager.getEvents(tenant, scopeOf(request));
 
-      logger.info(
-        `${tenant} -- sending ${events.length} events to user ${user?.id}`,
-      );
       response.status(200).send(events);
     } catch (err) {
       if (err instanceof BaseError) {
@@ -135,7 +131,7 @@ class EventController {
       );
       await EventService.createEvent(tenant, event, user, withTicketsBoolean);
 
-      logger.info(`${tenant} -- created event ${event.id} by user ${user?.id}`);
+      logger.info(`${tenant} -- created event ${event.id}`);
       response.sendStatus(201);
     } catch (err) {
       if (err instanceof BaseError) {
@@ -190,7 +186,7 @@ class EventController {
         existingEvent,
         request.principal?.userId ?? user?.id ?? null,
       );
-      logger.info(`${tenant} -- updated event ${event.id} by user ${user?.id}`);
+      logger.info(`${tenant} -- updated event ${event.id}`);
       response.sendStatus(201);
     } catch (err) {
       if (err instanceof BaseError) {
@@ -204,7 +200,6 @@ class EventController {
   static async removeEvent(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const id = request.params.id;
       if (id) {
@@ -214,7 +209,7 @@ class EventController {
         }
 
         await EventManager.removeEvent(id, tenant);
-        logger.info(`${tenant} -- removed event ${id} by user ${user?.id}`);
+        logger.info(`${tenant} -- removed event ${id}`);
         response.sendStatus(200);
       } else {
         response.sendStatus(400);

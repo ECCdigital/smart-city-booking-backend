@@ -49,13 +49,9 @@ class AccessPointController {
   static async getAccessPoints(request, response, next) {
     try {
       const tenantId = request.params.tenant;
-      const user = request.user;
 
       const accessPoints = await AccessPointManager.getAccessPoints(tenantId);
 
-      logger.info(
-        `${tenantId} -- Sending ${accessPoints.length} access points to user ${user?.id}`,
-      );
       return response
         .status(200)
         .send(accessPoints.map((accessPoint) => accessPoint.toResponse()));
@@ -143,7 +139,6 @@ class AccessPointController {
   }
 
   static async _createAccessPoint(request, response, tenantId) {
-    const user = request.user;
     const accessPoint = AccessPoint.create({
       ...AccessPointController._writableFields(request.body),
       tenantId: tenantId,
@@ -166,14 +161,11 @@ class AccessPointController {
       tenantId,
     );
 
-    logger.info(
-      `${tenantId} -- Access point ${createdAccessPoint.id} created by user ${user?.id}`,
-    );
+    logger.info(`${tenantId} -- Access point ${createdAccessPoint.id} created`);
     return response.status(201).send(createdAccessPoint.toResponse());
   }
 
   static async _updateAccessPoint(request, response, tenantId) {
-    const user = request.user;
     const accessPoint = await AccessPointManager.getAccessPoint(
       request.body.id,
       tenantId,
@@ -209,9 +201,7 @@ class AccessPointController {
       tenantId,
     );
 
-    logger.info(
-      `${tenantId} -- Access point ${updatedAccessPoint.id} updated by user ${user?.id}`,
-    );
+    logger.info(`${tenantId} -- Access point ${updatedAccessPoint.id} updated`);
     return response.status(200).send(updatedAccessPoint.toResponse());
   }
 
@@ -224,7 +214,6 @@ class AccessPointController {
   static async removeAccessPoint(request, response, next) {
     try {
       const tenantId = request.params.tenant;
-      const user = request.user;
       const id = request.params.id;
 
       const accessPoint = await AccessPointManager.getAccessPoint(id, tenantId);
@@ -236,9 +225,7 @@ class AccessPointController {
       await BookableManager.detachAccessPoint(tenantId, id);
       await AccessPointManager.removeAccessPoint(id, tenantId);
 
-      logger.info(
-        `${tenantId} -- Access point ${id} deleted by user ${user?.id}`,
-      );
+      logger.info(`${tenantId} -- Access point ${id} deleted`);
       return response.sendStatus(200);
     } catch (err) {
       return next(err);
@@ -294,7 +281,6 @@ class AccessPointController {
   static async rotateScanCode(request, response, next) {
     try {
       const tenantId = request.params.tenant;
-      const user = request.user;
       const id = request.params.id;
 
       const accessPoint = await AccessPointManager.getAccessPoint(id, tenantId);
@@ -309,9 +295,7 @@ class AccessPointController {
         tenantId,
       );
 
-      logger.info(
-        `${tenantId} -- Scan code of access point ${id} rotated by user ${user?.id}`,
-      );
+      logger.info(`${tenantId} -- Scan code of access point ${id} rotated`);
       return response.status(200).send(rotated.toResponse());
     } catch (err) {
       return next(err);
@@ -337,7 +321,6 @@ class AccessPointController {
   static async getLocationPrefill(request, response, next) {
     try {
       const tenantId = request.params.tenant;
-      const user = request.user;
       const id = request.params.id;
 
       const accessPoint = await AccessPointManager.getAccessPoint(id, tenantId);
@@ -352,7 +335,7 @@ class AccessPointController {
       );
 
       logger.info(
-        `${tenantId} -- Location prefill of access point ${id} requested by user ${user?.id}`,
+        `${tenantId} -- Location prefill of access point ${id} requested`,
       );
       return response.status(200).json(location);
     } catch (err) {

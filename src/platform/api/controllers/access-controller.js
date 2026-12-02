@@ -97,7 +97,7 @@ class AccessController {
 
       if (!outcome.success) {
         logger.info(
-          `${tenant} -- user ${user.id} was denied access-point ${accessPointId} (booking ${bookingId}): ${outcome.blockingReasons.join(", ")}`,
+          `${tenant} -- denied access-point ${accessPointId} (booking ${bookingId}): ${outcome.blockingReasons.join(", ")}`,
         );
         return ApiResponse.softFail(response, {
           data: { blockingReasons: outcome.blockingReasons },
@@ -105,13 +105,13 @@ class AccessController {
       }
 
       logger.info(
-        `${tenant} -- user ${user.id} ${action}ed access-point ${accessPointId} (booking ${bookingId})`,
+        `${tenant} -- ${action}ed access-point ${accessPointId} (booking ${bookingId})`,
       );
       return ApiResponse.ok(response, { data: outcome.data });
     } catch (err) {
       if (err instanceof ForbiddenError) {
         logger.warn(
-          `${tenant} -- user ${user.id} tried to ${action} access-point ${accessPointId} outside booking ${bookingId}`,
+          `${tenant} -- refused to ${action} access-point ${accessPointId} outside booking ${bookingId}`,
         );
         failRequestWith(response, err);
         return response.sendStatus(403);
@@ -211,7 +211,7 @@ class AccessController {
       );
 
       logger.info(
-        `${tenant} -- user ${user.id} closed access-point ${accessPointId} (booking ${bookingId})`,
+        `${tenant} -- closed access-point ${accessPointId} (booking ${bookingId})`,
       );
       return ApiResponse.ok(response, { data: result });
     } catch (err) {

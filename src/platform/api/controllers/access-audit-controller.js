@@ -20,7 +20,6 @@ class AccessAuditController {
   static async exportAudit(request, response) {
     try {
       const { tenant } = request.params;
-      const user = request.user;
 
       const format = String(request.query.format || "csv").toLowerCase();
       const filters = {
@@ -36,7 +35,7 @@ class AccessAuditController {
       const entries = await AccessAuditService.getAuditEntries(tenant, filters);
 
       logger.info(
-        `${tenant} -- user ${user.id} exported access audit log (${format}, ${entries.length} entries)`,
+        `${tenant} -- exported access audit log (${format}, ${entries.length} entries)`,
       );
 
       if (format === "pdf") {

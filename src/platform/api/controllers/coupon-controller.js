@@ -24,9 +24,7 @@ class CouponController {
       try {
         coupon.ownerUserId = user.id;
         const updatedCoupon = await CouponService.createCoupon(coupon, tenant);
-        logger.info(
-          `${tenant} -- created coupon ${coupon.id} by user ${user?.id}`,
-        );
+        logger.info(`${tenant} -- created coupon ${coupon.id}`);
         response.status(201).send(updatedCoupon);
       } catch (err) {
         failRequestWith(response, err);
@@ -41,7 +39,6 @@ class CouponController {
   static async updateCoupon(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const coupon = new Coupon(request.body);
 
       // The coupon within the reach of the request; none there is a 404.
@@ -56,9 +53,7 @@ class CouponController {
 
       try {
         const updatedCoupon = await CouponService.updateCoupon(coupon, tenant);
-        logger.info(
-          `${tenant} -- updated coupon ${coupon.id} by user ${user?.id}`,
-        );
+        logger.info(`${tenant} -- updated coupon ${coupon.id}`);
         response.status(201).send(updatedCoupon);
       } catch (err) {
         failRequestWith(response, err);
@@ -73,16 +68,12 @@ class CouponController {
   static async getCoupons(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const allowedCoupons = await CouponManager.getCoupons(
         tenant,
         scopeOf(request),
       );
 
-      logger.info(
-        `${tenant} -- Sending ${allowedCoupons.length} coupons to user ${user?.id}`,
-      );
       response.status(200).send(allowedCoupons);
     } catch (err) {
       failRequestWith(response, err);
@@ -122,7 +113,6 @@ class CouponController {
   static async deleteCoupon(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const { id } = request.params;
 
       // The coupon within the reach of the request; none there is a 404.
@@ -136,9 +126,7 @@ class CouponController {
       }
 
       await CouponManager.removeCoupon(id, tenant);
-      logger.info(
-        `${tenant} -- removed coupon ${coupon.id} by user ${user?.id}`,
-      );
+      logger.info(`${tenant} -- removed coupon ${coupon.id}`);
       response.status(204).send();
     } catch (err) {
       failRequestWith(response, err);
