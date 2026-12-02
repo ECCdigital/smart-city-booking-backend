@@ -180,6 +180,45 @@ describe("hour price counting started hours", function () {
     assert.strictEqual(price, 50);
   });
 
+  it("keeps a Tarif whose bound is no whole hour (0 to 2.5 h, 2 h 10 min)", async function () {
+    const price = await priceOf(
+      perHourBookable({
+        priceCountStartedHours: true,
+        priceCategories: [category(10, { start: 0, end: 2.5 })],
+      }),
+      at(1, 10),
+      at(1, 12, 10),
+    );
+    assert.strictEqual(price, 30);
+  });
+
+  it("finds no gap between an hour Tarif and a Tagespauschale Tarif", async function () {
+    // Without the option 2 h 10 min is the hour Tarif (21.67 €); counted as
+    // 3 h it is past 2.5 h, and the Tagespauschale starts at 2.5 h by the
+    // minute, so the exact duration picks the hour Tarif.
+    const price = await priceOf(
+      perHourBookable({
+        priceCountStartedHours: true,
+        priceCategories: [
+          category(10, { start: 0, end: 2.5 }),
+          category(80, { start: 2.5, end: null }, true),
+        ],
+      }),
+      at(1, 10),
+      at(1, 12, 10),
+    );
+    assert.strictEqual(price, 30);
+  });
+
+  it("counts an hour started by seconds (60 min 20 s = 2 h)", async function () {
+    const price = await priceOf(
+      perHourBookable({ priceCountStartedHours: true }),
+      at(1, 10),
+      at(1, 11) + 20000,
+    );
+    assert.strictEqual(price, 20);
+  });
+
   it("leaves a Tagespauschale untouched", async function () {
     const price = await priceOf(
       perHourBookable({
@@ -203,5 +242,68 @@ describe("hour price counting started hours", function () {
       at(1, 12, 30),
     );
     assert.strictEqual(price, 2.5);
+  });
+});
+
+describe("day price counting started days („Angefangene Tage zählen voll“)", function () {
+  const perDay = (priceCategories) =>
+    perHourBookable({ priceType: "per-day", priceCategories });
+
+  it("counts started 24 hours, not calendar days (23:00 to 01:00 = 1 day)", async function () {
+    const price = await priceOf(
+      perDay([category(24, {}, true)]),
+      at(4, 23),
+      at(5, 1),
+    );
+    assert.strictEqual(price, 24);
+  });
+
+  it("counts Fri 14:00 to Mon 13:00 (71 h) as 3 days", async function () {
+    const price = await priceOf(
+      perDay([category(24, {}, true)]),
+      at(4, 14),
+      at(7, 13),
+    );
+    assert.strictEqual(price, 72);
+  });
+
+  it("counts Fri 14:00 to Sun 12:00 (46 h) as 2 days", async function () {
+    const price = await priceOf(
+      perDay([category(24, {}, true)]),
+      at(4, 14),
+      at(6, 12),
+    );
+    assert.strictEqual(price, 48);
+  });
+
+  it("bills each started day at the Tarif of the day it begins on", async function () {
+    // Day 1 begins Fri 14:00 (24 €), day 2 Sat 14:00 (30 €).
+    const price = await priceOf(
+      perDay([
+        { ...category(24, {}, true), weekdays: [1, 2, 3, 4, 5] },
+        { ...category(30, {}, true), weekdays: [6, 0] },
+      ]),
+      at(4, 14),
+      at(6, 12),
+    );
+    assert.strictEqual(price, 54);
+  });
+
+  it("picks a day Tarif by the started days", async function () {
+    // 26 h are 2 started days: the Tarif from 2 days on.
+    const price = await priceOf(
+      perDay([
+        category(30, { start: 0, end: 1 }, true),
+        category(25, { start: 2, end: null }, true),
+      ]),
+      at(1, 10),
+      at(2, 12),
+    );
+    assert.strictEqual(price, 50);
+  });
+
+  it("reckons by the minute without the fixed price (6 h at 24 €/day)", async function () {
+    const price = await priceOf(perDay([category(24)]), at(1, 10), at(1, 16));
+    assert.strictEqual(price, 6);
   });
 });

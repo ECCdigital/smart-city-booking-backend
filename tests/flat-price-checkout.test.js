@@ -88,7 +88,7 @@ describe("flat-rate price categories (smart-city-booking-issues#37)", function (
     );
   });
 
-  it("charges a per-day flat rate once for a booking over several days", async function () {
+  it("counts every started day of a day price with a fixed price in full (ECCdigital/tickets#811)", async function () {
     const item = bookable("per-day", [
       category({
         priceEur: 90,
@@ -97,8 +97,8 @@ describe("flat-rate price categories (smart-city-booking-issues#37)", function (
       }),
     ]);
 
-    // Mon 10:00 to Thu 10:00: four daily segments, one booking.
-    assert.strictEqual(await regularPrice(item, at(7, 10), at(10, 10)), 90);
+    // Mon 10:00 to Thu 10:00: four daily segments, three started days.
+    assert.strictEqual(await regularPrice(item, at(7, 10), at(10, 10)), 270);
   });
 
   it("still prices a time-based category per segment over midnight", async function () {
