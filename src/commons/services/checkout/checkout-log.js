@@ -76,13 +76,16 @@ function asTechnicalFailure(checkError, cause) {
 }
 
 /**
- * What a checkout that threw comes to: `rejected` with the reason the API
- * answers, or `failed` with the error.
+ * What a checkout that threw or refused comes to: `rejected` with the
+ * reason the API answers, or `failed` with the error.
  *
- * @param {*} err
+ * @param {*} err What the checkout threw, or a reason code the API answers
  * @returns {{ result: string, reason?: string, err?: * }}
  */
 function checkoutOutcomeOf(err) {
+  if (typeof err === "string") {
+    return { result: CHECKOUT_RESULT.REJECTED, reason: err };
+  }
   if (err && typeof err === "object" && FAILURE in err) {
     return { result: CHECKOUT_RESULT.FAILED, err: err[FAILURE] };
   }
@@ -101,10 +104,7 @@ function checkoutOutcomeOf(err) {
  * @returns {*}
  */
 function checkoutErrorOf(err) {
-  const outcome =
-    typeof err === "string"
-      ? { result: CHECKOUT_RESULT.REJECTED, reason: err }
-      : checkoutOutcomeOf(err);
+  const outcome = checkoutOutcomeOf(err);
   if (outcome.result !== CHECKOUT_RESULT.REJECTED) return outcome.err;
   return err instanceof CheckoutError
     ? err
@@ -133,6 +133,18 @@ function checkoutPersonOf({ user, mail, policy }) {
     };
   }
   return { userHash: personHash(user?.id || primaryEmailFromMail(mail)) };
+}
+
+/**
+ * The context of the lines of one checkout: what it names of the checkout
+ * (`tenantId`, `checkoutId`, `bookableId`, `simulate` where it completes)
+ * and the person as `checkoutPersonOf` names them.
+ *
+ * @param {{ tenantId: string, checkoutId?: string, bookableId?: string, simulate?: boolean, user?: { id?: string }, mail?: string, policy?: string }} params
+ * @returns {{ tenantId: string, checkoutId?: string, bookableId?: string, simulate?: boolean, userHash?: string, actorHash?: string }}
+ */
+function checkoutContext({ user, mail, policy, ...checkout }) {
+  return { ...checkout, ...checkoutPersonOf({ user, mail, policy }) };
 }
 
 function write(logEvent, fields, { result, reason, err }) {
@@ -165,14 +177,10 @@ function write(logEvent, fields, { result, reason, err }) {
  * @param {*} err What the check threw, or a reason code the API answers
  */
 function logCheckoutValidate(context, err) {
-  const outcome =
-    typeof err === "string"
-      ? { result: CHECKOUT_RESULT.REJECTED, reason: err }
-      : checkoutOutcomeOf(err);
   write(
     "checkout.validate",
     { ...context, bookableId: refusedBookableOf(err) ?? context.bookableId },
-    outcome,
+    checkoutOutcomeOf(err),
   );
 }
 
@@ -189,10 +197,6 @@ function logCheckoutRefused(context, err) {
     if (written.has(err)) return;
     written.add(err);
   }
-  const outcome =
-    typeof err === "string"
-      ? { result: CHECKOUT_RESULT.REJECTED, reason: err }
-      : checkoutOutcomeOf(err);
   write(
     "checkout.complete",
     {
@@ -200,7 +204,7 @@ function logCheckoutRefused(context, err) {
       bookableId: refusedBookableOf(err) ?? context.bookableId,
       attemptIndex: err?.attemptIndex ?? context.attemptIndex,
     },
-    outcome,
+    checkoutOutcomeOf(err),
   );
 }
 
@@ -240,9 +244,9 @@ function logCheckoutCompleted(context, bookings, groupId) {
 module.exports = {
   CHECKOUT_RESULT,
   asTechnicalFailure,
+  checkoutContext,
   checkoutErrorOf,
   checkoutOutcomeOf,
-  checkoutPersonOf,
   logCheckoutCompleted,
   logCheckoutRefused,
   logCheckoutValidate,

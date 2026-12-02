@@ -38,7 +38,7 @@ const {
 } = require("../../schemas/customerUploadReferenceSchema");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
 const {
-  checkoutPersonOf,
+  checkoutContext,
   logCheckoutCompleted,
   logCheckoutRefused,
 } = require("./checkout-log");
@@ -535,13 +535,15 @@ async function createSingleBooking({
   checkoutId,
   customerUploadFiles = [],
 }) {
-  const checkout = {
+  const checkout = checkoutContext({
     tenantId,
     checkoutId,
     simulate: Boolean(simulate),
     bookableId: bookingAttempt?.bookableItems?.[0]?.bookableId,
-    ...checkoutPersonOf({ user, mail: bookingAttempt?.mail, policy }),
-  };
+    user,
+    mail: bookingAttempt?.mail,
+    policy,
+  });
 
   let booking;
   try {
@@ -689,15 +691,17 @@ async function createGroupBooking(params) {
     policy = CheckoutPolicy.SELF_SERVICE,
     checkoutId = uuidV4(),
   } = params;
-  const checkout = {
+  const checkout = checkoutContext({
     tenantId,
     checkoutId,
     simulate: Boolean(simulate),
     bookableId: Array.isArray(bookingAttempts)
       ? bookingAttempts[0]?.bookableItems?.[0]?.bookableId
       : undefined,
-    ...checkoutPersonOf({ user, mail: contactData?.mail, policy }),
-  };
+    user,
+    mail: contactData?.mail,
+    policy,
+  });
 
   let group;
   try {

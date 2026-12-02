@@ -34,7 +34,7 @@ const {
   logPaymentStart,
 } = require("../../../../commons/services/payment/payment-log");
 const {
-  checkoutPersonOf,
+  checkoutContext,
   logCheckoutRefused,
   logCheckoutValidate,
 } = require("../../../../commons/services/checkout/checkout-log");
@@ -73,12 +73,12 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
-    const validation = {
+    const validation = checkoutContext({
       tenantId,
       checkoutId,
       bookableId,
-      ...checkoutPersonOf({ user }),
-    };
+      user,
+    });
 
     if (!bookableId || !amount) {
       logCheckoutValidate(validation, CHECKOUT_REASONS.MISSING_PARAMETERS);
@@ -202,13 +202,14 @@ class CheckoutControllerV2 {
     } catch (err) {
       // The checkout wrote its line; what failed before it, writes it here.
       logCheckoutRefused(
-        {
+        checkoutContext({
           tenantId,
           simulate,
           checkoutId: req.body.checkoutId,
           bookableId: req.body.bookableItems?.[0]?.bookableId,
-          ...checkoutPersonOf({ user, mail: req.body.mail }),
-        },
+          user,
+          mail: req.body.mail,
+        }),
         err,
       );
       return CheckoutControllerV2._respondWithError(res, err, {
@@ -267,14 +268,14 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
-    const validation = {
+    const validation = checkoutContext({
       tenantId,
       checkoutId,
       bookableId: Array.isArray(rawBookableItems)
         ? rawBookableItems[0]?.bookableId
         : undefined,
-      ...checkoutPersonOf({ user }),
-    };
+      user,
+    });
 
     const resolved = await CheckoutControllerV2._resolveGroupCheckoutRequest({
       scope: scopeOf(req),
@@ -402,15 +403,16 @@ class CheckoutControllerV2 {
       customerUploadTargets,
     } = req.body;
 
-    const checkout = {
+    const checkout = checkoutContext({
       tenantId,
       simulate,
       checkoutId: requestCheckoutId,
       bookableId: Array.isArray(rawBookableItems)
         ? rawBookableItems[0]?.bookableId
         : undefined,
-      ...checkoutPersonOf({ user, mail }),
-    };
+      user,
+      mail,
+    });
 
     let groupBooking;
     try {

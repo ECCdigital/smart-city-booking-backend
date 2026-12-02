@@ -20,8 +20,8 @@ const {
   CHECKOUT_REASONS,
 } = require("../../../commons/services/checkout/checkout-reasons");
 const {
+  checkoutContext,
   checkoutErrorOf,
-  checkoutPersonOf,
   logCheckoutRefused,
   logCheckoutValidate,
 } = require("../../../commons/services/checkout/checkout-log");
@@ -82,12 +82,12 @@ class CheckoutController {
       user?.id,
       tenantId,
     );
-    const validation = {
+    const validation = checkoutContext({
       tenantId,
       checkoutId,
       bookableId,
-      ...checkoutPersonOf({ user }),
-    };
+      user,
+    });
 
     if (!bookableId || !amount) {
       logCheckoutValidate(validation, CHECKOUT_REASONS.MISSING_PARAMETERS);
@@ -199,13 +199,14 @@ class CheckoutController {
       user?.id,
       tenantId,
     );
-    const checkout = {
+    const checkout = checkoutContext({
       tenantId,
       checkoutId,
       simulate,
       bookableId: bookableItem?.id,
-      ...checkoutPersonOf({ user, mail: req.body.contactData?.mail }),
-    };
+      user,
+      mail: req.body.contactData?.mail,
+    });
     /** A refusal before the checkout, logged as the checkout would. */
     const refuse = (status, text, reasonOrErr) => {
       logCheckoutRefused(checkout, reasonOrErr);
