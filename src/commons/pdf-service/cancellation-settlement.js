@@ -49,6 +49,38 @@ function buildCancellationSettlement({
 }
 
 /**
+ * The settlement table of a withdrawal receipt (glossary "Widerrufbeleg"),
+ * laid out like the cancellation receipt's: the original invoice is reversed
+ * in full and what was paid is set against it. A withdrawal costs nothing,
+ * so nothing is kept and there is no row for it. The last row is what is
+ * left: the refund of what was paid, nothing where nothing was paid.
+ *
+ * @param {Object} amounts
+ * @param {number} amounts.originalBruttoEur The invoiced gross amount
+ * @param {number} amounts.originalVatEur The VAT in it
+ * @param {boolean} amounts.alreadyPaid Whether the invoice was paid
+ * @returns {{ rows: Object[], remaining: Object }}
+ */
+function buildWithdrawalSettlement({
+  originalBruttoEur,
+  originalVatEur,
+  alreadyPaid,
+}) {
+  const original = amount(cents(originalBruttoEur), cents(originalVatEur));
+  const paid = alreadyPaid ? original : amount(0, 0);
+  const remaining = negate(paid);
+
+  return {
+    rows: [
+      row("Ursprünglicher Rechnungsbetrag", original),
+      row("Widerruf", negate(original)),
+      row("Bezahlter Betrag", negate(paid)),
+    ],
+    remaining: row(remainingLabel(remaining.brutto), remaining),
+  };
+}
+
+/**
  * The label of the share kept: "Einbehalt nach Erstattungsstufe" where a
  * tier of the tenant decided it, "Einbehalt" otherwise, with the share in
  * percent where all calculations keep the same.
@@ -102,4 +134,8 @@ function row(label, { netto, vat, brutto }) {
   };
 }
 
-module.exports = { buildCancellationSettlement, retainedLabelOf };
+module.exports = {
+  buildCancellationSettlement,
+  buildWithdrawalSettlement,
+  retainedLabelOf,
+};

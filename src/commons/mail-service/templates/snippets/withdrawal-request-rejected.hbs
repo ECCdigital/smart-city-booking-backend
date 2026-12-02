@@ -1,0 +1,11 @@
+<p>
+  Ihren Widerruf der nachfolgenden Buchung können wir leider nicht annehmen.
+  Ihre Buchung bleibt bestehen.
+</p>
+
+{{#if withdrawalRejectionReason}}
+  <p>
+    <strong>Begründung</strong>:
+    {{sanitizeString withdrawalRejectionReason}}
+  </p>
+{{/if}}

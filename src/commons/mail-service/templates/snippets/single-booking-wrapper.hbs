@@ -64,9 +64,16 @@
   <br /><br />
   <p>
     Sie können die Buchung innerhalb von 14 Tagen ohne Angabe von Gründen
-    widerrufen. Schreiben Sie uns dazu eine
+    widerrufen.
+    {{#if withdrawalIsForm}}
+      Nutzen Sie dazu unser
+      <a href="{{withdrawalUrl}}" rel="noopener">Formular für den Widerruf</a>.
+      Wir prüfen dann Ihren Widerruf und melden uns bei Ihnen.
+    {{else}}
+    Schreiben Sie uns dazu eine
     <a href="{{withdrawalUrl}}" rel="noopener">E-Mail mit Ihrem Widerruf</a>.
     Wir prüfen dann Ihr Anliegen und melden uns bei Ihnen.
+    {{/if}}
   </p>
 {{/if}}
 

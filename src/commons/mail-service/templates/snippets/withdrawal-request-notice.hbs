@@ -1,0 +1,41 @@
+<p>
+  Für die nachfolgende Buchung ist über das Formular ein Widerruf
+  eingegangen. Bitte prüfen Sie die Zulässigkeit und nehmen Sie den Widerruf
+  in der Verwaltung an oder lehnen Sie ihn mit Begründung ab. Bis dahin bleibt
+  die Buchung gültig und der Zeitraum belegt.
+</p>
+
+{{#if refundOriginal}}
+  <p><strong>Gewünschte Rückzahlung</strong>: auf dem ursprünglichen Zahlungsweg.</p>
+{{/if}}
+{{#if refundTransfer}}
+  <p>
+    <strong>Gewünschte Rückzahlung</strong>: per Überweisung auf die IBAN
+    {{ibanMasked}}.
+  </p>
+{{/if}}
+
+{{#if withdrawalMessage}}
+  <p>
+    <strong>Nachricht der Kundin oder des Kunden</strong>:<br />
+    {{sanitizeString withdrawalMessage}}
+  </p>
+{{/if}}
+
+<p>
+  <a
+    href="{{adminUrl}}"
+    rel="noopener"
+    style="
+      background-color: #0055a5;
+      color: #ffffff;
+      padding: 12px 24px;
+      border-radius: 4px;
+      text-decoration: none;
+      font-weight: bold;
+      display: inline-block;
+    "
+  >
+    Buchung in der Verwaltung öffnen
+  </a>
+</p>
