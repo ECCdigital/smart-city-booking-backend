@@ -218,6 +218,7 @@ describe("issue: a document number exists exactly when its attachment does", fun
     assert.strictEqual(w.storeBooking.called, false);
 
     assert.deepStrictEqual(result.attachment, attachment);
+    assert.strictEqual(result.number, `RE-${YEAR}-0001-1`);
     assert.strictEqual(result.file.name, "receipt.pdf");
     assert.ok(Buffer.isBuffer(result.file.buffer));
   });

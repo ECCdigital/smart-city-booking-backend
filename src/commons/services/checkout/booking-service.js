@@ -39,6 +39,7 @@ const {
 const { DOMAIN } = require("../authorization/reach");
 
 const logger = createComponentLogger("booking-service.js");
+const { logIntervention } = require("../booking-lifecycle/booking-log");
 
 class BookingService {
   /**
@@ -452,8 +453,9 @@ class BookingService {
   /**
    * Sets the refund state of a cancelled booking (glossary
    * "Erstattungsstand"): the administration marks the refund as paid out,
-   * with the moment and the person, or takes that back. No lifecycle
-   * transition - the booking's state stays.
+   * with the moment and the person, or takes that back, and writes
+   * `booking.refund_state` with the person. No lifecycle transition - the
+   * booking's state stays.
    *
    * @param {string} tenantId
    * @param {string} bookingId
@@ -480,6 +482,13 @@ class BookingService {
       scope,
     );
     if (booking) {
+      logIntervention("booking.refund_state", {
+        tenantId,
+        bookingIds: [bookingId],
+        actorId: userId,
+        refundState,
+        result: "ok",
+      });
       return booking;
     }
 
