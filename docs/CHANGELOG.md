@@ -87,6 +87,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 ### Fixed
 
 - A release builds its Docker image again ([ECCdigital/tickets#1319](https://github.com/ECCdigital/tickets/issues/1319)): `docker-publish.yml` runs on GitHub's `ubuntu-latest` unless the self-hosted runner is chosen on a manual start. Before, a release left the runner empty and the workflow failed before it started, and a manual start preset the self-hosted runner, which is offline
+- The public lookups of a booking by name answer `404` for an unknown booking: `GET /api/:tenant/bookings/:id/verify-ownership` and `GET /api/:tenant/bookings/:id/cancellation-refund-preview/public` read the missing booking and failed with `500` (the preview with the message of the `TypeError`), and the ownership check would have taken a code like `booking_not_found` for the HTTP status. A `name` (and the `lastname` of `GET /api/:tenant/bookings/:id/status/public`) that is not one string, e.g. `?name=a&name=b`, is refused with `400` before the booking is read
 
 ## [4.4.2] — 2026-11-20
 
