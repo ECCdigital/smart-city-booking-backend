@@ -375,6 +375,20 @@ describe("the account of a Keycloak token: bound by sub or by a confirmed e-mail
       expect(res.status, res.text).to.equal(201);
       expect(stored("neu@example.test").keycloakId).to.equal(NEW_SUB);
     });
+
+    it("refuses a token without the claim email with 400 sso_email_missing, no new account", async function () {
+      const before = users.length;
+
+      const res = await ssoSignup({
+        sub: NEW_SUB,
+        preferred_username: "neu@example.test",
+        email_verified: true,
+      });
+
+      expect(res.status).to.equal(400);
+      expect(res.body.code).to.equal("sso_email_missing");
+      expect(users).to.have.length(before);
+    });
   });
 
   describe("a public route with optional sign-in", function () {

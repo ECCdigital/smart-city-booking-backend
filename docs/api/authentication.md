@@ -145,7 +145,7 @@ One place finds the account of a Keycloak token (`UserManager.resolveKeycloakUse
 2. Else the account of the claim `email`: only when the token carries `email_verified: true` (a Boolean) is it bound, `sub` written as its `keycloakId`. Otherwise it is refused with `EMAIL_NOT_VERIFIED` and stays unbound.
 3. Else no account (`NO_LOCAL_ACCOUNT`).
 
-`preferred_username` is no address: without `email` only `sub` finds an account. `sub` of one account and `email` of another answer `409`.
+`preferred_username` is no address: without `email` only `sub` finds an account, and `POST /auth/sso/signup` refuses such a token with `400 sso_email_missing`, creating no account. `sub` of one account and `email` of another answer `409`.
 
 The refusals carry a fixed `code` next to `success` and `message`, which stay as before:
 

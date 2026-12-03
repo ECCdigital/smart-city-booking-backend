@@ -103,6 +103,10 @@
     responses:
       "201":
         description: Account created
+      "400":
+        description: |
+          The token carries no claim `email` (`preferred_username` is no
+          address): `code: sso_email_missing`, no account is created.
       "403":
         description: |
           The token's `email` belongs to an account and is not confirmed:
