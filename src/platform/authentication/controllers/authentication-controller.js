@@ -21,6 +21,9 @@ const {
   CHECKOUT_REASONS,
 } = require("../../../commons/services/checkout/checkout-reasons");
 const CardAuthService = require("../../../commons/services/card-auth/card-auth-service");
+const {
+  SSO_ACCOUNT_CODES,
+} = require("../../../commons/services/sso/sso-account-codes");
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 
@@ -100,9 +103,24 @@ function answeredAddressBlacklisted(response, error) {
   return true;
 }
 
+/**
+ * The fixed `code` of an SSO refusal for the answer (`NO_LOCAL_ACCOUNT`,
+ * `EMAIL_NOT_VERIFIED`, ECCdigital/tickets#1478), none for any other.
+ *
+ * @returns {Object} `{ code }` or nothing, to spread into the answer
+ */
+function ssoAccountCode(error) {
+  return Object.values(SSO_ACCOUNT_CODES).includes(error?.code)
+    ? { code: error.code }
+    : {};
+}
+
 /** Why Keycloak's token did not sign in, for the log. */
 function ssoRefusal(error) {
   if (error.status === 404) return "unknown_user";
+  if (error.code === SSO_ACCOUNT_CODES.EMAIL_NOT_VERIFIED) {
+    return "email_not_verified";
+  }
   if (/suspended/.test(error.message)) return "suspended";
   return "invalid_token";
 }
@@ -203,6 +221,7 @@ class AuthenticationController {
       response.status(error.status || 401).json({
         success: false,
         message,
+        ...ssoAccountCode(error),
       });
     }
   }
@@ -231,6 +250,7 @@ class AuthenticationController {
       response.status(error.status || 401).json({
         success: false,
         message: error.message || "Token verification failed",
+        ...ssoAccountCode(error),
         ...(error.keycloakEmail ? { keycloakEmail: error.keycloakEmail } : {}),
       });
     }
@@ -418,6 +438,13 @@ class AuthenticationController {
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
       failRequestWith(response, error);
+      if (error.code === SSO_ACCOUNT_CODES.EMAIL_NOT_VERIFIED) {
+        return response.status(error.status).json({
+          success: false,
+          message: error.message,
+          code: error.code,
+        });
+      }
       response.status(error.status).send(error.message);
     }
   }

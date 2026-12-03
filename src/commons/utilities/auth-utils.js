@@ -3,6 +3,7 @@ const KeycloakVerifier = require("./keycloak-verifier");
 const jwt = require("jsonwebtoken");
 const { classifyToken } = require("./token-classifier");
 const UserManager = require("../data-managers/user-manager");
+const { SSO_ACCOUNT_CODES } = require("../services/sso/sso-account-codes");
 
 /**
  * Authenticate request if condition is met
@@ -39,7 +40,8 @@ const authenticateIfNeeded = async (req, condition) => {
         isLegacy: false,
       };
     } catch (error) {
-      if (error.status === 404) return null;
+      // No account, or one the token's e-mail does not confirm: anonymous.
+      if (Object.values(SSO_ACCOUNT_CODES).includes(error.code)) return null;
       throw error;
     }
   }
