@@ -6,6 +6,7 @@ const { User } = require("../../entities/user/user");
 const MembershipManager = require("../../data-managers/membership-manager");
 const KeycloakVerifier = require("../../utilities/keycloak-verifier");
 const BlacklistService = require("../blacklist/blacklist-service");
+const { NoLocalAccountError } = require("../../../errors/SsoAccountError");
 
 const SSO_PROVIDER = "keycloak";
 
@@ -59,7 +60,7 @@ class SsoService {
       });
       throw { message: "User already exist", status: 409 };
     } catch (error) {
-      if (error.status !== 404) {
+      if (!(error instanceof NoLocalAccountError)) {
         throw error;
       }
     }

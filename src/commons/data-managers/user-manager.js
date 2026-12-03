@@ -12,7 +12,11 @@ const {
   supervisionOf,
 } = require("../services/supervision/supervision-constants");
 const { ROLE_GROUPS, ROLE_LEVELS } = require("../entities/role/role-catalogue");
-const { SSO_ACCOUNT_CODES } = require("../services/sso/sso-account-codes");
+const {
+  EmailNotVerifiedError,
+  NoLocalAccountError,
+  SsoIdentityConflictError,
+} = require("../../errors/SsoAccountError");
 
 class UserManager {
   static async getUser(id, withSensitive = false) {
@@ -226,11 +230,11 @@ class UserManager {
    * @param {boolean} [options.syncKeycloakId=true] Whether to bind the
    *   account of a confirmed e-mail to `sub`; the signup only asks
    * @returns {Promise<Object>} The account
-   * @throws {{status: 409}} `sub` and `email` name two different accounts
-   * @throws {{status: 403, code: "EMAIL_NOT_VERIFIED"}} An account has the
-   *   e-mail, but the token does not confirm it
-   * @throws {{status: 404, code: "NO_LOCAL_ACCOUNT", keycloakEmail}} No
-   *   account
+   * @throws {SsoIdentityConflictError} `sub` and `email` name two different
+   *   accounts
+   * @throws {EmailNotVerifiedError} An account has the e-mail, but the token
+   *   does not confirm it
+   * @throws {NoLocalAccountError} No account
    */
   static async resolveKeycloakUser(
     claims,
@@ -253,10 +257,7 @@ class UserManager {
       emailUser &&
       keycloakUser.id.toLowerCase() !== emailUser.id.toLowerCase()
     ) {
-      throw {
-        message: "Identity conflict: email already bound to another account",
-        status: 409,
-      };
+      throw new SsoIdentityConflictError();
     }
 
     if (keycloakUser) {
@@ -264,20 +265,11 @@ class UserManager {
     }
 
     if (!emailUser) {
-      throw {
-        message: "User not found",
-        status: 404,
-        code: SSO_ACCOUNT_CODES.NO_LOCAL_ACCOUNT,
-        keycloakEmail: email || null,
-      };
+      throw new NoLocalAccountError(email || null);
     }
 
     if (claims.email_verified !== true) {
-      throw {
-        message: "Email address not verified by the identity provider",
-        status: 403,
-        code: SSO_ACCOUNT_CODES.EMAIL_NOT_VERIFIED,
-      };
+      throw new EmailNotVerifiedError();
     }
 
     if (syncKeycloakId && keycloakId) {

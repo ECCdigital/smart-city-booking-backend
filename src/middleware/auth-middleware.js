@@ -1,11 +1,13 @@
 const { JsonWebTokenError } = require("jsonwebtoken");
 const createComponentLogger = require("./logger");
+const { failRequestWith } = require("./logger");
 const JwtHelper = require("../commons/utilities/jwt-helper");
 const KeycloakVerifier = require("../commons/utilities/keycloak-verifier");
 const UserManager = require("../commons/data-managers/user-manager");
 const {
-  SSO_ACCOUNT_CODES,
-} = require("../commons/services/sso/sso-account-codes");
+  EmailNotVerifiedError,
+  NoLocalAccountError,
+} = require("../errors/SsoAccountError");
 
 const logger = createComponentLogger("auth-middleware");
 
@@ -117,14 +119,16 @@ const requireAuth = async (req, res, next) => {
       try {
         user = await UserManager.resolveKeycloakUser(decoded);
       } catch (error) {
-        if (error.code === SSO_ACCOUNT_CODES.NO_LOCAL_ACCOUNT) {
+        if (error instanceof NoLocalAccountError) {
+          failRequestWith(res, error);
           return res.status(401).json({
             success: false,
             message: "User not found in local system",
             code: error.code,
           });
         }
-        if (error.code === SSO_ACCOUNT_CODES.EMAIL_NOT_VERIFIED) {
+        if (error instanceof EmailNotVerifiedError) {
+          failRequestWith(res, error);
           return res.status(403).json({
             success: false,
             message: error.message,
