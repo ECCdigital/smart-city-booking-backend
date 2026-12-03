@@ -61,6 +61,17 @@
       Where the admission aborts - the compartments could not be held -
       the booking is taken back. A simulation answers the booking as it
       would be stored.
+
+      Customer uploads: where a position has upload fields "in the
+      checkout" (`checkoutUploadFields` of the public bookable), the
+      request is `multipart/form-data` instead, the body below as JSON in
+      the field `checkout` and each file in a field
+      `customerUpload:<fieldId>`. Every file is checked before anything is
+      stored; booking and files come about together or not at all. A
+      required field without a file refuses with
+      `checkout.customer_upload_required`, a file that is not accepted
+      with `checkout.customer_upload_refused`, its code and field in
+      `params`.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: simulate
@@ -86,6 +97,12 @@
             zipCode: "12345"
             location: "[City]"
             paymentProvider: invoice
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
     responses:
       "200":
         description: The booking and its payment, or the refusal
@@ -154,6 +171,26 @@
                     params:
                       paymentProvider: giroCockpit
                       bookingId: ABCD-EFGH
+      "400":
+        description: |
+          Multipart only, before the checkout runs: `checkout_body_invalid` (the
+          field `checkout` is no JSON object) or `checkout_file_field_invalid`
+          (a file in a field not named `customerUpload:<fieldId>`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+            example:
+              error: BadRequestError
+              code: checkout_body_invalid
+              statusCode: 400
+              params: {}
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
       "401":
         description: An offer behind a login, without a signed-in customer (`checkout.login_required`)
         content:
@@ -193,6 +230,14 @@
       An appointment refused after earlier ones were stored leaves those
       stored: validate the series first. With `simulate=true` the answer
       carries the group with the bookings it would make as `bookings`.
+
+      Customer uploads: as multipart like the single checkout, each file
+      in a field `customerUpload:<key>` with a key of the client's choice,
+      and `customerUploadTargets` naming for each key the appointments and
+      upload fields the file is handed in for. Every file is checked before
+      the first booking is stored; a required field "in the checkout" of
+      any appointment without a file refuses the checkout
+      (`checkout.customer_upload_required`, `params.attempts`).
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: simulate
@@ -232,6 +277,8 @@
                     type: array
                     items:
                       $ref: "#/components/schemas/CheckoutCustomFieldValue"
+                  customerUploadTargets:
+                    $ref: "#/components/schemas/CheckoutUploadTargets"
           example:
             bookableItems:
               - bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
@@ -244,6 +291,12 @@
             name: "[First name Last name]"
             mail: customer@example.org
             paymentProvider: invoice
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
     responses:
       "200":
         description: The group booking and its payment, or the refusal
@@ -294,6 +347,28 @@
                     params:
                       requiredRoles:
                         - 3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d
+      "400":
+        description: |
+          Multipart only, before the checkout runs: `checkout_body_invalid` (the
+          field `checkout` is no JSON object), `checkout_file_field_invalid`
+          (a file in a field not named `customerUpload:<key>`) or
+          `customer_upload_group_limit` (more files than a group takes,
+          `params.maxFiles`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+            example:
+              error: BadRequestError
+              code: checkout_body_invalid
+              statusCode: 400
+              params: {}
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
       "401":
         description: An offer behind a login, without a signed-in customer (`checkout.login_required`)
         content:
@@ -737,7 +812,9 @@
       The older form of `POST /api/v2/{tenant}/checkout`: the same body
       and the same checkout, but the answer is the booking itself, no
       payment is started - the client asks for it afterwards - and a
-      refusal is an HTTP status with the reason as plain text.
+      refusal is an HTTP status with the reason as plain text. It takes
+      multipart with customer uploads as the v2 route does; the refusals
+      of the multipart form itself are JSON, as there.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - $ref: "#/components/parameters/CheckoutSimulateQuery"
@@ -747,6 +824,12 @@
         application/json:
           schema:
             $ref: "#/components/schemas/CheckoutBookingAttempt"
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
     responses:
       "200":
         description: The booking as stored, with `simulate=true` as it would be stored
@@ -800,7 +883,9 @@
       apart from them, the answer is the group booking itself and no
       payment is started. The bookable the series is asked of is read
       from the first position of the first appointment, where it is named
-      as `bookable.id` beside `bookableId`.
+      as `bookable.id` beside `bookableId`. It takes multipart with
+      customer uploads as the v2 route does, `customerUploadTargets`
+      beside `bookingAttempts`.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - $ref: "#/components/parameters/CheckoutSimulateQuery"
@@ -814,6 +899,8 @@
               - bookingAttempts
               - contactData
             properties:
+              customerUploadTargets:
+                $ref: "#/components/schemas/CheckoutUploadTargets"
               bookingAttempts:
                 type: array
                 minItems: 1
@@ -862,6 +949,12 @@
               name: "[First name Last name]"
               mail: customer@example.org
             paymentProvider: invoice
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
     responses:
       "200":
         description: The group booking
@@ -1033,6 +1126,65 @@ components:
               description: The values of the custom fields the checkout asks for
               items:
                 $ref: "#/components/schemas/CheckoutCustomFieldValue"
+
+    CheckoutMultipartBody:
+      description: |
+        The checkout with customer uploads: the JSON body of the route as
+        text in `checkout`, and one file per form field
+        `customerUpload:<fieldId>` - at a group checkout
+        `customerUpload:<key>`, see `customerUploadTargets`. An upload
+        field takes one file.
+      type: object
+      required:
+        - checkout
+      properties:
+        checkout:
+          type: string
+          description: The body the route takes as `application/json`, as JSON text
+      additionalProperties:
+        type: string
+        format: binary
+
+    CheckoutUploadTargets:
+      description: |
+        Multipart only. For each file, by the key of its form field
+        `customerUpload:<key>`, the appointments and upload fields it is
+        handed in for. One file can stand for several appointments.
+      type: object
+      additionalProperties:
+        type: array
+        items:
+          type: object
+          required:
+            - attempt
+            - fieldId
+          properties:
+            attempt:
+              type: integer
+              minimum: 0
+              description: The index of the appointment among `bookingAttempts` as sent
+            fieldId:
+              type: string
+              description: The upload field of the bookable
+      example:
+        proof:
+          - attempt: 0
+            fieldId: liability-insurance
+          - attempt: 1
+            fieldId: liability-insurance
+
+    CheckoutUploadRequestError:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        statusCode:
+          type: integer
+        params:
+          type: object
+          additionalProperties: true
 
     CheckoutPrice:
       type: object

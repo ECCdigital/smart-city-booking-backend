@@ -1316,6 +1316,49 @@ components:
         mailAttach:
           type: boolean
 
+    BookableUploadField:
+      type: object
+      required:
+        - id
+        - label
+      properties:
+        id:
+          type: string
+          description: Stable; the notes on bookings refer to it
+        label:
+          type: string
+        hint:
+          type: string
+        consentText:
+          type: string
+        required:
+          type: boolean
+          default: false
+        formats:
+          type: array
+          items:
+            type: string
+            enum: [pdf, jpeg, png]
+        maxFileSizeMb:
+          type: number
+          nullable: true
+          description: Null is the limit of the instance
+        category:
+          type: string
+          enum: [normal, sensitive]
+          default: normal
+          description: A sensitive upload is deleted right after its check
+        timing:
+          type: string
+          enum: [checkout, beforeRelease, afterConfirmation]
+          default: checkout
+          description: When the customer hands the file in; `checkout` is with the checkout itself
+        deadlineDaysBeforeStart:
+          type: number
+          nullable: true
+          minimum: 0
+          description: For `afterConfirmation` only, days before the start of the booking; null is the start itself
+
     BookableLockerDetails:
       type: object
       description: |
@@ -1578,6 +1621,15 @@ components:
           type: array
           items:
             $ref: "#/components/schemas/BookableAttachment"
+        uploadFieldDefinitions:
+          type: array
+          description: |
+            The upload fields of the bookable: what a customer hands in
+            as a customer upload. A write is checked against the
+            customer uploads of the tenant and the instance and refused
+            with `400` and the reason of the first invalid field.
+          items:
+            $ref: "#/components/schemas/BookableUploadField"
         accessPointDetails:
           type: object
           description: The access points of the bookable and the buffer around a booking in which they open
