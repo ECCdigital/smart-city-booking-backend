@@ -43,6 +43,26 @@
                     `true` as soon as one tenant of the public tenant list
                     has an active access application (ECCdigital/tickets#459).
                     Derived on every read, never stored.
+                applications:
+                  type: array
+                  description: |
+                    The applications of the instance without their private
+                    data. The Keycloak application (`id: keycloak`) carries
+                    `serverUrl`, `realm`, `publicClient` and `kcIdpHint`,
+                    but neither the API client nor its secret.
+                  items:
+                    type: object
+                    properties:
+                      kcIdpHint:
+                        type: string
+                        example: Guben
+                        description: |
+                          Keycloak only: the alias of an identity provider
+                          in the realm, stored without blanks at its edges
+                          (ECCdigital/tickets#1480). The storefront and the
+                          BFF of the admin send it as `kc_idp_hint` with the
+                          silent check (`prompt=none`) only, never with the
+                          login by click. Empty: no hint.
 
 /api/instances:
   get:
