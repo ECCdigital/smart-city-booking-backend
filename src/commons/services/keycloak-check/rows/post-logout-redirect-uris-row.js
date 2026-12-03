@@ -5,9 +5,10 @@
  * entry, labelled with it as sent: the logout endpoint without
  * `id_token_hint` and without cookies redirects to an entry it accepts and
  * shows an error page (`400`) for one it does not. An entry ending in `*`
- * (the one of „Benutzer wechseln“) is probed without the `*` plus the
- * sample query `redirect=%2F`, the way Biletado sends it; an entry missing
- * its `*` in the realm is refused then.
+ * (a wildcard; Biletado itself names none since „Benutzer wechseln“ is
+ * gone, ECCdigital/tickets#1476 and #1477) is probed without the `*` plus
+ * the sample query `redirect=%2F`; an entry missing its `*` in the realm is
+ * refused then.
  *
  * Runs after the `token` part of row 2: logout does not ask whether the
  * Web-Client is enabled, and refuses every URI of an unknown one.

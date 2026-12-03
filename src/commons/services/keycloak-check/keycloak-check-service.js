@@ -41,7 +41,7 @@ const { STATUS, GENERIC_REASONS, finding } = require("./findings");
 
 /**
  * The steps after the realm, in the contract's evaluation order (1, token
- * part of 2, 4, authorize part of 2 and 3, 5, 6, 7, 8 and 9, 10). A step
+ * part of 2, 4, authorize part of 2 and 3, 5, 6, 7, 8 and 9, 10, 11). A step
  * is one line in its slot, `require("./rows/<file>")` or one of several
  * steps a module exports; a step stands after every step whose rows it
  * reads.
@@ -67,6 +67,8 @@ const STEPS = [
   require("./rows/client-roles-row"),
   // Row 10 (#101): Portal-URL.
   require("./rows/portal-row"),
+  // Row 11 (#1481): kc_idp_hint, only with a stored hint; after row 4.
+  require("./rows/idp-hint-row"),
 ];
 
 /** The stored values no probe can do without, in the order of the form. */
@@ -156,6 +158,7 @@ class KeycloakCheckService {
       publicClient: app.publicClient,
       privateClient: app.privateClient,
       privateClientSecret: app.privateClientSecret,
+      kcIdpHint: app.kcIdpHint || null,
       roleMappingActive: Boolean(app.roleMapping?.active),
       portalUrl: portal.portalUrl || null,
       mode: request.mode,

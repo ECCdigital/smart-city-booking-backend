@@ -14,6 +14,7 @@ const RegistrationService = require("../../../commons/services/user/registration
 const ApiResponse = require("../../../commons/utilities/api-response");
 const {
   BaseError,
+  BadRequestError,
   ConflictError,
   TooManyRequestsError,
 } = require("../../../errors/BaseError");
@@ -21,6 +22,11 @@ const {
   CHECKOUT_REASONS,
 } = require("../../../commons/services/checkout/checkout-reasons");
 const CardAuthService = require("../../../commons/services/card-auth/card-auth-service");
+const {
+  EmailNotVerifiedError,
+  NoLocalAccountError,
+  ssoAccountCodeOf,
+} = require("../../../errors/SsoAccountError");
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 
@@ -100,9 +106,28 @@ function answeredAddressBlacklisted(response, error) {
   return true;
 }
 
+/**
+ * The HTTP status of an error of the SSO and card sign-in: a typed error's
+ * `statusCode`, else the `status` of the plain objects their services throw.
+ */
+const statusOf = (error) =>
+  error instanceof BaseError ? error.statusCode : error?.status;
+
+/**
+ * The fixed `code` of an SSO refusal for the answer (`NO_LOCAL_ACCOUNT`,
+ * `EMAIL_NOT_VERIFIED`, ECCdigital/tickets#1478), none for any other.
+ *
+ * @returns {Object} `{ code }` or nothing, to spread into the answer
+ */
+function ssoAccountCode(error) {
+  const code = ssoAccountCodeOf(error);
+  return code ? { code } : {};
+}
+
 /** Why Keycloak's token did not sign in, for the log. */
 function ssoRefusal(error) {
-  if (error.status === 404) return "unknown_user";
+  if (error instanceof NoLocalAccountError) return "unknown_user";
+  if (error instanceof EmailNotVerifiedError) return "not_verified";
   if (/suspended/.test(error.message)) return "suspended";
   return "invalid_token";
 }
@@ -121,7 +146,8 @@ function cardRefusal(error) {
  * error goes to the request line, which names it, once.
  */
 function logSigninFailure(method, error, refusalOf, response) {
-  if (typeof error?.status === "number" && error.status < 500) {
+  const status = statusOf(error);
+  if (typeof status === "number" && status < 500) {
     logSignin({
       method,
       result: SIGNIN_RESULT.REJECTED,
@@ -196,13 +222,14 @@ class AuthenticationController {
     } catch (error) {
       logSigninFailure("sso", error, ssoRefusal, response);
       const message =
-        error.status === 404
+        error instanceof NoLocalAccountError
           ? "User not found. Registration required."
           : error.message || "SSO authentication failed";
       failRequestWith(response, error);
-      response.status(error.status || 401).json({
+      response.status(statusOf(error) || 401).json({
         success: false,
         message,
+        ...ssoAccountCode(error),
       });
     }
   }
@@ -228,10 +255,12 @@ class AuthenticationController {
       });
     } catch (error) {
       failRequestWith(response, error);
-      response.status(error.status || 401).json({
+      const keycloakEmail = error.params?.keycloakEmail;
+      response.status(statusOf(error) || 401).json({
         success: false,
         message: error.message || "Token verification failed",
-        ...(error.keycloakEmail ? { keycloakEmail: error.keycloakEmail } : {}),
+        ...ssoAccountCode(error),
+        ...(keycloakEmail ? { keycloakEmail } : {}),
       });
     }
   }
@@ -417,8 +446,18 @@ class AuthenticationController {
       response.sendStatus(201);
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
+      if (error instanceof BadRequestError) {
+        return ApiResponse.fail(response, error);
+      }
       failRequestWith(response, error);
-      response.status(error.status).send(error.message);
+      if (error instanceof EmailNotVerifiedError) {
+        return response.status(error.statusCode).json({
+          success: false,
+          message: error.message,
+          code: error.code,
+        });
+      }
+      response.status(statusOf(error)).send(error.message);
     }
   }
 

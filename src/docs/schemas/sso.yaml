@@ -1,0 +1,28 @@
+# swagger/schemas/sso.yaml
+
+components:
+  schemas:
+    SsoAccountRefusal:
+      type: object
+      description: |
+        The refusal when the account of a Keycloak token is not found or not
+        bound (ECCdigital/tickets#1478). `code` is fixed; a client tells the
+        cases apart by it, never by `message`.
+      required: [success, message, code]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        message:
+          type: string
+          description: |
+            Free text, kept as before: `User not found in local system` for
+            a bearer token without an account.
+        code:
+          type: string
+          enum: [NO_LOCAL_ACCOUNT, EMAIL_NOT_VERIFIED]
+          description: |
+            `NO_LOCAL_ACCOUNT`: no account for the token's `sub` or `email`.
+            `EMAIL_NOT_VERIFIED`: an account has the token's `email`, but the
+            token does not carry `email_verified: true`, so the account is not
+            bound.

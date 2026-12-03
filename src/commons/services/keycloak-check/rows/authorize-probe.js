@@ -32,12 +32,14 @@ function randomValue() {
  * @param {Object} [options]
  * @param {?string} [options.challengeMethod="S256"] The PKCE method,
  *   `S256` or `plain`; `null` sends no challenge at all
+ * @param {?string} [options.idpHint=null] An identity provider's alias,
+ *   sent as `kc_idp_hint` (row 11)
  * @returns {Promise<Object>} The probe result
  */
 function probeAuthorize(
   context,
   redirectUri,
-  { challengeMethod = "S256" } = {},
+  { challengeMethod = "S256", idpHint = null } = {},
 ) {
   const query = {
     client_id: context.publicClient,
@@ -51,6 +53,7 @@ function probeAuthorize(
     query.code_challenge = randomValue();
     query.code_challenge_method = challengeMethod;
   }
+  if (idpHint) query.kc_idp_hint = idpHint;
   return probe({ url: `${context.oidcBase}/auth`, query });
 }
 
