@@ -90,7 +90,10 @@ class Tenant {
    * entry is built key by key - an application carries its provider's
    * credentials, and nothing of it leaves but what is named here.
    *
-   * @returns {Array<{ id: string, customerService: { name, phone, email } }>}
+   * The title names the provider to the customer; it is `null` when the
+   * application has none.
+   *
+   * @returns {Array<{ id: string, title: string|null, customerService: { name, phone, email } }>}
    */
   _exportPublicAccessApps() {
     return (this.applications || [])
@@ -100,6 +103,7 @@ class Tenant {
       )
       .map((app) => ({
         id: app.id,
+        title: app.title || null,
         customerService: {
           name: app.customerService.name,
           phone: app.customerService.phone,

@@ -514,6 +514,10 @@ components:
             properties:
               id:
                 type: string
+              title:
+                type: string
+                nullable: true
+                description: The name of the provider, `null` when the application has no title
               customerService:
                 type: object
                 properties:
