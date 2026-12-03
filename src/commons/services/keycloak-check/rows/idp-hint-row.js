@@ -17,9 +17,18 @@
  * stored hint.
  */
 
-const { STATUS, finding, originAndPath, notCheckable } = require("../findings");
+const {
+  STATUS,
+  finding,
+  originAndPath,
+  redirectTargetOf,
+  notCheckable,
+} = require("../findings");
 const { probeAuthorize, errorSentBackTo } = require("./authorize-probe");
 const { firstAcceptedRedirectUri } = require("./redirect-uris-row");
+const {
+  REASONS: { NO_REDIRECT_URI_ACCEPTED },
+} = require("./web-client-authorize-rows");
 const {
   WEB_CLIENT_INVALID,
   webClientUnknownOrDisabled,
@@ -30,7 +39,6 @@ const ROW_ID = 11;
 const REASONS = Object.freeze({
   FORWARDED: "idp_hint_forwarded",
   NOT_FORWARDED: "idp_hint_not_forwarded",
-  NO_REDIRECT_URI_ACCEPTED: "no_redirect_uri_accepted",
 });
 
 /**
@@ -53,14 +61,10 @@ function brokerLoginOf(context) {
  */
 function forwardedToBroker(context, result) {
   if (result.outcome !== "response") return false;
-  if (result.status < 300 || result.status >= 400) return false;
-  const location = result.headers.location;
-  if (!location) return false;
-  try {
-    return originAndPath(location, result.url) === brokerLoginOf(context);
-  } catch {
-    return false;
-  }
+  const target = redirectTargetOf(result);
+  return (
+    target !== null && originAndPath(target.href) === brokerLoginOf(context)
+  );
 }
 
 /**
@@ -78,7 +82,7 @@ async function evaluate(context, results) {
     return;
   }
   if (!uri) {
-    results.set(ROW_ID, finding(STATUS.NA, REASONS.NO_REDIRECT_URI_ACCEPTED));
+    results.set(ROW_ID, finding(STATUS.NA, NO_REDIRECT_URI_ACCEPTED));
     return;
   }
   const result = await probeAuthorize(context, uri, {

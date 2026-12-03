@@ -119,6 +119,19 @@ function locationOf(result) {
 }
 
 /**
+ * Where a redirect points, resolved against the probed address; `null`
+ * for an answer that is no redirect (3xx) or carries no readable
+ * `Location`.
+ *
+ * @param {Object} result The probe result of an answer
+ * @returns {?URL} The target
+ */
+function redirectTargetOf(result) {
+  if (result.status < 300 || result.status >= 400) return null;
+  return locationOf(result);
+}
+
+/**
  * The `na` finding for a probe whose result matches no known case of its
  * row: no answer in time, no connection, or an answer the row does not
  * know. Of an answer it names the status, the `error` code (JSON body or
@@ -158,5 +171,6 @@ module.exports = {
   partOf,
   rowOfParts,
   originAndPath,
+  redirectTargetOf,
   notCheckable,
 };
