@@ -38,6 +38,10 @@ const { User } = require("../src/commons/entities/user/user");
 const { USER_HOOK_TYPES } = require("../src/commons/entities/user/userHook");
 const { personHash } = require("../src/middleware/log-hash");
 const {
+  EmailNotVerifiedError,
+  NoLocalAccountError,
+} = require("../src/errors/SsoAccountError");
+const {
   TokenSessionModel,
 } = require("../src/commons/schemas/tokenSessionSchema");
 const { whenIdle } = require("../src/commons/services/user/after-answer");
@@ -257,9 +261,23 @@ describe("auth: log lines of sign-in, tokens and rate limits (ECCdigital/tickets
     const ssoRefusals = [
       [
         "an account the API does not know",
-        { message: "User not active", status: 404 },
+        new NoLocalAccountError("neu@example.test"),
         "unknown_user",
-        { status: 404, message: "User not found. Registration required." },
+        {
+          status: 404,
+          message: "User not found. Registration required.",
+          code: "NO_LOCAL_ACCOUNT",
+        },
+      ],
+      [
+        "an account whose e-mail the token does not confirm",
+        new EmailNotVerifiedError(),
+        "not_verified",
+        {
+          status: 403,
+          message: "Email address not verified by the identity provider",
+          code: "EMAIL_NOT_VERIFIED",
+        },
       ],
       [
         "a suspended account",
@@ -284,6 +302,7 @@ describe("auth: log lines of sign-in, tokens and rate limits (ECCdigital/tickets
         assert.deepStrictEqual(res.body, {
           success: false,
           message: answer.message,
+          ...(answer.code ? { code: answer.code } : {}),
         });
         const lines = linesOf("auth.signin");
         assert.strictEqual(lines.length, 1);

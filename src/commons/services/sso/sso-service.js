@@ -6,6 +6,8 @@ const { User } = require("../../entities/user/user");
 const MembershipManager = require("../../data-managers/membership-manager");
 const KeycloakVerifier = require("../../utilities/keycloak-verifier");
 const BlacklistService = require("../blacklist/blacklist-service");
+const { BadRequestError } = require("../../../errors/BaseError");
+const { NoLocalAccountError } = require("../../../errors/SsoAccountError");
 
 const SSO_PROVIDER = "keycloak";
 
@@ -51,6 +53,11 @@ class SsoService {
       throw { message: "User not active", status: 404 };
     }
 
+    // The account's id is the claim `email`; `preferred_username` is none.
+    if (!kcResponse.email) {
+      throw new BadRequestError("sso_email_missing");
+    }
+
     await BlacklistService.assertMayRegister(kcResponse.email);
 
     try {
@@ -59,7 +66,7 @@ class SsoService {
       });
       throw { message: "User already exist", status: 409 };
     } catch (error) {
-      if (error.status !== 404) {
+      if (!(error instanceof NoLocalAccountError)) {
         throw error;
       }
     }
