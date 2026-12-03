@@ -285,9 +285,10 @@ components:
 
     KeycloakCheckStatus:
       type: string
-      enum: [ok, fail, na, info]
+      enum: [ok, fail, na, warn, info]
       description: |
-        `ok` erfüllt, `fail` nicht erfüllt, `na` nicht prüfbar, `info`
+        `ok` erfüllt, `fail` nicht erfüllt, `na` nicht prüfbar, `warn`
+        Warnung (set up wrong, but the sign-in still works), `info`
         Information.
 
     KeycloakCheckRow:
@@ -295,12 +296,12 @@ components:
       required: [id, status, reason]
       description: |
         A row with `parts` carries the worst part status (`fail` > `na` >
-        `info` > `ok`) and the reason of the first part with that status.
+        `warn` > `info` > `ok`) and the reason of the first part with that status.
         `details` is absent when there is nothing to say.
       properties:
         id:
           type: integer
-          description: The requirement, 1 (realm and issuer) to 10.
+          description: The requirement, 1 (realm and issuer) to 11.
           example: 1
         status:
           $ref: "#/components/schemas/KeycloakCheckStatus"
@@ -359,6 +360,15 @@ components:
             no redirect to the stored realm's authorize endpoint),
             `portal_url_missing` (`na`, no stored Portal-URL or no
             storefront entry in the body).
+            Row 11 (`kc_idp_hint`, only with a stored hint; the
+            Authorize-Probe with the first redirect URI row 4 accepted,
+            `prompt=none` and the hint): `idp_hint_forwarded` (`ok`,
+            `{ hint }`, a redirect to `<issuer>/broker/<hint>/login`),
+            `idp_hint_not_forwarded` (`warn`, `{ hint, error:
+            login_required }`, sent back to the redirect URI: alias unknown,
+            or „Accepts prompt=none forward from client“ off at the identity
+            provider); always `na`: `no_redirect_uri_accepted`,
+            `web_client_invalid`.
             Any row or part, always `na`: `unexpected_response`
             (`{ httpStatus, error?, location? }`, `location` origin and path
             only), `timeout` (`{ url }`), `unreachable` (`{ url, code }`),
