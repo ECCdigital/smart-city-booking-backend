@@ -1,16 +1,16 @@
 const UserManager = require("../../../commons/data-managers/user-manager");
 const { User } = require("../../../commons/entities/user/user");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const UserService = require("../../../commons/services/user-service");
 const SuspensionService = require("../../../commons/services/user/suspension-service");
 const BlacklistService = require("../../../commons/services/blacklist/blacklist-service");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const { ForbiddenError, NotFoundError } = require("../../../errors/BaseError");
 
-const logger = bunyan.createLogger({
-  name: "user-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const { personHash } = require("../../../middleware/log-hash");
+
+const logger = createComponentLogger("user-controller");
 
 /**
  * A user as the instance owner's user routes answer them: with the
@@ -47,8 +47,6 @@ class UserController {
    */
   static async getUsers(request, response) {
     try {
-      const user = request.user;
-
       const users = await UserManager.getUsers(true, {
         suspended: request.query.suspended === "true",
       });
@@ -56,12 +54,9 @@ class UserController {
         users.map((entity) => entity.exportForInstance()),
       );
 
-      logger.info(
-        `Instance -- sending ${userObjects.length} users to user ${user?.id}`,
-      );
       response.status(200).send(userObjects);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get Users");
     }
   }
@@ -75,7 +70,6 @@ class UserController {
    */
   static async getUser(request, response) {
     try {
-      const user = request.user;
       const id = request.params.id;
 
       if (!id) {
@@ -87,12 +81,9 @@ class UserController {
         return UserController._notFound(response, id);
       }
 
-      logger.info(
-        `Instance -- Sending user ${userObject.id} to user ${user?.id}`,
-      );
       response.status(200).send(await withMatch(userObject));
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("Could not get user");
     }
   }
@@ -131,7 +122,6 @@ class UserController {
    */
   static async createUser(request, response) {
     try {
-      const user = request.user;
       const userObject = new User(request.body);
       // Suspending is an action of its own: a new
       // user is never suspended, and no client writes the record.
@@ -139,14 +129,11 @@ class UserController {
       userObject.suspension = null;
       userObject.setPassword(userObject.secret);
       const newUser = await UserManager.createUser(userObject);
-      logger.info(
-        ` Instance -- created user ${userObject.id} by user ${user?.id}`,
-      );
       // The person as `GET /users/:id` shows them: never the password
       // hash (ECCdigital/tickets#260).
       response.status(200).send(newUser.exportPublic());
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not create user");
     }
   }
@@ -160,8 +147,6 @@ class UserController {
    */
   static async updateUser(request, response) {
     try {
-      const user = request.user;
-
       const newInfos = { id: request.body.id };
       const keycloakId = String(request.body.keycloakId || "").trim();
 
@@ -218,10 +203,9 @@ class UserController {
         );
       }
 
-      logger.info(`updated user ${newInfos.id} by user ${user?.id}`);
       response.sendStatus(200);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not update user");
     }
   }
@@ -231,7 +215,6 @@ class UserController {
    */
   static async changeUserId(request, response) {
     try {
-      const actor = request.user;
       const currentId = request.params.id;
       const { newId, keycloakId = null, anonymize = false } = request.body;
       const currentUser = await UserController._findRawUserByIdOrKeycloak(
@@ -249,12 +232,9 @@ class UserController {
         anonymize,
       });
 
-      logger.info(
-        `changed user id ${changeResult.previousId} -> ${changeResult.id} by user ${actor?.id}`,
-      );
       response.status(200).send(changeResult);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response
         .status(error.status || 500)
         .send(error.message || "could not change user id");
@@ -272,9 +252,6 @@ class UserController {
         by: request.user.id,
         blacklist: request.body?.blacklist === true,
       });
-      logger.info(
-        `Instance -- suspended user ${user.id} by user ${request.user.id}`,
-      );
       response.status(200).send(await withMatch(user));
     } catch (error) {
       next(error);
@@ -303,10 +280,8 @@ class UserController {
     try {
       const user = await SuspensionService.unsuspend(request.params.id, {
         removeBlacklistEntry: request.query.removeBlacklistEntry === "true",
+        by: request.user.id,
       });
-      logger.info(
-        `Instance -- lifted the suspension of user ${user.id} by user ${request.user.id}`,
-      );
       response.status(200).send(await withMatch(user));
     } catch (error) {
       next(error);
@@ -327,9 +302,6 @@ class UserController {
       const id = request.params.id;
       const keycloakId = request.query.keycloakId || request.body?.keycloakId;
       if (!id) {
-        logger.warn(
-          `Instance -- Could not remove user by user ${user?.id}. Missing required parameters.`,
-        );
         return response.sendStatus(400);
       }
 
@@ -344,11 +316,17 @@ class UserController {
       const userObject = rawUser.toEntity();
       await UserService.deleteUser(userObject.id);
       logger.info(
-        `Instance -- removed user ${userObject.id} by user ${user?.id}`,
+        {
+          logEvent: "account.delete",
+          result: "ok",
+          userHash: personHash(userObject.id),
+          actorHash: personHash(user?.id),
+        },
+        "Account removed",
       );
       response.sendStatus(200);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not remove user");
     }
   }
@@ -399,7 +377,7 @@ class UserController {
 
       response.status(200).send(updatedUser);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(response, error);
       response.status(500).send("could not update user");
     }
   }
@@ -413,7 +391,6 @@ class UserController {
    */
   static async getUserIds(request, response) {
     try {
-      const user = request.user;
       const filterRoles = !!request.query.roles
         ? request.query.roles.split(",")
         : [];
@@ -428,12 +405,9 @@ class UserController {
         }
       });
 
-      logger.info(
-        `Instance -- sending ${filteredUserObjects.length} user ids to user ${user?.id}`,
-      );
       response.status(200).send(filteredUserObjects.map((user) => user.id));
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get User IDs");
     }
   }

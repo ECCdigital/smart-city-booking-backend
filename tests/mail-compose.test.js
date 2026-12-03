@@ -91,7 +91,10 @@ describe("compose: a notice as mail values", function () {
         to: CUSTOMER,
         bcc: TENANT_MAIL,
         subject: "Stadthalle Musterstadt: Ihre Buchung, Erika Musterfrau",
+        groupBookingId: null,
       });
+      // The bookings the mail is about, for its line mail.send.
+      expect(mail.bookingIds).to.deep.equal(["B-1"]);
       expect(filenames(mail)).to.deep.equal([
         "RE-1.pdf",
         "Hausordnung.pdf",
@@ -249,6 +252,8 @@ describe("compose: a notice as mail values", function () {
       expect(mails).to.have.length(1);
       const [mail] = mails;
       expect(mail.to).to.equal(CUSTOMER);
+      expect(mail.bookingIds).to.deep.equal(GROUP_MEMBER_IDS);
+      expect(mail.groupBookingId).to.equal(GROUP);
       expect(filenames(mail)).to.deep.equal([
         "RE-2.pdf",
         "Hausordnung.pdf",

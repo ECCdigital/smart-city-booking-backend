@@ -1,11 +1,19 @@
 const UserManager = require("../../../commons/data-managers/user-manager");
 const { User } = require("../../../commons/entities/user/user");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const {
+  failRequestWith,
+  routineRequest,
+} = require("../../../middleware/logger");
+const { personHash } = require("../../../middleware/log-hash");
+const { logTokenRefusal } = require("../../../middleware/auth-middleware");
+const { SIGNIN_RESULT, logSignin } = require("../signin-log");
 const SsoService = require("../../../commons/services/sso/sso-service");
 const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const {
+  BaseError,
   ConflictError,
   TooManyRequestsError,
 } = require("../../../errors/BaseError");
@@ -16,10 +24,43 @@ const CardAuthService = require("../../../commons/services/card-auth/card-auth-s
 
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 
-const logger = bunyan.createLogger({
-  name: "authentication-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("authentication-controller");
+
+/**
+ * Writes the refusal of an account request (`account.*`) with its code in
+ * `reason` and the address that was entered as `user_hash`.
+ *
+ * @param {Object} event `logEvent` and, where the request has one, `step`
+ * @param {string} reason
+ * @param {*} address The address of the request, as it was entered
+ */
+function logRefused(event, reason, address) {
+  logger.info(
+    {
+      ...event,
+      result: "rejected",
+      reason,
+      userHash: typeof address === "string" ? personHash(address) : undefined,
+    },
+    "Account request refused",
+  );
+}
+
+const SIGNUP = { logEvent: "account.signup" };
+const VERIFY_REQUEST = { logEvent: "account.verify", step: "request" };
+const VERIFY_CONFIRM = { logEvent: "account.verify", step: "confirm" };
+const RESET_REQUEST = { logEvent: "account.password_reset", step: "request" };
+const RESET_CONFIRM = { logEvent: "account.password_reset", step: "confirm" };
+const PASSWORD_CHANGE = { logEvent: "account.password_change" };
+
+/**
+ * Whether an error is a refusal of the request with a code of the API (a
+ * 4xx of a `BaseError`), not a failure.
+ */
+const refusedWithCode = (error) =>
+  error instanceof BaseError &&
+  error.statusCode >= 400 &&
+  error.statusCode < 500;
 
 /** The one answer of signup and resend, whatever the address (#259). */
 const VERIFICATION_MAIL_ANSWER = {
@@ -27,6 +68,19 @@ const VERIFICATION_MAIL_ANSWER = {
   message:
     "If the address is not verified yet, a verification mail has been sent",
 };
+
+/**
+ * Names what an account request failed with: a refusal the service gave a
+ * `reason` as `rejected` in the account line, anything else in the request
+ * line. The answer stays the caller's.
+ */
+function logRefusedOrFail(response, event, error, address) {
+  if (typeof error?.reason === "string") {
+    logRefused(event, error.reason, address);
+  } else {
+    failRequestWith(response, error);
+  }
+}
 
 /**
  * Answers the refusal of an address on the blacklist
@@ -44,6 +98,38 @@ function answeredAddressBlacklisted(response, error) {
   }
   response.status(409).json({ error: error.code, params: error.params });
   return true;
+}
+
+/** Why Keycloak's token did not sign in, for the log. */
+function ssoRefusal(error) {
+  if (error.status === 404) return "unknown_user";
+  if (/suspended/.test(error.message)) return "suspended";
+  return "invalid_token";
+}
+
+/** Why a card did not sign in, for the log. */
+function cardRefusal(error) {
+  if (error.reason === "email_not_verified") return "not_verified";
+  if (/suspended/.test(error.message)) return "suspended";
+  if (error.reason) return `card_${error.reason}`;
+  return "card_app_unavailable";
+}
+
+/**
+ * Writes a sign-in by SSO or card that failed: refused (status below 500)
+ * as `auth.signin` `rejected` with the reason `refusalOf` names; any other
+ * error goes to the request line, which names it, once.
+ */
+function logSigninFailure(method, error, refusalOf, response) {
+  if (typeof error?.status === "number" && error.status < 500) {
+    logSignin({
+      method,
+      result: SIGNIN_RESULT.REJECTED,
+      reason: refusalOf(error),
+    });
+  } else {
+    failRequestWith(response, error);
+  }
 }
 
 /**
@@ -69,7 +155,11 @@ class AuthenticationController {
         context,
       );
 
-      logger.info(`User ${user.id} signed in.`);
+      logSignin({
+        method: "password",
+        result: SIGNIN_RESULT.OK,
+        address: user.id,
+      });
       response.status(200).json({
         user: requestedUser,
         permissions,
@@ -77,7 +167,7 @@ class AuthenticationController {
         refreshToken,
       });
     } catch (error) {
-      logger.error(`could not sign in ${user?.id}`, error);
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -95,7 +185,7 @@ class AuthenticationController {
 
       const user = await SsoService.handleLogin(token);
 
-      logger.info(`SSO login for user ${user.id}`);
+      logSignin({ method: "sso", result: SIGNIN_RESULT.OK, address: user.id });
 
       response.status(200).json({
         success: true,
@@ -104,11 +194,12 @@ class AuthenticationController {
         authType: "keycloak",
       });
     } catch (error) {
-      logger.error("SSO login failed:", error);
+      logSigninFailure("sso", error, ssoRefusal, response);
       const message =
         error.status === 404
           ? "User not found. Registration required."
           : error.message || "SSO authentication failed";
+      failRequestWith(response, error);
       response.status(error.status || 401).json({
         success: false,
         message,
@@ -136,7 +227,7 @@ class AuthenticationController {
         authType: "keycloak",
       });
     } catch (error) {
-      logger.error("SSO verify failed:", error.message);
+      failRequestWith(response, error);
       response.status(error.status || 401).json({
         success: false,
         message: error.message || "Token verification failed",
@@ -188,7 +279,15 @@ class AuthenticationController {
         await JwtHelper.revokeToken(refreshToken, "token_rotation");
       }
 
-      logger.info(`Tokens refreshed for user ${user.id}`);
+      logger.debug(
+        {
+          logEvent: "auth.refresh",
+          result: "ok",
+          userHash: personHash(user.id),
+        },
+        "Tokens refreshed",
+      );
+      routineRequest(response);
 
       response.json({
         success: true,
@@ -196,7 +295,7 @@ class AuthenticationController {
         refreshToken: newRefreshToken,
       });
     } catch (error) {
-      logger.error("Token refresh failed:", error);
+      logTokenRefusal(error);
       response.status(401).json({
         success: false,
         message: "Invalid refresh token",
@@ -231,6 +330,7 @@ class AuthenticationController {
       } = request.body;
 
       if (typeof userID !== "string" || !userID.trim() || !password) {
+        logRefused(SIGNUP, "missing_credentials", userID);
         return response.status(400).send("Email and password are required");
       }
 
@@ -261,11 +361,14 @@ class AuthenticationController {
 
       return response.status(201).json(VERIFICATION_MAIL_ANSWER);
     } catch (error) {
+      if (refusedWithCode(error)) {
+        logRefused(SIGNUP, error.code, request.body.id);
+      }
+      failRequestWith(response, error);
       if (error instanceof TooManyRequestsError) {
         return ApiResponse.fail(response, error);
       }
       if (answeredAddressBlacklisted(response, error)) return;
-      logger.error("Could not sign up user", error);
       if (error.status) {
         return response.status(error.status).send(error.message);
       }
@@ -283,6 +386,7 @@ class AuthenticationController {
     const { id, verifyUrl, nextUrl } = request.body;
 
     if (!id) {
+      logRefused(VERIFY_REQUEST, "missing_address");
       return response.status(400).send("Email is required");
     }
 
@@ -295,10 +399,11 @@ class AuthenticationController {
       });
       return response.status(202).json(VERIFICATION_MAIL_ANSWER);
     } catch (error) {
+      if (refusedWithCode(error)) logRefused(VERIFY_REQUEST, error.code, id);
       if (error instanceof TooManyRequestsError) {
         return ApiResponse.fail(response, error);
       }
-      logger.error("Verification resend failed:", error);
+      failRequestWith(response, error);
       return response.status(500).send("Internal server error");
     }
   }
@@ -312,6 +417,7 @@ class AuthenticationController {
       response.sendStatus(201);
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
+      failRequestWith(response, error);
       response.status(error.status).send(error.message);
     }
   }
@@ -329,15 +435,23 @@ class AuthenticationController {
           await JwtHelper.revokeToken(refreshToken, "logout");
         }
 
-        logger.info(`User ${request.user?.id} signed out, tokens revoked`);
+        logger.debug(
+          {
+            logEvent: "auth.signout",
+            result: "ok",
+            userHash: personHash(request.user?.id),
+          },
+          "Signed out",
+        );
       }
+      routineRequest(response);
 
       response.status(200).json({
         success: true,
         message: "Logged out successfully",
       });
     } catch (error) {
-      logger.error("Signout error:", error);
+      failRequestWith(response, error);
       response.status(500).json({
         success: false,
         message: "Logout failed",
@@ -357,7 +471,8 @@ class AuthenticationController {
       const requestedUser = await UserManager.getUser(user.id, false);
 
       response.status(200).send({ user: requestedUser, permissions });
-    } catch {
+    } catch (error) {
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -368,11 +483,13 @@ class AuthenticationController {
     try {
       const additionalUrl = await UserService.releaseHook(hookID);
 
-      logger.info(`Hook ${hookID} released.`);
-
+      // No line: the hook id is a secret, and a release says nothing.
       response.redirect(`${process.env.FRONTEND_URL}${additionalUrl}`);
     } catch (err) {
-      logger.error(err);
+      // A link not found or used before is no failure of the API.
+      if (!(err?.status < 500)) {
+        logger.error({ err }, "Hook could not be released");
+      }
       response.redirect(`${process.env.FRONTEND_URL}/login`);
     }
   }
@@ -386,6 +503,7 @@ class AuthenticationController {
     const { id, resetUrl } = request.body;
 
     if (!id) {
+      logRefused(RESET_REQUEST, "missing_address");
       return response.status(400).send("Email is required");
     }
 
@@ -399,10 +517,11 @@ class AuthenticationController {
         .status(200)
         .send("If the email exists, a reset link has been sent");
     } catch (error) {
+      if (refusedWithCode(error)) logRefused(RESET_REQUEST, error.code, id);
       if (error instanceof TooManyRequestsError) {
         return ApiResponse.fail(response, error);
       }
-      logger.error("Forgot password request failed:", error);
+      failRequestWith(response, error);
       return response.status(500).send("Internal server error");
     }
   }
@@ -411,15 +530,20 @@ class AuthenticationController {
     const { token, password, id } = request.body;
 
     if (!token || !password || !id) {
+      logRefused(RESET_CONFIRM, "missing_token", id);
       return response.status(400).send("Token, password, and ID are required");
     }
 
     try {
       await UserService.resetPasswordWithToken(token, password, id);
-      logger.info(`Password reset via token for user ${id}.`);
+      logger.info(
+        { ...RESET_CONFIRM, result: "ok", userHash: personHash(id) },
+        "Password reset",
+      );
       return response.status(200).send("Password reset successfully");
     } catch (error) {
-      logger.error(`Password reset via token failed for user ${id}:`, error);
+      logRefusedOrFail(response, RESET_CONFIRM, error, id);
+      failRequestWith(response, error);
       return response
         .status(error.status || 500)
         .send(error.message || "Password reset failed");
@@ -445,6 +569,7 @@ class AuthenticationController {
       !currentPassword ||
       !password
     ) {
+      logRefused(PASSWORD_CHANGE, "missing_password", request.user?.id);
       return response
         .status(400)
         .send("Current password and password are required");
@@ -457,14 +582,30 @@ class AuthenticationController {
         user.authType !== "local" ||
         !user.verifyPassword(currentPassword)
       ) {
+        logRefused(
+          PASSWORD_CHANGE,
+          !user
+            ? "unknown_user"
+            : user.authType !== "local"
+              ? "sso_account"
+              : "wrong_password",
+          request.user.id,
+        );
         return response.status(403).send("Current password is wrong");
       }
 
       await UserService.resetPassword(user, password);
-      logger.info(`Password reset for user ${user.id}.`);
+      logger.info(
+        {
+          ...PASSWORD_CHANGE,
+          result: "ok",
+          userHash: personHash(user.id),
+        },
+        "Password change asked for",
+      );
       return response.sendStatus(200);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("could not reset password");
     }
   }
@@ -492,6 +633,7 @@ class AuthenticationController {
     const { token, id } = request.body;
 
     if (!token || !id) {
+      logRefused(VERIFY_CONFIRM, "missing_token", id);
       return response.status(400).send("Token and ID are required");
     }
 
@@ -500,14 +642,18 @@ class AuthenticationController {
       if (!success) {
         throw new Error("Email verification failed");
       }
-      logger.info(`Email verified for user ${id}.`);
+      logger.info(
+        { ...VERIFY_CONFIRM, result: "ok", userHash: personHash(id) },
+        "Email verified",
+      );
       return response.status(200).json({
         success: true,
         message: "Email verified successfully",
         nextUrl: nextUrl ?? null,
       });
     } catch (error) {
-      logger.error(`Email verification failed for user ${id}:`, error);
+      logRefusedOrFail(response, VERIFY_CONFIRM, error, id);
+      failRequestWith(response, error);
       return response
         .status(error.status || 500)
         .send(error.message || "Email verification failed");
@@ -519,7 +665,7 @@ class AuthenticationController {
       const methods = await CardAuthService.getAvailableCardAuthMethods();
       response.status(200).json({ methods });
     } catch (error) {
-      logger.error("Failed to get card auth methods", error);
+      failRequestWith(response, error);
       response.sendStatus(500);
     }
   }
@@ -557,7 +703,7 @@ class AuthenticationController {
       const accessToken = await JwtHelper.generateToken(user, context);
       const refreshToken = await JwtHelper.generateRefreshToken(user, context);
 
-      logger.info(`User ${user.id} signed in via card auth (app: ${appId})`);
+      logSignin({ method: "card", result: SIGNIN_RESULT.OK, address: user.id });
 
       return response.status(200).json({
         requiresRegistration: false,
@@ -569,7 +715,8 @@ class AuthenticationController {
         cardAppId: appId,
       });
     } catch (error) {
-      logger.error("Card signin failed:", error);
+      logSigninFailure("card", error, cardRefusal, response);
+      failRequestWith(response, error);
       response.status(error.status || 500).json({
         message: error.message || "Card authentication failed",
         reason: error.reason || undefined,
@@ -632,7 +779,7 @@ class AuthenticationController {
       });
     } catch (error) {
       if (answeredAddressBlacklisted(response, error)) return;
-      logger.error("Card signup failed:", error);
+      failRequestWith(response, error);
       response.status(error.status || 500).json({
         message: error.message || "Card registration failed",
         reason: error.reason || undefined,
@@ -653,7 +800,7 @@ class AuthenticationController {
         `${process.env.FRONTEND_URL}/auth/card/link-success`,
       );
     } catch (error) {
-      logger.error("Card link confirmation failed:", error);
+      logger.error({ err: error }, "Card link confirmation failed");
       return response.redirect(
         `${process.env.FRONTEND_URL}/auth/card/link-failed?reason=${encodeURIComponent(
           error.reason || error.message || "unknown",
@@ -673,7 +820,7 @@ class AuthenticationController {
 
       return response.status(200).json({ success: true });
     } catch (error) {
-      logger.error("Card link confirmation failed:", error);
+      failRequestWith(response, error);
       return response.status(error.status || 500).json({
         message: "Card link confirmation failed",
         reason: error.reason || error.message || "unknown",

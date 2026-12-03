@@ -1,9 +1,37 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 
-const logger = bunyan.createLogger({
-  name: "payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("payment-service");
+
+/**
+ * A notification of a provider the provider refuses to take: forged, or
+ * without what it needs to check it. `reason` is the code of the log line
+ * `payment.notification` (`hash_mismatch`, `missing_parameters`, ...),
+ * `providerStatus` the provider's raw status code where it sent one. The
+ * controller answers it as any other error of a notification.
+ */
+class PaymentNotificationRejected extends Error {
+  /**
+   * @param {string} reason
+   * @param {string} message
+   * @param {string|number} [providerStatus]
+   */
+  constructor(reason, message, providerStatus) {
+    super(message);
+    this.name = "PaymentNotificationRejected";
+    this.reason = reason;
+    this.providerStatus = providerStatus;
+  }
+
+  /** The result of the notification, as `paymentNotification` answers one. */
+  get outcome() {
+    return {
+      result: PAYMENT_RESULT.REJECTED,
+      reason: this.reason,
+      providerStatus: this.providerStatus,
+    };
+  }
+}
 
 class PaymentService {
   /**
@@ -30,7 +58,18 @@ class PaymentService {
     throw new Error("createAggregatedInvoice not implemented");
   }
 
-  paymentNotification() {
+  /**
+   * Takes a provider's notification about the payment of the bookings.
+   * Every provider answers the same result: `ok` with the transition `pay`
+   * done, `not_paid`, or `skipped` with its `reason`, each with the
+   * provider's raw status code in `providerStatus`. A notification it
+   * refuses throws `PaymentNotificationRejected`.
+   *
+   * @param {Object} notification The query or body the provider sent
+   * @returns {Promise<{ result: PAYMENT_RESULT.OK | "not_paid" | "skipped", reason?: string, providerStatus?: string|number }>}
+   */
+  // eslint-disable-next-line no-unused-vars
+  paymentNotification(notification) {
     throw new Error("paymentNotification not implemented");
   }
 
@@ -116,3 +155,4 @@ class PaymentService {
 }
 
 module.exports = PaymentService;
+module.exports.PaymentNotificationRejected = PaymentNotificationRejected;

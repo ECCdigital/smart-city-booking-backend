@@ -11,13 +11,10 @@ const {
   sanitizeBookingNotificationRecipients,
 } = require("../../utilities/booking-notification-utils");
 const { BadRequestError } = require("../../../errors/BaseError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "membership-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("membership-service");
 
 class MembershipService {
   /**

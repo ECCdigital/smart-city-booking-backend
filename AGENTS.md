@@ -50,7 +50,7 @@ Run `npm test` and `npm run lint:check` before finishing a task. Fix lint issues
 - **DRY:** Reuse existing managers, services, and utilities; extract shared logic only when duplication is real — avoid premature abstractions
 - **Scope:** Minimal, focused diffs; no drive-by refactors
 - **Errors:** Use classes from `src/errors/` (`BadRequestError`, `NotFoundError`, …)
-- **Logging:** `bunyan` with `process.env.LOG_LEVEL`
+- **Logging:** `createComponentLogger` from `src/middleware/logger.js`, lines in the field schema (see coding standards); `LOG_LEVEL` defaults to `info`
 - **Tenancy:** Most data is scoped by `tenantId` — always respect tenant boundaries
 - **Secrets:** Never commit `.env`, credentials, or real tokens
 

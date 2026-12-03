@@ -8,19 +8,18 @@
  * endpoint asks for it, a transition aborted because the stored booking does
  * not pass its schema answers that `ValidationError` instead (400, `details`
  * naming field and code), so the administration learns the reason.
+ *
+ * It logs nothing itself: the error goes to the request line
+ * (`failRequestWith`), the transition's own lines `booking.transition` and
+ * `booking.effect` are the lifecycle's.
  */
 
-const bunyan = require("bunyan");
+const { failRequestWith } = require("../../../middleware/logger");
 const {
   LifecycleError,
 } = require("../../../commons/services/booking-lifecycle");
 const { BaseError } = require("../../../errors/BaseError");
 const { ValidationError } = require("../../../errors/ValidationError");
-
-const logger = bunyan.createLogger({
-  name: "transition-error-answer.js",
-  level: process.env.LOG_LEVEL,
-});
 
 /**
  * @param {Error} err What the transition threw
@@ -55,7 +54,7 @@ function answerTransitionError(
   } else if (aborted) {
     error = new BaseError(code, 500, { message: err.message });
   }
-  logger.error(error);
+  failRequestWith(response, error);
   if (response.headersSent) {
     return;
   }

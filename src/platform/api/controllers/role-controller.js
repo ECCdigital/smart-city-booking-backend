@@ -4,8 +4,9 @@ const { Role } = require("../../../commons/entities/role/role");
 const { v4: uuidv4 } = require("uuid");
 const { NotFoundError } = require("../../../errors/BaseError");
 const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = createComponentLogger("role-controller.js");
+const logger = createComponentLogger("role-controller");
 
 /**
  * Web Controller for Roles.
@@ -21,7 +22,6 @@ class RoleController {
    */
   static async getRoles(request, response) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const isPublicView =
         request.query.public?.trim()?.toLowerCase() === "true";
@@ -39,10 +39,9 @@ class RoleController {
         allowedRoles = [];
       }
 
-      logger.info(`Sending ${allowedRoles.length} roles to user ${user?.id}`);
       response.status(200).send(allowedRoles);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get roles");
     }
   }
@@ -78,10 +77,9 @@ class RoleController {
         ? validRoles.map((role) => role.toPublic())
         : validRoles;
 
-      logger.info(`Sending ${allowedRoles.length} roles to user ${userId}`);
       return res.status(200).json(allowedRoles);
     } catch (err) {
-      logger.error("Error in getUserRolesByTenant:", err);
+      failRequestWith(res, err);
       return res.status(500).json({ error: "Could not get user roles" });
     }
   }
@@ -90,12 +88,10 @@ class RoleController {
     try {
       const roleId = request.params.id;
       const tenantId = request.params.tenant;
-      const user = request.user;
 
       if (roleId) {
         const role = await RoleManager.getRole(roleId, tenantId);
         if (role) {
-          logger.info(`Sending role ${role.id} to user ${user?.id}`);
           response.status(200).send(role);
         } else {
           response.sendStatus(404);
@@ -104,7 +100,7 @@ class RoleController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get role");
     }
   }
@@ -120,17 +116,16 @@ class RoleController {
       role.tenantId = tenantId;
 
       await RoleManager.storeRole(role, tenantId);
-      logger.info(`Created role ${role.id} by user ${user?.id}`);
+      logger.info(`Created role ${role.id}`);
       response.sendStatus(201);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not create role");
     }
   }
 
   static async updateRole(request, response, next) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const role = new Role(request.body);
 
@@ -140,17 +135,16 @@ class RoleController {
       }
 
       await RoleManager.storeRole(role, tenantId);
-      logger.info(`Updated role ${role.id} by user ${user?.id}`);
+      logger.info(`Updated role ${role.id}`);
       response.sendStatus(201);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not update role");
     }
   }
 
   static async removeRole(request, response) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const roleId = request.params.id;
 
@@ -160,13 +154,13 @@ class RoleController {
           return response.sendStatus(404);
         }
         await RoleManager.removeRole(roleId, tenantId);
-        logger.info(`Removed role ${role.id} by user ${user?.id}`);
+        logger.info(`Removed role ${role.id}`);
         response.sendStatus(200);
       } else {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not remove role");
     }
   }

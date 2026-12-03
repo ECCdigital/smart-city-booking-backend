@@ -1,6 +1,7 @@
 const {
   CHECKOUT_REASONS,
   REASON_BY_CHECK_TYPE,
+  REASON_BY_ERROR_CODE,
 } = require("./checkout-reasons");
 
 /**
@@ -60,4 +61,20 @@ function normalizeCheckError(err) {
   };
 }
 
-module.exports = { normalizeCheckError, resolveReason };
+/**
+ * The reason code of anything a checkout throws, as the v2 API answers it:
+ * the reason of a `CheckoutError`, the reason of a check, the reason of a
+ * refusal raised as a plain error by its `code` (`REASON_BY_ERROR_CODE`),
+ * else `checkout.unknown`.
+ *
+ * @param {*} err
+ * @returns {string}
+ */
+function checkoutReasonOf(err) {
+  if (err?.checkType || (typeof err?.reason === "string" && err.reason)) {
+    return resolveReason(err);
+  }
+  return REASON_BY_ERROR_CODE[err?.code] || CHECKOUT_REASONS.UNKNOWN;
+}
+
+module.exports = { normalizeCheckError, resolveReason, checkoutReasonOf };

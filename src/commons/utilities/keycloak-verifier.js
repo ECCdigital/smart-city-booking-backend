@@ -1,13 +1,10 @@
 const jwt = require("jsonwebtoken");
 const jwksClient = require("jwks-rsa");
 const axios = require("axios");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const InstanceManager = require("../data-managers/instance-manager");
 
-const logger = bunyan.createLogger({
-  name: "keycloak-verifier",
-  level: process.env.LOG_LEVEL || "info",
-});
+const logger = createComponentLogger("keycloak-verifier");
 
 class KeycloakVerifier {
   static _clients = new Map();
@@ -185,12 +182,6 @@ class KeycloakVerifier {
         checkedAt: Date.now(),
       });
 
-      if (!active) {
-        logger.info(
-          `Keycloak token inactive for ${decoded.email || decoded.sub}`,
-        );
-      }
-
       return active;
     } catch (error) {
       logger.warn(
@@ -247,7 +238,7 @@ class KeycloakVerifier {
       throw new Error("Keycloak session has been revoked");
     }
 
-    logger.debug(`Keycloak token verified for ${decoded.email || decoded.sub}`);
+    logger.debug("Keycloak token verified");
 
     return decoded;
   }

@@ -4,7 +4,7 @@ const sinon = require("sinon");
 const { Role } = require("../src/commons/entities/role/role.js");
 
 describe("RoleController.getRoles", () => {
-  let sandbox, fakeLogger, RoleController, RoleManager;
+  let sandbox, fakeLogger, failRequestWith, RoleController, RoleManager;
   let req, res, roles;
 
   beforeEach(() => {
@@ -31,7 +31,11 @@ describe("RoleController.getRoles", () => {
       debug: sandbox.stub(),
     };
 
-    mock("../src/middleware/logger", () => fakeLogger);
+    failRequestWith = sandbox.stub();
+    mock(
+      "../src/middleware/logger",
+      Object.assign(() => fakeLogger, { failRequestWith }),
+    );
 
     RoleController = mock.reRequire(
       "../src/platform/api/controllers/role-controller.js",
@@ -135,7 +139,7 @@ describe("RoleController.getRoles", () => {
     expect(res.send.calledWith([])).to.be.true;
   });
 
-  it("should return 500 and log error on failure", async () => {
+  it("answers 500 and hands the error to the request line on failure", async () => {
     sandbox.stub(RoleManager, "getRoles").rejects(new Error("Database Error"));
 
     req.reach = "any";
@@ -144,11 +148,12 @@ describe("RoleController.getRoles", () => {
     sinon.assert.calledWith(res.status, 500);
     sinon.assert.calledWith(res.send, "Could not get roles");
 
-    sinon.assert.calledOnce(fakeLogger.error);
-    sinon.assert.calledWithMatch(
-      fakeLogger.error,
+    sinon.assert.calledOnceWithExactly(
+      failRequestWith,
+      res,
       sinon.match.instanceOf(Error),
     );
+    sinon.assert.notCalled(fakeLogger.error);
   });
 });
 
@@ -158,11 +163,17 @@ describe("RoleController.getUserRolesByTenant", () => {
 
   beforeEach(() => {
     sandbox = sinon.createSandbox();
-    mock("../src/middleware/logger", () => ({
-      error: sandbox.stub(),
-      info: sandbox.stub(),
-      debug: sandbox.stub(),
-    }));
+    mock(
+      "../src/middleware/logger",
+      Object.assign(
+        () => ({
+          error: sandbox.stub(),
+          info: sandbox.stub(),
+          debug: sandbox.stub(),
+        }),
+        { failRequestWith: sandbox.stub() },
+      ),
+    );
     RoleController = mock.reRequire(
       "../src/platform/api/controllers/role-controller.js",
     );

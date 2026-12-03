@@ -11,17 +11,14 @@
 
 const axios = require("axios");
 const mime = require("mime-types");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const MediaManager = require("../data-managers/media-manager");
 const MediaService = require("../services/media/media-service");
 const { toMediaReference } = require("../services/media/media-reference");
 const { DOMAIN } = require("../services/authorization/reach");
 const { CUSTOMER_UPLOAD_TAG } = require("../schemas/mediaSchema");
 
-const logger = bunyan.createLogger({
-  name: "mail-attachments.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("mail-attachments");
 
 /**
  * Loads a `mailAttach` attachment that points at a medium. The bytes come

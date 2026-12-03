@@ -5,12 +5,7 @@ const HtmlEngine = require("../html-engine");
 const EventManager = require("../../../commons/data-managers/event-manager");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { BaseError } = require("../../../errors/BaseError");
-const bunyan = require("bunyan");
-
-const logger = bunyan.createLogger({
-  name: "html-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const { failRequestWith } = require("../../../middleware/logger");
 
 /**
  * The HTML embed engine: every page reads through the managers with the
@@ -158,12 +153,12 @@ class HtmlController {
 
   /** A typed error answers its status (the public's 404), the rest a 500. */
   static _fail(response, err, notFoundText) {
+    failRequestWith(response, err);
     if (err instanceof BaseError) {
       return response
         .status(err.statusCode)
         .send(err.statusCode === 404 ? notFoundText : err.message);
     }
-    logger.error(err);
     response.status(500).send("Internal server error");
   }
 }
