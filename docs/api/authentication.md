@@ -137,6 +137,26 @@ Verify a user with the token and address from the verification mail's link.
 
 Verify a user using the hook ID generated during signup.
 
+## Keycloak accounts
+
+One place finds the account of a Keycloak token (`UserManager.resolveKeycloakUser`), for `POST /auth/sso/signin`, `POST /auth/sso/signup` and every API request with a Keycloak bearer token, in this order (ECCdigital/tickets#1478):
+
+1. The account bound to the token's `sub` (`keycloakId`): signed in, whatever `email_verified` says.
+2. Else the account of the claim `email`: only when the token carries `email_verified: true` (a Boolean) is it bound, `sub` written as its `keycloakId`. Otherwise it is refused with `EMAIL_NOT_VERIFIED` and stays unbound.
+3. Else no account (`NO_LOCAL_ACCOUNT`).
+
+`preferred_username` is no address: without `email` only `sub` finds an account. `sub` of one account and `email` of another answer `409`.
+
+The refusals carry a fixed `code` next to `success` and `message`, which stay as before:
+
+| Path                            | No account                                                                     | E-mail not confirmed                                    |
+| ------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| API request with a bearer token | `401`, `code: "NO_LOCAL_ACCOUNT"`, `message: "User not found in local system"` | `403`, `code: "EMAIL_NOT_VERIFIED"`                     |
+| `POST /auth/sso/signin`         | `404`, `code: "NO_LOCAL_ACCOUNT"` (registration required)                      | `403`, `code: "EMAIL_NOT_VERIFIED"`                     |
+| `POST /auth/sso/signup`         | creates the account                                                            | `403`, `code: "EMAIL_NOT_VERIFIED"`, no account created |
+
+Where the sign-in is optional (a public route, a private catalog), both count as not signed in.
+
 ## Verification proof
 
 The self-service actions of the tenant supervision (e.g. the self-creation of a tenant) need a verified account, and the server re-checks it on the action; a login alone is not enough. What counts as proof (Verifizierungsnachweis):

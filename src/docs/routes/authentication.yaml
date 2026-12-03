@@ -3,8 +3,9 @@
 # The sign-in answers, as far as the tenant supervision reaches into them:
 # `permissions.tenants[]` names per tenant of the user its supervision level,
 # when it last changed and the reason of that change, so the Admin UI marks a
-# declined or waiting tenant before its first request. The full routes are
-# described in `docs/api/authentication.md`.
+# declined or waiting tenant before its first request; and the refusals of
+# the SSO routes with their fixed `code`. The full routes are described in
+# `docs/api/authentication.md`.
 
 /auth/signin:
   post:
@@ -41,6 +42,77 @@
                   type: string
       "401":
         description: Wrong id or password
+
+/auth/sso/signin:
+  post:
+    tags:
+      - Authentication
+    summary: Sign in with a Keycloak access token
+    description: |
+      Finds the account of the token as every Keycloak path does (see
+      "Keycloak accounts" in `docs/api/authentication.md`): by `sub`, else
+      by a confirmed `email`, which binds the account to `sub`.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token]
+            properties:
+              token:
+                type: string
+    responses:
+      "200":
+        description: The user and the permissions.
+      "403":
+        description: |
+          `code: EMAIL_NOT_VERIFIED`, or a suspended account or inactive
+          session (without `code`).
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
+      "404":
+        description: |
+          No account, registration required: `code: NO_LOCAL_ACCOUNT`.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
+      "409":
+        description: "`sub` and `email` name two different accounts"
+
+/auth/sso/signup:
+  post:
+    tags:
+      - Authentication
+    summary: Create the account of a Keycloak access token
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [token]
+            properties:
+              token:
+                type: string
+              legalAcceptance:
+                type: object
+    responses:
+      "201":
+        description: Account created
+      "403":
+        description: |
+          The token's `email` belongs to an account and is not confirmed:
+          `code: EMAIL_NOT_VERIFIED`, no account is created.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
+      "409":
+        description: The account exists already (text), or the address is on the blacklist
 
 /auth/me:
   get:
