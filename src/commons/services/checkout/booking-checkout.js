@@ -41,6 +41,8 @@ const {
   CUSTOMER_UPLOAD_REVIEW,
 } = require("../../schemas/customerUploadReferenceSchema");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
+const { findReinstatementConflicts } = require("./reinstatement-conflicts");
+const { CHECK_TYPES } = require("../../availability/checkout-check-types");
 const {
   checkoutContext,
   logCheckoutCompleted,
@@ -493,9 +495,81 @@ async function createBooking({
       await CustomerUploadService.releaseAll(tenantId, booking.id, references);
       throw err;
     }
+    if (checkoutPolicy.runsChecks(policy)) {
+      await assertStoredWithoutCollision(tenantId, booking);
+    }
     await CouponService.incrementCouponUsage(booking.couponCode, tenantId);
   }
   return booking;
+}
+
+/**
+ * The capacity checks once more, for the booking as stored
+ * (AD-12). The checks and the write of a checkout are two
+ * steps: two checkouts that both read a slot as free before either wrote
+ * would both book it. Written first and counted second, each of the two
+ * sees the other - the one that stored later at the least - and a booking
+ * that now shares its room with one too many is taken back and refused as
+ * unavailable. Where both stored before either counted, both are refused:
+ * a slot is never booked twice, and at most one of the two holds it.
+ *
+ * The same reading as before a reinstatement
+ * (`findReinstatementConflicts`): the booking itself left out of the
+ * counts, its bookable, parents and dependents asked. No external provider
+ * is asked a second time: only the platform's own count can have changed
+ * by a booking of the platform.
+ *
+ * @param {string} tenantId
+ * @param {Booking} booking The booking as stored; its coupon not counted yet
+ * @throws {CheckoutError} `checkout.bookable_unavailable`, the booking
+ *   removed and its customer uploads released
+ */
+async function assertStoredWithoutCollision(tenantId, booking) {
+  const conflicts = await findReinstatementConflicts(booking, {
+    askProviders: false,
+  });
+  if (conflicts.length === 0) {
+    return;
+  }
+
+  const steps = [
+    ["booking", () => BookingManager.removeBooking(booking.id, tenantId)],
+    [
+      "customer uploads",
+      () =>
+        CustomerUploadService.releaseAll(
+          tenantId,
+          booking.id,
+          booking.customerUploads,
+        ),
+    ],
+  ];
+  for (const [what, step] of steps) {
+    try {
+      await step();
+    } catch (err) {
+      logger.error(
+        {
+          err,
+          logEvent: "booking.rollback",
+          tenantId,
+          bookingId: booking.id,
+          rollbackStep: what,
+        },
+        `${tenantId} -- taking back the ${what} failed for booking ${booking.id}: ${err.message}`,
+      );
+    }
+  }
+  logger.info(
+    `${tenantId} -- booking ${booking.id} taken back: its slot was booked at the same time`,
+  );
+
+  const [{ bookableId, title }] = conflicts;
+  throw new CheckoutError({
+    reason: CHECKOUT_REASONS.BOOKABLE_UNAVAILABLE,
+    checkType: CHECK_TYPES.AVAILABILITY,
+    params: { bookableId, title, bookedAtTheSameTime: true },
+  });
 }
 
 /**

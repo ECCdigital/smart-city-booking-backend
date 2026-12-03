@@ -71,6 +71,9 @@ async function checkoutOf(booking, item) {
  * bookable that no longer exists has nothing to collide with.
  *
  * @param {import("../../entities/booking/booking").Booking} booking
+ * @param {Object} [options]
+ * @param {boolean} [options.askProviders=true] Whether the external
+ *   providers are asked; without them the platform's own count alone
  * @returns {Promise<Array<{
  *   bookableId: string,
  *   title: string,
@@ -86,7 +89,10 @@ async function checkoutOf(booking, item) {
  *   room, where a booking holds the position only through it; empty when
  *   the booking still fits
  */
-async function findReinstatementConflicts(booking) {
+async function findReinstatementConflicts(
+  booking,
+  { askProviders = true } = {},
+) {
   const conflicts = [];
 
   for (const item of booking.bookableItems || []) {
@@ -97,7 +103,10 @@ async function findReinstatementConflicts(booking) {
 
     const bookings = new Map();
     for (const check of [
-      () => checkout.checkAvailability(),
+      () =>
+        askProviders
+          ? checkout.checkAvailability()
+          : checkout.checkOwnAvailability(),
       () => checkout.checkParentAvailability(),
       () => checkout.checkChildBookings(),
     ]) {
