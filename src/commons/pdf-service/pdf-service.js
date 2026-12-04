@@ -14,6 +14,7 @@ const { resolveBookingLayout } = require("./pdf-booking-layout");
 const {
   resolveBookingTableMeta,
   buildCompactMetaHtml,
+  HIDDEN_PDF_BOOKING_TABLE_META,
 } = require("./pdf-booking-table-meta");
 const { DOMAIN } = require("../services/authorization/reach");
 const {
@@ -371,20 +372,38 @@ class PdfService {
       },
     );
 
-    const bookingEntries = PdfService._renderBookingItemsTable(tenant, {
+    const tableData = {
       tableClass: "booking-detail",
       items,
       coupon,
       totals,
       booking: bookingContext,
-    });
+    };
+    const bookingEntries = PdfService._renderBookingItemsTable(
+      tenant,
+      tableData,
+    );
+    // The same table without the booking's meta, which the template then
+    // places itself with booking.id, booking.period, booking.paymentDate
+    // and booking.paymentMethod.
+    const bookingItemsTable = PdfService._renderBookingItemsTable(
+      tenant,
+      tableData,
+      null,
+      HIDDEN_PDF_BOOKING_TABLE_META,
+    );
 
+    const today = formatters.formatDate(new Date());
     const data = {
       isAggregated: false,
       receiptNumber,
-      bookingDate: formatters.formatDate(new Date()),
+      ...PdfService._tablePartialContext(tenant),
+      bookingDate: today,
+      issueDate: today,
+      bookingCount: 1,
       receiptAddress: PdfService._buildAddressHtml(booking),
       bookingEntries,
+      bookingItemsTable,
       booking: bookingContext,
       items,
       coupon,
@@ -402,7 +421,13 @@ class PdfService {
     return await PdfService.convertToPdf(renderedHtml, filename);
   }
 
-  static async generateAggregatedReceipt(tenantId, bookingIds, receiptNumber) {
+  static async generateAggregatedReceipt(
+    tenantId,
+    bookingIds,
+    receiptNumber,
+    options = {},
+  ) {
+    const { groupBookingId = null } = options;
     try {
       const [tenant, bookings, allBookables] = await Promise.all([
         TenantManager.getTenant(tenantId, DOMAIN),
@@ -423,9 +448,16 @@ class PdfService {
       const data = {
         isAggregated: true,
         receiptNumber,
+        ...PdfService._tablePartialContext(tenant),
         bookingDate: formatters.formatDate(bookings[0].timeCreated),
+        issueDate: formatters.formatDate(new Date()),
+        // The bookings of the series on this receipt.
+        bookingCount: bookings.length,
+        groupBookingId,
         receiptAddress: PdfService._buildAddressHtml(bookings[0]),
         bookingEntries,
+        // An aggregated receipt has no table of its own without the meta.
+        bookingItemsTable: bookingEntries,
         bookings: bookingRows,
         totals,
       };
@@ -986,6 +1018,17 @@ class PdfService {
     lines.push(esc(booking.street || ""));
     lines.push(`${esc(booking.zipCode || "")} ${esc(booking.location || "")}`);
     return lines.join("<br/>\n");
+  }
+
+  /**
+   * `layout` and `tableMeta` of the tenant, for templates that call the
+   * table partials themselves (`{{> pdfAggregatedReceiptTable … tableMeta=tableMeta}}`).
+   */
+  static _tablePartialContext(tenant) {
+    return {
+      layout: resolveBookingLayout(tenant),
+      tableMeta: resolveBookingTableMeta(tenant),
+    };
   }
 
   static _renderBookingItemsTable(
