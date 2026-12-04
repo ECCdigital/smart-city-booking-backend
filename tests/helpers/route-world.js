@@ -262,6 +262,7 @@ function installRouteWorld({
       tenantId,
       ownerUserId,
       isPublic: true,
+      isListedInCatalog: true,
       information: {
         name: "Sommerkonzert",
         startDate: "2027-06-21",

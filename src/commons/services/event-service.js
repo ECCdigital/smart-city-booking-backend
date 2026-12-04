@@ -30,7 +30,9 @@ class EventService {
         title: event.information.name,
         description: event.information.teaserText,
         isBookable: true,
+        // Listed in both channels, as a ticket always was.
         isPublic: true,
+        isListedInCatalog: true,
         autoCommitBooking: true,
       });
       await BookableManager.storeBookable(ticket);

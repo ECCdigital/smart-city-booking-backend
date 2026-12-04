@@ -145,7 +145,9 @@ const SupervisionMailType = Object.freeze({
         typeLabel: offerTypeLabel(offer.offerType),
         title: titleOf(offer),
         submittedAt: offer.submittedAt,
-        isPublic: offer.isPublic === true,
+        // The wish in either channel; a row recorded before it
+        // carries `isPublic` alone.
+        wantsPublication: offer.wantsPublication ?? offer.isPublic === true,
       })),
       adminUrl: adminInstanceTenantsUrl(),
     }),

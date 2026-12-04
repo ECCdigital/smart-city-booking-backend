@@ -285,7 +285,13 @@ components:
           description: The current submission - a resubmission renews it
         isPublic:
           type: boolean
-          description: The publication wish; no filter of the queue
+          description: The switch „Auf Webseiten anzeigen“; no filter of the queue
+        isListedInCatalog:
+          type: boolean
+          description: |
+            The switch „Im Katalog anzeigen“; with
+            `isPublic` the publication wish is either one. No filter of the
+            queue
         adminPath:
           type: string
           nullable: true

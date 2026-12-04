@@ -21,6 +21,9 @@ const { Catalog } = require("../src/commons/entities/catalog/catalog");
 const { Event } = require("../src/commons/entities/event/event");
 const { PUBLIC } = require("../src/commons/services/authorization/reach");
 
+// The catalog counts what asks to be listed in the catalog.
+const CATALOG = { ...PUBLIC, channel: "catalog" };
+
 const NOW = new Date("2026-10-13T12:00:00");
 
 const tenant = (id, extra = {}) => ({
@@ -77,8 +80,8 @@ describe("the tenants of the catalog bundle: description and offer counts", func
       bookableCount: 2,
       eventCount: 2,
     });
-    expect(getBookables.calledWith("verein", PUBLIC)).to.equal(true);
-    expect(getEvents.calledWith("verein", PUBLIC)).to.equal(true);
+    expect(getBookables.calledWith("verein", CATALOG)).to.equal(true);
+    expect(getEvents.calledWith("verein", CATALOG)).to.equal(true);
   });
 
   it("answers an empty description and zero counts for a tenant without either", async function () {

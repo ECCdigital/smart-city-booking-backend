@@ -17,7 +17,8 @@
  * does not find is `deleted`; one the public does not reach - the tenant
  * pending or declined, the review not approved, a ticket's event not
  * approved - is `unavailable`; one the public reaches by a direct link
- * alone, without the wish to be listed (`isPublic`), is `unlisted`; the
+ * alone, not listed in the catalog (`isListedInCatalog`), is
+ * `unlisted`; the
  * rest is `available`. Unlisted and available entries carry the offer in
  * its public projection. No favorite disappears by itself, and no removal
  * of an offer needs a cascade here.
@@ -33,7 +34,10 @@ const {
   isFavoriteTargetType,
 } = require("../../entities/favorite/favorite");
 const { DOMAIN, PUBLIC } = require("../authorization/reach");
-const { asksToBeListed } = require("../supervision/offer-gate");
+const {
+  LISTING_CHANNELS,
+  asksToBeListed,
+} = require("../supervision/offer-gate");
 const {
   BadRequestError,
   ConflictError,
@@ -187,7 +191,7 @@ function entryOf(favorite, target) {
   }
   return {
     ...entry,
-    status: asksToBeListed(target.reached)
+    status: asksToBeListed(target.reached, LISTING_CHANNELS.CATALOG)
       ? FAVORITE_STATUS.AVAILABLE
       : FAVORITE_STATUS.UNLISTED,
     offer: TARGETS[favorite.targetType].publicView(target.reached),

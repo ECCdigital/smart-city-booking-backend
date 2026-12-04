@@ -30,6 +30,9 @@ const {
 } = require("../../../commons/services/access/bookable-locker-details");
 const ReviewService = require("../../../commons/services/supervision/review-service");
 const {
+  wantsPublication,
+} = require("../../../commons/services/supervision/offer-gate");
+const {
   OFFER_TYPES,
 } = require("../../../commons/services/supervision/supervision-constants");
 const {
@@ -283,7 +286,7 @@ class BookableController {
       if (
         (await BookableManager.checkPublicBookableCount(bookable.tenantId)) ===
           false &&
-        bookable.isPublic
+        wantsPublication(bookable)
       ) {
         throw new Error(`Maximum number of public bookables reached.`);
       }
@@ -356,7 +359,7 @@ class BookableController {
         bookable.ownerUserId = existingBookable.ownerUserId;
       }
 
-      if (!existingBookable.isPublic && bookable.isPublic) {
+      if (!wantsPublication(existingBookable) && wantsPublication(bookable)) {
         if (
           (await BookableManager.checkPublicBookableCount(
             bookable.tenantId,
