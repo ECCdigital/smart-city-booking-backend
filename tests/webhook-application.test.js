@@ -21,6 +21,9 @@ const {
   assertWebhookApplications,
 } = require("../src/commons/services/domain-event/webhook-application-validation");
 const {
+  domainEventCatalogue,
+} = require("../src/commons/services/domain-event/domain-event-catalogue");
+const {
   targetRefusal,
   isPublicAddress,
   publicLookup,
@@ -437,6 +440,30 @@ describe("webhook application", function () {
       assert.strictEqual(
         res.send.firstCall.args[0].params.reason,
         "secret_length",
+      );
+    });
+
+    it("name the types of the catalogue a webhook may subscribe to", async function () {
+      const res = {
+        status: sinon.stub().returnsThis(),
+        json: sinon.stub().returnsThis(),
+      };
+
+      await TenantController.getDomainEventTypes(
+        { user: { id: "owner-1" }, params: { tenant: "tenant-1" } },
+        res,
+      );
+
+      sinon.assert.calledWith(res.status, 200);
+      const answer = res.json.firstCall.args[0];
+      assert.deepStrictEqual(
+        answer.types.map((entry) => entry.type),
+        domainEventCatalogue.types(),
+      );
+      assert.ok(answer.types.every((entry) => Array.isArray(entry.related)));
+      assert.deepStrictEqual(answer.patterns, ["*", "booking.*"]);
+      assert.ok(
+        answer.patterns.every((p) => domainEventCatalogue.isPattern(p)),
       );
     });
 

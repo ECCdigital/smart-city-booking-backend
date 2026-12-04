@@ -18,6 +18,9 @@ const {
   assertWebhookApplications,
 } = require("../../../commons/services/domain-event/webhook-application-validation");
 const {
+  domainEventCatalogue,
+} = require("../../../commons/services/domain-event/domain-event-catalogue");
+const {
   validateMailSnippets,
   validateMailSubjects,
 } = require("../../../commons/mail-service/templates/mail-snippet-overrides");
@@ -341,6 +344,19 @@ class TenantController {
       failRequestWith(response, err);
       response.status(500).send("could not compute readiness");
     }
+  }
+
+  /**
+   * What a webhook of the tenant may subscribe to: the types of the
+   * catalogue of domain events and the patterns over them (`*`,
+   * `<resource>.*`). The same for every tenant; it lets an editor offer
+   * exactly what `PUT /api/tenants` accepts.
+   */
+  static getDomainEventTypes(request, response) {
+    response.status(200).json({
+      types: domainEventCatalogue.entries(),
+      patterns: domainEventCatalogue.patterns(),
+    });
   }
 
   /**

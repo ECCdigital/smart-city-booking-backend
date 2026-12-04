@@ -290,6 +290,9 @@ const TABLE = {
     challenge: { any: "tenantOwner" },
     paymentTest: { any: "tenantOwner" },
     mailTemplates: { any: "tenantOwner" },
+    // The catalogue of domain events a webhook may subscribe to; read by
+    // whoever edits the tenant's webhooks.
+    domainEventTypes: { any: "tenantOwner" },
     pdfPreview: { any: "tenantOwner" },
     readiness: { own: "tenantOwner", any: "instanceOwner" },
     catalog: { any: "tenantOwner" },

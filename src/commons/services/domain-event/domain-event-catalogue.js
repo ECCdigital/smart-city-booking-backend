@@ -77,6 +77,17 @@ function createDomainEventCatalogue(declarations) {
     /** @returns {string[]} Every declared type */
     types: () => [...entries.keys()],
 
+    /** @returns {{ type: string, related: string[] }[]} Every entry */
+    entries: () => [...entries.values()],
+
+    /**
+     * The patterns beyond the types: `*` and `<resource>.*` of every
+     * resource with a declared type.
+     *
+     * @returns {string[]}
+     */
+    patterns: () => [EVERY_TYPE, ...[...resources].map((r) => `${r}.*`)],
+
     /**
      * @param {string} type
      * @returns {{ type: string, related: string[] }|null} The entry, null

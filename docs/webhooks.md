@@ -28,6 +28,8 @@ A webhook is an application of the tenant with `type: "webhook"`, stored with th
 | `secret` | 16 to 256 characters. Write only: an answer carries `__stored_secret__` instead. It is bound to `url`: with another address it has to be sent again      |
 | `events` | At least one pattern over the catalogue: `*` (everything), `<resource>.*` (everything of a resource, e.g. `booking.*`) or one type (`booking.committed`) |
 
+The types and patterns a webhook may name are listed by `GET /api/tenants/:tenant/domain-event-types` (tenant owner): `types` with the `related` keys of each, and `patterns` (`*`, `<resource>.*`). The admin UI reads its choice of events from there.
+
 A save that breaks a rule is refused with `400 invalid_webhook_application`; `params` names the application's `id`, the `field` and the `reason` (`invalid_id`, `id_not_unique`, `invalid_url`, `https_required`, `credentials_not_allowed`, `private_address`, `secret_required`, `secret_length`, `events_required`, `unknown_pattern` with the `pattern`).
 
 ## What a receiver gets
