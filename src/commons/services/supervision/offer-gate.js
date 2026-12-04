@@ -7,9 +7,17 @@
  * (ticket 04). Two questions:
  *
  *   isOfferListable    list, catalog, feed, aggregate - the offer asks to be
- *                      listed (`isPublic`) and the tenant lets it out
+ *                      listed in the channel (`isPublic` on websites,
+ *                      `isListedInCatalog` in the catalog) and the tenant
+ *                      lets it out
  *   isOfferReachable   direct link and a new self-booking - the tenant lets
- *                      it out, `isPublic` is no requirement
+ *                      it out, no listing switch is a requirement
+ *
+ * The channel: the catalog of the storefront -
+ * its bundle, its counters, the instance and the collective catalog - and
+ * the websites, every other list (HTML and JSON engine, feeds, iCal,
+ * calendar and occupancy aggregates, the public API lists). A list that
+ * names no channel is a websites list.
  *
  * Both start at the tenant (glossary "Aufsichtsstufe"): only a tenant at a
  * public level (`PUBLIC_SUPERVISION_LEVELS`: free, supervised) shows
@@ -25,6 +33,32 @@ const {
   REVIEW_STATUS,
   effectiveLevelOf,
 } = require("./supervision-constants");
+
+/** The channels an offer is listed in, each by its own switch. */
+const LISTING_CHANNELS = Object.freeze({
+  WEBSITES: "websites",
+  CATALOG: "catalog",
+});
+
+const CHANNEL_SWITCHES = Object.freeze({
+  [LISTING_CHANNELS.WEBSITES]: "isPublic",
+  [LISTING_CHANNELS.CATALOG]: "isListedInCatalog",
+});
+
+const SWITCH_FIELDS = Object.freeze(Object.values(CHANNEL_SWITCHES));
+
+/**
+ * The channel a value names; anything but the catalog is the websites,
+ * as every list was before the catalog had a switch of its own.
+ *
+ * @param {*} value
+ * @returns {string} One of `LISTING_CHANNELS`
+ */
+function listingChannelOf(value) {
+  return value === LISTING_CHANNELS.CATALOG
+    ? LISTING_CHANNELS.CATALOG
+    : LISTING_CHANNELS.WEBSITES;
+}
 
 /**
  * Whether a tenant appears in public tenant lists and lets any offer out.
@@ -58,29 +92,61 @@ function offerPassesReview(tenant, offer) {
 }
 
 /**
- * Whether an offer asks to be listed (glossary "Veröffentlichungswunsch",
- * `isPublic`): the offer's own wish, before the tenant and the review have
- * their say. An offer without it is reached by a direct link alone.
+ * Whether an offer asks to be listed in a channel: its switch for that
+ * channel, before the tenant and the review have their say. An offer that
+ * asks in no channel is reached by a direct link alone.
+ *
+ * @param {Object} offer - A bookable or an event.
+ * @param {string} [channel] One of `LISTING_CHANNELS`, the websites if none
+ * @returns {boolean}
+ */
+function asksToBeListed(offer, channel) {
+  return offer?.[CHANNEL_SWITCHES[listingChannelOf(channel)]] === true;
+}
+
+/**
+ * The offer's wish to be published (glossary "Veröffentlichungswunsch"):
+ * listed in at least one channel. The first submission for review, the
+ * readiness, the review queue and the rule on public media read it.
  *
  * @param {Object} offer - A bookable or an event.
  * @returns {boolean}
  */
-function asksToBeListed(offer) {
-  return offer?.isPublic === true;
+function wantsPublication(offer) {
+  return SWITCH_FIELDS.some((field) => offer?.[field] === true);
 }
 
 /**
- * Whether an offer goes out on list-type delivery: public lists, catalog
- * bundles, feeds, calendar and occupancy aggregates, tag and counter
- * aggregates.
+ * `wantsPublication` as a MongoDB query filter. A fresh object each call,
+ * as the driver may cast a filter in place.
  *
- * @param {{tenant: Object|null, offer: Object}} params
+ * @returns {Object} `{ $or: [{ isPublic: true }, { isListedInCatalog: true }] }`
+ */
+function wantsPublicationQuery() {
+  return { $or: SWITCH_FIELDS.map((field) => ({ [field]: true })) };
+}
+
+/**
+ * `wantsPublication` as an aggregation expression, e.g. inside a `$cond`.
+ *
+ * @returns {Object} `{ $or: ["$isPublic", "$isListedInCatalog"] }`
+ */
+function wantsPublicationExpression() {
+  return { $or: SWITCH_FIELDS.map((field) => `$${field}`) };
+}
+
+/**
+ * Whether an offer goes out on list-type delivery in a channel: public
+ * lists, catalog bundles, feeds, calendar and occupancy aggregates, tag
+ * and counter aggregates.
+ *
+ * @param {{tenant: Object|null, offer: Object, channel?: string}} params
  * @returns {boolean}
  */
-function isOfferListable({ tenant, offer }) {
+function isOfferListable({ tenant, offer, channel }) {
   return (
     isTenantPubliclyVisible(tenant) &&
-    asksToBeListed(offer) &&
+    asksToBeListed(offer, channel) &&
     offerPassesReview(tenant, offer)
   );
 }
@@ -106,8 +172,13 @@ function isOfferReachable({ tenant, offer, event = null }) {
 }
 
 module.exports = {
+  LISTING_CHANNELS,
+  listingChannelOf,
   isTenantPubliclyVisible,
   asksToBeListed,
+  wantsPublication,
+  wantsPublicationQuery,
+  wantsPublicationExpression,
   isOfferListable,
   isOfferReachable,
 };

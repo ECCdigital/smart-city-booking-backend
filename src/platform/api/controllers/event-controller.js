@@ -10,6 +10,9 @@ const LocationGuard = require("../../../commons/services/location/location-guard
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const { answerMetaValues } = require("./meta-values-answer");
 const {
+  wantsPublication,
+} = require("../../../commons/services/supervision/offer-gate");
+const {
   scopeOf,
   reachesOf,
 } = require("../../../commons/services/authorization");
@@ -117,7 +120,7 @@ class EventController {
 
       if (
         (await EventManager.checkPublicEventCount(tenant)) === false &&
-        event.isPublic
+        wantsPublication(event)
       ) {
         throw new Error(`Maximum number of  public  events reached.`);
       }
@@ -165,7 +168,7 @@ class EventController {
         event.ownerUserId = existingEvent.ownerUserId;
       }
 
-      if (!existingEvent.isPublic && event.isPublic) {
+      if (!wantsPublication(existingEvent) && wantsPublication(event)) {
         if ((await EventManager.checkPublicEventCount(tenant)) === false) {
           throw new Error(`Maximum number of public events reached.`);
         }

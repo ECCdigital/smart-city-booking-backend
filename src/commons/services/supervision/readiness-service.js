@@ -20,6 +20,7 @@ const {
   isCompleteTenantMailConfig,
 } = require("../../mail-service/mail-service");
 const { DOMAIN } = require("../authorization/reach");
+const { wantsPublication } = require("./offer-gate");
 
 /**
  * The offer types as the supervision constants name them. Ticket 04 creates
@@ -114,11 +115,9 @@ const eventRef = (event) =>
  */
 function relevantOffers({ bookables, events, now }) {
   return {
-    bookables: (bookables || [])
-      .filter((bookable) => bookable.isPublic === true)
-      .map(asBookable),
+    bookables: (bookables || []).filter(wantsPublication).map(asBookable),
     events: (events || [])
-      .filter((event) => event.isPublic === true)
+      .filter(wantsPublication)
       .map(asEvent)
       .filter((event) => !event.isPast(now)),
   };

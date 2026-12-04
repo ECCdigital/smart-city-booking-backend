@@ -137,6 +137,7 @@ describe("ReviewService", function () {
           title: "Saal",
           submittedAt: NOW,
           isPublic: false,
+          wantsPublication: false,
         },
       ]);
     });
@@ -321,6 +322,27 @@ describe("ReviewService", function () {
           null,
         );
       }
+      expect(history.called).to.be.false;
+    });
+
+    it("submits an offer that asks for the catalog alone", async function () {
+      const result = await wish({
+        isPublic: false,
+        isListedInCatalog: true,
+        review: review(null),
+      });
+
+      expect(result.status).to.equal("pending");
+    });
+
+    it("leaves an offer with both switches off alone", async function () {
+      expect(
+        await wish({
+          isPublic: false,
+          isListedInCatalog: false,
+          review: review(null),
+        }),
+      ).to.equal(null);
       expect(history.called).to.be.false;
     });
   });

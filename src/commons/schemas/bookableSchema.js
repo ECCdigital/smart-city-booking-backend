@@ -110,6 +110,9 @@ const bookableSchemaDefinition = {
   title: { type: String, required: true },
   description: { type: String, default: "" },
   isPublic: { type: Boolean, default: false },
+  // Listed in the catalog of the storefront; `isPublic` lists it on
+  // websites.
+  isListedInCatalog: { type: Boolean, default: false },
   // The review of the offer (glossary "Prüfstatus"): the review service's
   // alone, never taken from a store or update body.
   review: reviewField,

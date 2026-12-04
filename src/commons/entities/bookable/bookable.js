@@ -435,6 +435,7 @@ class Bookable {
       type: this.type,
       isBookable: this.isBookable,
       isPublic: this.isPublic,
+      isListedInCatalog: this.isListedInCatalog,
       location: this.location,
       tags: this.tags,
     };
