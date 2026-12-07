@@ -14,6 +14,7 @@ const {
   buildCancellationSettlement,
   buildWithdrawalSettlement,
   retainedLabelOf,
+  retainedPartsOf,
 } = require("./cancellation-settlement");
 const { resolveBookingLayout } = require("./pdf-booking-layout");
 const {
@@ -955,10 +956,15 @@ class PdfService {
       refundBruttoEur: totals.bruttoEur,
       refundVatEur: totals.vatEur,
       alreadyPaid,
-      retainedLabel: PdfService._retainedLabel(calculations),
+      retainedParts: PdfService._retainedParts(
+        bookings,
+        bookingRows,
+        calculations,
+      ),
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
       settlement,
+      group: PdfService._buildGroupContext(groupBookingId, bookings),
     });
 
     const data = {
@@ -1174,11 +1180,19 @@ class PdfService {
     });
   }
 
-  /** The settlement table of a cancellation receipt; see `buildCancellationSettlement`. */
+  /**
+   * The settlement table of a cancellation receipt; see
+   * `buildCancellationSettlement`. Headed by the booking where `booking` is
+   * given, by the group where `group` is (`_buildGroupContext`).
+   */
   static _renderCancellationSettlementTable(tenant, data) {
+    const tableMeta = resolveBookingTableMeta(tenant, data.tableMeta);
     return PdfService._renderPartial("pdfCancellationSettlementTable", {
       ...data,
-      tableMeta: resolveBookingTableMeta(tenant, data.tableMeta),
+      tableMeta,
+      showGroupHeader:
+        !!data.group &&
+        (tableMeta.showBookingId || tableMeta.showBookingPeriod),
     });
   }
 
@@ -1187,12 +1201,60 @@ class PdfService {
    * every calculation followed one, without an override.
    */
   static _retainedLabel(calculations) {
-    const byTier = calculations.every(
-      (calculation) =>
-        !calculation.adminOverride &&
-        !!CancellationRefundService.describeAppliedTier(calculation).label,
-    );
+    const byTier = calculations.every(PdfService._followsTier);
     return retainedLabelOf(calculations, byTier);
+  }
+
+  /**
+   * The share a group cancellation keeps, in one part per tier or share set
+   * by an admin; see `retainedPartsOf`. Each date keeps its gross amount and
+   * VAT less the refund its row of the table carries.
+   */
+  static _retainedParts(bookings, bookingRows, calculations) {
+    const calculationsByBookingId = new Map(
+      calculations.map((calculation) => [calculation.bookingId, calculation]),
+    );
+    return retainedPartsOf(
+      bookings.map((booking, index) => {
+        const calculation = calculationsByBookingId.get(booking.id) || {
+          appliedRefundPercentage: 100,
+        };
+        return {
+          appliedRefundPercentage: calculation.appliedRefundPercentage,
+          byTier: PdfService._followsTier(calculation),
+          originalBruttoEur: booking.priceEur || 0,
+          originalVatEur: booking.vatIncludedEur || 0,
+          refundBruttoEur: bookingRows[index].bruttoEur,
+          refundVatEur: bookingRows[index].vatEur,
+        };
+      }),
+    );
+  }
+
+  /** Whether a tier of the tenant decided a refund, not an admin. */
+  static _followsTier(calculation) {
+    return (
+      !calculation.adminOverride &&
+      !!CancellationRefundService.describeAppliedTier(calculation).label
+    );
+  }
+
+  /**
+   * The head of a group's table: its number and the span from the start
+   * of its first date to the end of its last.
+   */
+  static _buildGroupContext(groupBookingId, bookings) {
+    const begins = bookings
+      .map((booking) => booking.timeBegin)
+      .filter((time) => time > 0);
+    const ends = bookings
+      .map((booking) => booking.timeEnd)
+      .filter((time) => time > 0);
+    const period =
+      begins.length && ends.length
+        ? `${formatters.formatDateTime(Math.min(...begins))} – ${formatters.formatDateTime(Math.max(...ends))}`
+        : "-";
+    return { id: groupBookingId, period };
   }
 
   /**

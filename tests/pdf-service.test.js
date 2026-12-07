@@ -7,6 +7,7 @@ const PdfService = require("../src/commons/pdf-service/pdf-service");
 const formatters = require("../src/commons/pdf-service/pdf-formatters");
 const {
   buildSampleData,
+  SAMPLE_REFUND_CALCULATIONS,
 } = require("../src/commons/pdf-service/pdf-sample-data");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
@@ -529,7 +530,11 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("2026-0014-1"));
     assert.ok(html.includes("pdf-items--detailed booked-items"));
     assert.ok(html.includes("cancellation-settlement"));
-    assert.match(html, /Einbehalt nach Erstattungsstufe\s*</);
+    assert.match(
+      html,
+      /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(0 %, 1 Termin\)/,
+    );
+    assert.match(html, /Gruppennummer: group-1/);
     assert.ok(html.includes("Automatisch nach Mandantenregel"));
     assert.ok(!html.includes("Manuell durch Administration"));
     assert.ok(html.includes("Bankverbindung für die Rückerstattung"));
@@ -1162,21 +1167,56 @@ describe("pdf sample data", () => {
     assert.ok(data.booking.paymentDate);
   });
 
-  it("cancellation sample data carries every refund field of a receipt", () => {
+  it("cancellation sample data carries every refund field of a receipt, per date", () => {
     const sample = buildSampleData("cancellation");
-    const fields = PdfService._buildCancellationCalculationData({
-      hoursBeforeStart: 480,
-      appliedTierHours: 336,
-      suggestedRefundPercentage: 100,
-      appliedRefundPercentage: 100,
-      cancellationFeeEur: 0,
-      origin: "user",
-      adminOverride: false,
-    });
 
-    for (const [field, value] of Object.entries(fields)) {
-      assert.deepStrictEqual(sample[field], value, field);
-    }
+    assert.strictEqual(
+      sample.refundCalculations.length,
+      SAMPLE_REFUND_CALCULATIONS.length,
+    );
+    SAMPLE_REFUND_CALCULATIONS.forEach((calculation, index) => {
+      const fields = PdfService._buildCancellationCalculationData(calculation);
+      for (const [field, value] of Object.entries(fields)) {
+        assert.deepStrictEqual(
+          sample.refundCalculations[index][field],
+          value,
+          `${calculation.bookingId}.${field}`,
+        );
+      }
+    });
+  });
+
+  it("previews the cancellation of a series: group head and one row per tier", () => {
+    const sample = buildSampleData("cancellation");
+    const text = sample.mainContent
+      .replace(/<[^>]+>/g, " ")
+      .replace(/\s+/g, " ");
+
+    assert.strictEqual(sample.title, "Sammel-Stornorechnung");
+    assert.match(text, /Gruppennummer: G-2026-0042/);
+    assert.match(
+      text,
+      /Buchungszeitraum: 03\.08\.2026, 09:00 – 17\.08\.2026, 17:00/,
+    );
+    assert.match(
+      text,
+      /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(0 %, 2 Termine\)/,
+    );
+    assert.match(text, /Verbleibende Erstattung -250,00 € -47,50 € -297,50 €/);
+
+    const headless = buildSampleData("cancellation", "detailed", {
+      showBookingId: false,
+      showBookingPeriod: false,
+    });
+    assert.ok(!headless.mainContent.includes("pdf-booking-meta"));
+  });
+
+  it("includes 19/119 of the gross sample amount as VAT, in cents", () => {
+    const { totals } = buildSampleData("invoice");
+
+    assert.strictEqual(totals.bruttoEur, 3240);
+    assert.strictEqual(totals.vatEur, 517.31);
+    assert.strictEqual(totals.netto.replace(/\s/g, " "), "2.722,69 €");
   });
 
   it("default templates render with sample data without errors", () => {

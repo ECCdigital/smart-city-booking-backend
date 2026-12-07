@@ -3,7 +3,12 @@
   {{#if tableMeta.showBookingId}}Buchungsnummer: {{booking.id}}<br />{{/if}}
   {{#if tableMeta.showBookingPeriod}}Buchungszeitraum: {{booking.period}}<br />{{/if}}
 </div>
-{{/if}} {{/if}}
+{{/if}} {{/if}} {{#if showGroupHeader}}
+<div class="pdf-booking-meta">
+  {{#if tableMeta.showBookingId}}Gruppennummer: {{group.id}}<br />{{/if}}
+  {{#if tableMeta.showBookingPeriod}}Buchungszeitraum: {{group.period}}<br />{{/if}}
+</div>
+{{/if}}
 <table class="pdf-items pdf-items--detailed booked-items cancellation-settlement">
   <thead>
     <tr>

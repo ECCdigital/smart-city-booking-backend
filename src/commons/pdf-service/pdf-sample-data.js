@@ -100,7 +100,8 @@ function buildBaseSampleData(
 ) {
   const items = buildSampleItems({ negative });
   const bruttoEur = sumItems(items);
-  const vatEur = bruttoEur * 0.19;
+  // Gross prices: the VAT included is 19/119 of the gross amount, in cents.
+  const vatEur = Math.round(((bruttoEur * 19) / 119) * 100) / 100;
   const totals = buildTotals(bruttoEur, vatEur, { negative });
   const coupon = null;
   const booking = {
@@ -202,58 +203,123 @@ function buildInvoiceSampleData(
   };
 }
 
-function buildCancellationSampleData(
-  layout = DEFAULT_PDF_BOOKING_LAYOUT,
-  tableMeta = null,
-) {
-  const { items, totals, coupon, booking, bruttoEur } = buildBaseSampleData(
-    layout,
-    tableMeta,
-    { negative: true, tableClass: "booked-items" },
+const SAMPLE_GROUP_BOOKING_ID = "G-2026-0042";
+
+/**
+ * The dates of the sample series, cancelled together: the first two days
+ * before its start under the tier of 48 hours (50 % back), the others under
+ * the tier of 7 days (all back), so the table keeps one row per tier.
+ */
+const SAMPLE_CANCELLED_AT = Date.parse("2026-08-01T09:00:00+02:00");
+const SAMPLE_SERIES_DATES = [3, 10, 17].map((day, index) => ({
+  id: `${SAMPLE_BOOKING.id}-${index + 1}`,
+  priceEur: 119,
+  vatIncludedEur: 19,
+  timeBegin: Date.parse(
+    `2026-08-${String(day).padStart(2, "0")}T09:00:00+02:00`,
+  ),
+  timeEnd: Date.parse(`2026-08-${String(day).padStart(2, "0")}T17:00:00+02:00`),
+}));
+const SAMPLE_REFUND_CALCULATIONS = SAMPLE_SERIES_DATES.map((date, index) => {
+  const appliedRefundPercentage = index === 0 ? 50 : 100;
+  const refundAmountEur = (date.priceEur * appliedRefundPercentage) / 100;
+  return {
+    bookingId: date.id,
+    cancelledAt: SAMPLE_CANCELLED_AT,
+    hoursBeforeStart: Math.round(
+      (date.timeBegin - SAMPLE_CANCELLED_AT) / (60 * 60 * 1000),
+    ),
+    originalAmountEur: date.priceEur,
+    suggestedRefundPercentage: appliedRefundPercentage,
+    appliedRefundPercentage,
+    refundAmountEur,
+    cancellationFeeEur: date.priceEur - refundAmountEur,
+    appliedTierHours: index === 0 ? 48 : 168,
+    origin: "user",
+    adminOverride: false,
+  };
+});
+
+/**
+ * The cancellation sample is a series cancelled as a whole, as the
+ * aggregated cancellation receipt renders it: a table headed by the group,
+ * one row of the share kept per tier, and the calculation per date. The
+ * booking layout does not apply to the settlement table.
+ */
+function buildCancellationSampleData(tableMeta = null) {
+  // Required here: pdf-service requires this module at load.
+  const PdfService = require("./pdf-service");
+  const sum = (values) =>
+    values.reduce((total, value) => total + Math.round(value * 100), 0) / 100;
+
+  const bookingRows = SAMPLE_SERIES_DATES.map((date, index) => {
+    const calculation = SAMPLE_REFUND_CALCULATIONS[index];
+    const scale = calculation.appliedRefundPercentage / 100;
+    const totals = buildTotals(
+      calculation.refundAmountEur,
+      date.vatIncludedEur * scale,
+      { negative: true },
+    );
+    return {
+      id: date.id,
+      period: `${formatters.formatDateTime(date.timeBegin)} – ${formatters.formatDateTime(date.timeEnd)}`,
+      refundPercentage: calculation.appliedRefundPercentage,
+      ...totals,
+    };
+  });
+  const totals = buildTotals(
+    sum(bookingRows.map((row) => row.bruttoEur)),
+    sum(bookingRows.map((row) => row.vatEur)),
+    { negative: true },
   );
+  const originalBruttoEur = sum(SAMPLE_SERIES_DATES.map((d) => d.priceEur));
+  const cancellationFeeEur = sum(
+    SAMPLE_REFUND_CALCULATIONS.map((c) => c.cancellationFeeEur),
+  );
+
   const settlement = buildCancellationSettlement({
-    originalBruttoEur: bruttoEur,
-    originalVatEur: totals.vatEur,
-    refundBruttoEur: bruttoEur,
+    originalBruttoEur,
+    originalVatEur: sum(SAMPLE_SERIES_DATES.map((d) => d.vatIncludedEur)),
+    refundBruttoEur: totals.bruttoEur,
     refundVatEur: totals.vatEur,
     alreadyPaid: true,
-    retainedLabel: "Einbehalt nach Erstattungsstufe (0 %)",
+    retainedParts: PdfService._retainedParts(
+      SAMPLE_SERIES_DATES,
+      bookingRows,
+      SAMPLE_REFUND_CALCULATIONS,
+    ),
   });
-  const settlementTable = renderPartial("pdfCancellationSettlementTable", {
+  const settlementTable = PdfService._renderCancellationSettlementTable(null, {
     settlement,
-    booking,
-    tableMeta:
-      tableMeta && tableMeta.aggregatedReceiptColumnCount != null
-        ? tableMeta
-        : resolveBookingTableMeta(null, tableMeta),
+    group: PdfService._buildGroupContext(
+      SAMPLE_GROUP_BOOKING_ID,
+      SAMPLE_SERIES_DATES,
+    ),
+    tableMeta,
   });
 
   return {
-    title: "Stornorechnung",
+    title: "Sammel-Stornorechnung",
     cancellationNumber: "ST-1042-1",
     originalInvoiceNumber: "RE-1042-1",
     originalInvoiceDate: formatters.formatDate(new Date()),
-    cancellationDate: formatters.formatDate(new Date()),
+    cancellationDate: formatters.formatDateTime(SAMPLE_CANCELLED_AT),
     cancellationReason: "Veranstaltung wurde abgesagt",
     alreadyPaid: true,
-    hoursBeforeStart: 480,
-    daysBeforeStart: 20,
-    daysBeforeStartLabel: "20",
-    timeBeforeStartLabel: "20 Tage",
-    timeBeforeStartText: "20 Tage",
-    appliedTierLabel: "bis 14 Tage vor Beginn",
-    appliedTierHours: 336,
-    appliedTierDays: 14,
-    suggestedRefundPercentage: 100,
-    refundPercentage: 100,
-    calculationMode: "Automatisch nach Mandantenregel",
-    adminOverride: false,
-    isFullRefund: true,
+    originalAmount: formatters.formatCurrency(originalBruttoEur),
+    refundAmount: formatters.formatCurrency(totals.bruttoEur),
+    cancellationFee: formatters.formatCurrency(cancellationFeeEur),
+    refundCalculations: SAMPLE_REFUND_CALCULATIONS.map((calculation) => ({
+      bookingId: calculation.bookingId,
+      ...PdfService._buildCancellationCalculationData(calculation),
+      refundAmount: formatters.formatCurrency(calculation.refundAmountEur),
+      cancellationFee: formatters.formatCurrency(
+        calculation.cancellationFeeEur,
+      ),
+    })),
+    isFullRefund: false,
     hasNoRefund: false,
-    hasCancellationFee: false,
-    originalAmount: formatters.formatCurrency(bruttoEur),
-    refundAmount: formatters.formatCurrency(bruttoEur),
-    cancellationFee: formatters.formatCurrency(0),
+    hasCancellationFee: cancellationFeeEur > 0,
     customerBankDetails:
       '<div class="information customer-bank-details">' +
       "<strong>Bankverbindung für die Rückerstattung:</strong><br />" +
@@ -263,11 +329,9 @@ function buildCancellationSampleData(
     mainContent: settlementTable,
     settlement,
     location: "Musterstadt",
-    totalAmount: formatters.formatNegativeCurrency(bruttoEur),
-    bookingId: SAMPLE_BOOKING.id,
-    booking,
-    items,
-    coupon,
+    totalAmount: formatters.formatNegativeCurrency(totals.bruttoEur),
+    bookingId: SAMPLE_GROUP_BOOKING_ID,
+    bookings: bookingRows,
     totals,
   };
 }
@@ -329,7 +393,7 @@ function buildSampleData(
     case "invoice":
       return buildInvoiceSampleData(layout, tableMetaOverride);
     case "cancellation":
-      return buildCancellationSampleData(layout, tableMetaOverride);
+      return buildCancellationSampleData(tableMetaOverride);
     case "withdrawal":
       return buildWithdrawalSampleData(layout, tableMetaOverride);
     default:
@@ -337,4 +401,8 @@ function buildSampleData(
   }
 }
 
-module.exports = { buildSampleData, DEFAULT_PDF_BOOKING_LAYOUT };
+module.exports = {
+  buildSampleData,
+  DEFAULT_PDF_BOOKING_LAYOUT,
+  SAMPLE_REFUND_CALCULATIONS,
+};

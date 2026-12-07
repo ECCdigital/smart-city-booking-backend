@@ -2,6 +2,7 @@ const assert = require("assert");
 const {
   buildCancellationSettlement,
   retainedLabelOf,
+  retainedPartsOf,
 } = require("../src/commons/pdf-service/cancellation-settlement");
 
 /** The rows as "label: netto | vat | brutto", whitespace normalised. */
@@ -116,6 +117,90 @@ describe("cancellation settlement", () => {
   });
 });
 
+describe("the share a group cancellation keeps", () => {
+  /** A date of 119,00 € with 19,00 € VAT, refunded by `refundPercentage`. */
+  const date = (refundPercentage, byTier = true) => ({
+    appliedRefundPercentage: refundPercentage,
+    byTier,
+    originalBruttoEur: 119,
+    originalVatEur: 19,
+    refundBruttoEur: (119 * refundPercentage) / 100,
+    refundVatEur: (19 * refundPercentage) / 100,
+  });
+  const settle = (dates, alreadyPaid = true) =>
+    buildCancellationSettlement({
+      originalBruttoEur: 119 * dates.length,
+      originalVatEur: 19 * dates.length,
+      refundBruttoEur: dates.reduce((sum, d) => sum + d.refundBruttoEur, 0),
+      refundVatEur: dates.reduce((sum, d) => sum + d.refundVatEur, 0),
+      alreadyPaid,
+      retainedParts: retainedPartsOf(dates),
+    });
+
+  it("keeps one row per tier, the highest share first", () => {
+    assert.deepStrictEqual(
+      lines(settle([date(50), date(100), date(50)])).slice(2, 4),
+      [
+        "Einbehalt nach Erstattungsstufe (50 %, 2 Termine): 100,00 € | 19,00 € | 119,00 €",
+        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin): 0,00 € | 0,00 € | 0,00 €",
+      ],
+    );
+  });
+
+  it("keeps one row as today where all dates have the same tier", () => {
+    assert.deepStrictEqual(
+      retainedPartsOf([date(50), date(50), date(50)]).map((part) => part.label),
+      ["Einbehalt nach Erstattungsstufe (50 %)"],
+    );
+  });
+
+  it("keeps an admin's share in a row of its own, after the tiers", () => {
+    assert.deepStrictEqual(
+      retainedPartsOf([date(75, false), date(50), date(100), date(50)]).map(
+        (part) => part.label,
+      ),
+      [
+        "Einbehalt nach Erstattungsstufe (50 %, 2 Termine)",
+        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
+        "Einbehalt (25 %, 1 Termin)",
+      ],
+    );
+  });
+
+  it("adds the rows up to the share the group keeps, in cents", () => {
+    const dates = [
+      { ...date(0), refundBruttoEur: 33.33, refundVatEur: 5.32 },
+      { ...date(0), refundBruttoEur: 33.34, refundVatEur: 5.33 },
+      date(100),
+    ];
+    const kept = (originalEur, field) =>
+      Math.round(originalEur * 3 * 100) -
+      dates.reduce((sum, d) => sum + Math.round(d[field] * 100), 0);
+    const parts = retainedPartsOf(dates);
+
+    assert.strictEqual(
+      parts.reduce((sum, part) => sum + part.bruttoCents, 0),
+      kept(119, "refundBruttoEur"),
+    );
+    assert.strictEqual(
+      parts.reduce((sum, part) => sum + part.vatCents, 0),
+      kept(19, "refundVatEur"),
+    );
+  });
+
+  it("settles paid and unpaid groups as today", () => {
+    const dates = [date(50), date(100), date(50)];
+    assert.deepStrictEqual(lines(settle(dates, true)).slice(4), [
+      "Bezahlter Betrag: -300,00 € | -57,00 € | -357,00 €",
+      "Verbleibende Erstattung: -200,00 € | -38,00 € | -238,00 €",
+    ]);
+    assert.deepStrictEqual(lines(settle(dates, false)).slice(4), [
+      "Bezahlter Betrag: 0,00 € | 0,00 € | 0,00 €",
+      "Verbleibende Zahlung: 100,00 € | 19,00 € | 119,00 €",
+    ]);
+  });
+});
+
 describe("cancellation receipt template variables", () => {
   const sinon = require("sinon");
   const PdfService = require("../src/commons/pdf-service/pdf-service");
@@ -205,5 +290,78 @@ describe("cancellation receipt template variables", () => {
 
     assert.strictEqual(rendered(await receipt([0, 0])), "238,00 €|none");
     assert.strictEqual(rendered(await receipt([0, 50])), "238,00 €|some");
+  });
+
+  describe("the table of a group's receipt", () => {
+    const dated = (id, day) => ({
+      ...booking(id),
+      timeBegin: Date.parse(`2026-08-0${day}T09:00:00+02:00`),
+      timeEnd: Date.parse(`2026-08-0${day}T17:00:00+02:00`),
+    });
+
+    beforeEach(() => {
+      sinon
+        .stub(BookingManager, "getBookings")
+        .resolves([dated("bk-1", 3), dated("bk-2", 1), dated("bk-3", 5)]);
+    });
+
+    /** The table of a tenant template that sets `{{{mainContent}}}`. */
+    const table = async (calculations, pdfBookingTableMeta) => {
+      TenantManager.getTenant.resolves({
+        id: "tenant-1",
+        cancellationTemplate: "<html><body>{{{mainContent}}}</body></html>",
+        pdfBookingTableMeta,
+      });
+      const result = await PdfService.generateAggregatedCancellationReceipt(
+        "tenant-1",
+        ["bk-1", "bk-2", "bk-3"],
+        "ST-3",
+        "RE-3",
+        { groupBookingId: "grp-1", refundCalculations: calculations },
+      );
+      return result.buffer.toString().replace(/\s+/g, " ");
+    };
+
+    it("keeps one row per tier and one per share an admin set", async () => {
+      const html = await table([
+        calculation("bk-1", 50),
+        calculation("bk-2", 100),
+        { ...calculation("bk-3", 80), adminOverride: true },
+      ]);
+
+      const labels = [...html.matchAll(/<td class="bi-title">(.*?)<\/td>/g)]
+        .map((match) => match[1])
+        .filter((label) => label.startsWith("Einbehalt"));
+      assert.deepStrictEqual(labels, [
+        "Einbehalt nach Erstattungsstufe (50 %, 1 Termin)",
+        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
+        "Einbehalt (20 %, 1 Termin)",
+      ]);
+    });
+
+    it("heads the table with the group's number and span", async () => {
+      const calculations = ["bk-1", "bk-2", "bk-3"].map((id) =>
+        calculation(id, 50),
+      );
+
+      const both = await table(calculations);
+      assert.match(both, /Gruppennummer: grp-1/);
+      assert.match(
+        both,
+        /Buchungszeitraum: 01\.08\.2026,? 09:00( Uhr)? – 05\.08\.2026,? 17:00/,
+      );
+
+      const noId = await table(calculations, { showBookingId: false });
+      assert.doesNotMatch(noId, /Gruppennummer/);
+      assert.match(noId, /Buchungszeitraum/);
+    });
+
+    it("has no head where neither number nor span is shown", async () => {
+      const html = await table([calculation("bk-1", 50)], {
+        showBookingId: false,
+        showBookingPeriod: false,
+      });
+      assert.doesNotMatch(html, /pdf-booking-meta/);
+    });
   });
 });
