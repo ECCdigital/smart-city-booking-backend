@@ -7,6 +7,8 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+## [4.3.5] — 2026-12-07
+
 ### Fixed
 
 - GiroCockpit asks GiroCheckout 2.0 for the payment page at its new address `https://payment.girocheckout.de/girocheckout/v2/paypage/init`, for a single booking as for a group payment. Before, it asked at `payment.girosolution.de` with the sub-path `/api`, which from 01.02.2027 takes no more transactions, and paying with GiroCockpit would no longer work. Every instance with GiroCockpit needs this release before then
