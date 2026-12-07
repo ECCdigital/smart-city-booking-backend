@@ -174,6 +174,8 @@ Updates a bookable resource; `404` for an id out of reach. **Requires JWT.**
 
 _Required permission:_ `manageBookables.updateOwn` / `updateAny`
 
+Create and update take `sortPriority` (glossary „Sortierpriorität“, ADR 0005): a whole number from 0 to 100, higher stands further ahead, default `50`. The value is rounded, then held to 0–100, never an error; a missing or non-numeric value is `50`. No right of its own: whoever may change the bookable may change it. Every bookable output, the public ones included, carries it.
+
 ### DELETE /api/:tenant/bookables/:id
 
 Deletes a bookable resource. **Requires JWT.**

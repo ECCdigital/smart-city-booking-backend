@@ -4,6 +4,11 @@ const { customFieldDefinitionSchema } = require("./customFieldDefinition");
 const { uploadFieldDefinitionSchema } = require("./uploadFieldDefinition");
 const { mediaReferenceSchema } = require("./mediaSchema");
 const { reviewField } = require("./reviewSchema");
+const {
+  DEFAULT_SORT_PRIORITY,
+  MIN_SORT_PRIORITY,
+  MAX_SORT_PRIORITY,
+} = require("../entities/bookable/sort-priority");
 
 const priceCategorySchemaDefinition = {
   priceEur: { type: Number, required: true },
@@ -110,6 +115,14 @@ const bookableSchemaDefinition = {
   title: { type: String, required: true },
   description: { type: String, default: "" },
   isPublic: { type: Boolean, default: false },
+  // The sort priority (glossary "Sortierpriorität", ADR 0005): a whole
+  // number, higher stands further ahead. The entity rounds and holds it.
+  sortPriority: {
+    type: Number,
+    default: DEFAULT_SORT_PRIORITY,
+    min: MIN_SORT_PRIORITY,
+    max: MAX_SORT_PRIORITY,
+  },
   // The review of the offer (glossary "Prüfstatus"): the review service's
   // alone, never taken from a store or update body.
   review: reviewField,
