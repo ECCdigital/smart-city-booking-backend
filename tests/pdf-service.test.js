@@ -252,6 +252,39 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("238,00"));
   });
 
+  it("fills bookingDate of an aggregated invoice with the first booking's date", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      invoiceTemplate:
+        "<!DOCTYPE html><html><head></head><body>BOOKED[{{bookingDate}}]</body></html>",
+      paymentPurposeSuffix: "Musterstadt",
+      location: "Musterstadt",
+    });
+    sinon.stub(TenantManager, "getTenantApp").resolves({
+      daysUntilPaymentDue: 14,
+      bank: "Musterbank",
+      iban: "DE00",
+      bic: "XXX",
+    });
+    sinon.stub(BookingManager, "getBookings").resolves([
+      makeBooking(),
+      makeBooking({
+        id: "booking-2",
+        timeCreated: Date.parse("2026-07-03T08:00:00+02:00"),
+      }),
+    ]);
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+    const result = await PdfService.generateAggregatedInvoice(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "RE-1-1",
+      { groupBookingId: "group-1" },
+    );
+
+    assert.ok(result.buffer.toString().includes("BOOKED[01.07.2026]"));
+  });
+
   it("renders a cancellation receipt with negative amounts", async () => {
     sinon.stub(TenantManager, "getTenant").resolves({
       id: "tenant-1",

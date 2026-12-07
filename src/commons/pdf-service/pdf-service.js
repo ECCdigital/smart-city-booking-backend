@@ -570,6 +570,7 @@ class PdfService {
       title: "Ihre Sammelrechnung",
       invoiceNumber,
       invoiceDate: formatters.formatDate(new Date()),
+      bookingDate: formatters.formatDate(bookings[0].timeCreated),
       daysUntilPaymentDue: invoiceApp.daysUntilPaymentDue,
       purposeOfPayment: `${invoiceNumber} ${tenant.paymentPurposeSuffix}`,
       bank: invoiceApp.bank,
