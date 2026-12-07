@@ -101,7 +101,7 @@ class JSONController {
 
   static async getBookables(req, res) {
     const { tenant: tenantId } = req.params;
-    const { type, ids, sort } = req.query;
+    const { type, sort } = req.query;
 
     const identity = req.user;
 
@@ -131,14 +131,12 @@ class JSONController {
         bookables = bookables.filter((bookable) => bookable.type === type);
       }
 
-      const askedIds = parseBookableIds(ids);
-      if (askedIds.length > 0) {
-        bookables = bookables.filter((bookable) =>
-          askedIds.includes(bookable.id),
-        );
+      const ids = parseBookableIds(req.query.ids);
+      if (ids.length > 0) {
+        bookables = bookables.filter((bookable) => ids.includes(bookable.id));
       }
 
-      bookables = orderBookables(bookables, { ids: askedIds, sort });
+      bookables = orderBookables(bookables, { ids, sort });
 
       const allRelatedIds = [
         ...new Set(bookables.flatMap((b) => b.relatedBookableIds ?? [])),
