@@ -9,6 +9,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ### Fixed
 
+- GiroCockpit asks GiroCheckout 2.0 for the payment page at its new address `https://payment.girocheckout.de/girocheckout/v2/paypage/init`, for a single booking as for a group payment. Before, it asked at `payment.girosolution.de` with the sub-path `/api`, which from 01.02.2027 takes no more transactions, and paying with GiroCockpit would no longer work. Every instance with GiroCockpit needs this release before then
 - A release builds its Docker image again ([ECCdigital/tickets#1319](https://github.com/ECCdigital/tickets/issues/1319)): `docker-publish.yml` runs on GitHub's `ubuntu-latest` unless the self-hosted runner is chosen on a manual start. Before, a release left the runner empty and the workflow failed before it started, and a manual start preset the self-hosted runner, which is offline
 
 ## [4.3.4] — 2026-11-20
