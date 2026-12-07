@@ -240,6 +240,26 @@ _Response:_
 - **booked** — Number of booked units
 - **remaining** — Number of remaining units
 
+## Embed engines
+
+The HTML (`/html/:tenant/...`) and JSON (`/json/:tenant/...`) engines serve the web integration ([../web-integration.md](../web-integration.md)) and read as the public (ADR 0003).
+
+### GET /html/:tenant/bookables, GET /json/:tenant/bookables
+
+Lists the bookables of the tenant, as an HTML list or as JSON. The HTML engine answers `404 No bookables found` for an empty list.
+
+_Parameters:_
+
+- **type** (query, optional) — Only bookables of this type (e.g. `room`)
+- **ids** (query, optional) — Comma-separated bookable IDs to select; blanks are removed and empty entries dropped
+- **sort** (query, optional) — The order ([ECCdigital/tickets#1520](https://github.com/ECCdigital/tickets/issues/1520)):
+  - `priority` — sort priority (`sortPriority`, ADR 0005) descending, the newest (`timeCreated`) first on a tie
+  - `newest` — `timeCreated` descending, the sort priority does not count
+  - `title` — title ascending in German order without a difference of case, the newest first on the same title
+  - `ids` — the order of `ids`
+
+Without `sort=`, the order of `ids` where given, else `priority`. With `ids` and `sort=`, `ids` select and `sort=` orders. An unknown value, and `sort=ids` without `ids`, are ignored as if `sort=` were not given. A bookable without `sortPriority` counts as `50`, one without `timeCreated` as the oldest.
+
 ## Bookings
 
 ### POST /api/:tenant/bookings
