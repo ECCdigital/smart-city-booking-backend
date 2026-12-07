@@ -11,6 +11,10 @@ const sinon = require("sinon");
 
 const { Bookable } = require("../src/commons/entities/bookable/bookable");
 const {
+  BookableManager,
+} = require("../src/commons/data-managers/bookable-manager");
+const BookableModel = require("../src/commons/data-managers/models/bookableModel");
+const {
   listed,
   reached,
 } = require("../src/commons/services/supervision/public-projection");
@@ -48,6 +52,10 @@ describe("Bookable: sort priority", function () {
   });
 
   describe("changing a bookable", function () {
+    afterEach(function () {
+      sinon.restore();
+    });
+
     it("stores the new value of the body", function () {
       const stored = { ...created({ sortPriority: 70 }) };
 
@@ -65,6 +73,19 @@ describe("Bookable: sort priority", function () {
       expect(
         new Bookable({ ...stored, sortPriority: 250 }).sortPriority,
       ).to.equal(100);
+    });
+
+    it("stores 100 without an error when 150 is set on an existing bookable", async function () {
+      sinon
+        .stub(BookableModel, "findOne")
+        .returns({ lean: async () => ({ customFieldDefinitions: [] }) });
+      const updateOne = sinon.stub(BookableModel, "updateOne").resolves({});
+      const bookable = created({ sortPriority: 70 });
+
+      bookable.sortPriority = 150;
+      await BookableManager.storeBookable(bookable);
+
+      expect(updateOne.firstCall.args[1].sortPriority).to.equal(100);
     });
   });
 

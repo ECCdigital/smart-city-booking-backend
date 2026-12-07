@@ -447,6 +447,9 @@ class Bookable {
   }
 
   validate() {
+    // A value set after construction gets the same lenient rule.
+    this.sortPriority = normalizeSortPriority(this.sortPriority);
+
     SchemaUtils.validate(this, bookableSchemaDefinition);
 
     if (!Object.values(BOOKABLE_TYPES).includes(this.type)) {
