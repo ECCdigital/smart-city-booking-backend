@@ -4,6 +4,18 @@ Multi-Tenant-Backend für die Buchung kommunaler Ressourcen (Räume, Flächen, G
 
 ## Language
 
+### Buchungsobjekte
+
+**Bookable (Buchungsobjekt)**:
+Was ein Mandant zum Buchen anbietet: ein Raum, ein Ort, eine Ressource oder ein Ticket eines Events. Gehört genau einem Mandanten; mit den Events zusammen sind die Bookables seine Angebote.
+_Code_: `bookable`
+_Avoid_: Ressource (das ist nur eine Art), Objekt, Artikel
+
+**Sortierpriorität (eines Bookables)**:
+Eine Ganzzahl von 0 bis 100 am Bookable, die sagt, wie weit vorn es in den Listen und Einbettungen seines Mandanten steht: höher steht weiter vorn, Standard ist 50. Kein Listenplatz: Mehrere Bookables dürfen denselben Wert haben, und wer einen Wert ändert, ändert nur dieses Bookable. Gespeichert wird nachsichtig: erst auf eine Ganzzahl gerundet, dann auf 0 bis 100 begrenzt, ohne Fehler; ein fehlender oder nicht zahliger Wert wird 50, und ein Bookable ohne gespeicherten Wert zählt als 50. Wer das Bookable ändern darf, darf auch sie ändern.
+_Code_: `sortPriority`
+_Avoid_: Sortierindex, Listenplatz, Position, Rang, Reihenfolge (das ist das Ergebnis)
+
 ### Custom Fields
 
 **Mail-Sichtbarkeit (eines Custom Fields)**:

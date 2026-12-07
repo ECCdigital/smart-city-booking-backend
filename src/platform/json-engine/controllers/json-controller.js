@@ -2,6 +2,10 @@ const {
   BookableManager,
 } = require("../../../commons/data-managers/bookable-manager");
 const EventManager = require("../../../commons/data-managers/event-manager");
+const {
+  orderBookables,
+  parseBookableIds,
+} = require("../../../commons/services/bookable-list-order");
 const { scopeOf } = require("../../../commons/services/authorization");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
 const InstanceManager = require("../../../commons/data-managers/instance-manager");
@@ -97,7 +101,7 @@ class JSONController {
 
   static async getBookables(req, res) {
     const { tenant: tenantId } = req.params;
-    const { type, ids } = req.query;
+    const { type, sort } = req.query;
 
     const identity = req.user;
 
@@ -127,14 +131,12 @@ class JSONController {
         bookables = bookables.filter((bookable) => bookable.type === type);
       }
 
-      if (ids) {
-        const idsArray = ids.split(",");
-        bookables = bookables.filter((bookable) =>
-          idsArray.includes(bookable.id),
-        );
+      const ids = parseBookableIds(req.query.ids);
+      if (ids.length > 0) {
+        bookables = bookables.filter((bookable) => ids.includes(bookable.id));
       }
 
-      bookables.reverse();
+      bookables = orderBookables(bookables, { ids, sort });
 
       const allRelatedIds = [
         ...new Set(bookables.flatMap((b) => b.relatedBookableIds ?? [])),
