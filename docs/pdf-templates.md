@@ -17,6 +17,7 @@ Tenant PDF templates use Handlebars. Cancellation templates receive the existing
 - `calculationMode` — policy/admin/system explanation
 - `adminOverride` — whether an administrator changed the proposal
 - `isFullRefund` / `hasNoRefund` / `hasCancellationFee` — template conditions: 100 % refunded, 0 % refunded (for a series: every member), something kept
+- `paidInPart` / `paidAmount` / `remainingAmount` — a series of which only some members were paid (then `alreadyPaid` is false): the amount paid and the rest of the settlement, a refund or a payment as `settlement.remaining.label` says
 - `refundCalculations` — per-booking values for group cancellations
 - `mainContent` — the settlement table (partial `pdfCancellationSettlementTable`): original invoice, its reversal, the share kept with its VAT, the amount paid and the rest, „Verbleibende Erstattung“ where negative, „Verbleibende Zahlung“ where positive
 - `settlement` — its rows: `rows[]` and `remaining`, each with `label`, `netto`, `vat`, `brutto` (formatted) and `nettoEur`, `vatEur`, `bruttoEur`

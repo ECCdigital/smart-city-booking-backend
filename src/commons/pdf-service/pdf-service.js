@@ -953,6 +953,8 @@ class PdfService {
       : alreadyPaid
         ? bookings
         : [];
+    const paidInPart =
+      paidBookings.length > 0 && paidBookings.length < bookings.length;
     const settlement = buildCancellationSettlement({
       originalBruttoEur,
       originalVatEur: sum(
@@ -983,7 +985,15 @@ class PdfService {
         calculations[0]?.cancelledAt ?? Date.now(),
       ),
       cancellationReason,
-      alreadyPaid,
+      // A series paid in part is neither: its text reads the settlement.
+      alreadyPaid: alreadyPaid && !paidInPart,
+      paidInPart,
+      paidAmount: formatters.formatCurrency(
+        sum(paidBookings.map((booking) => booking.priceEur || 0)),
+      ),
+      remainingAmount: formatters.formatCurrency(
+        Math.abs(settlement.remaining.bruttoEur),
+      ),
       originalAmount: formatters.formatCurrency(originalBruttoEur),
       refundAmount: formatters.formatCurrency(totals.bruttoEur),
       cancellationFee: formatters.formatCurrency(cancellationFeeEur),

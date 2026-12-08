@@ -638,6 +638,9 @@ describe("PdfService document generation (rendering only)", () => {
     assert.match(html, /Bezahlter Betrag[\s\S]*?-119,00/);
     assert.match(html, /Verbleibender Betrag[\s\S]*?0,00/);
     assert.ok(!html.includes("Verbleibende Erstattung"));
+    // The text above the table reads the settlement, not a full refund.
+    assert.match(html, /Bezahlt wurden bisher\s*<strong>119,00/);
+    assert.ok(!html.includes("wird Ihnen erstattet"));
   });
 
   it("builds cancellation filenames from the cancellation number", () => {
