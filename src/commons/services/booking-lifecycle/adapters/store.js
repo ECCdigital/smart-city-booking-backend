@@ -68,7 +68,7 @@ const store = {
 
   /**
    * @param {Object} booking The booking to store
-   * @param {{ expectStatus: string, transition: string, unset?: string[], hook?: { push?: Object, pull?: string, conflict: string } }} options
+   * @param {{ expectStatus: string, transition: string, unset?: string[], hook?: { push?: Object, pull?: Object, conflict: string } }} options
    *   The state the stored booking must be in, the transition for the guard
    *   error, and fields the write removes from the document; or, with
    *   `hook`, the one hook written instead of the booking

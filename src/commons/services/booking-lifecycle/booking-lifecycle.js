@@ -1415,10 +1415,8 @@ function createBookingLifecycle(adapters) {
         store.save(booking, {
           expectStatus: status,
           transition,
-          hook: {
-            pull: BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
-            conflict: "withdrawal_request_not_found",
-          },
+          // The request the staff decided on, not one that replaced it.
+          hook: { pull: request, conflict: "withdrawal_request_not_found" },
         }),
       ),
       notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),

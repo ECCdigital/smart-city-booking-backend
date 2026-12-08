@@ -53,20 +53,18 @@ describe("the write of one hook", function () {
     assert.deepStrictEqual(change, { $push: { hooks: hook } });
   });
 
-  it("removes the hooks of a type alone where the booking carries one", async function () {
+  it("removes the hook it names alone, not one that replaced it", async function () {
     const update = sinon
       .stub(BookingModel, "findOneAndUpdate")
       .returns(lean({ ...booking, hooks: [hook] }));
 
     await BookingManager.storeBookingIfStatus(booking, "confirmed", {
-      hook: { pull: "WITHDRAWAL_REQUEST" },
+      hook: { pull: hook },
     });
 
     const [filter, change] = update.firstCall.args;
-    assert.strictEqual(filter["hooks.type"], "WITHDRAWAL_REQUEST");
-    assert.deepStrictEqual(change, {
-      $pull: { hooks: { type: "WITHDRAWAL_REQUEST" } },
-    });
+    assert.strictEqual(filter["hooks.id"], "h-1");
+    assert.deepStrictEqual(change, { $pull: { hooks: { id: "h-1" } } });
   });
 
   it("answers the hook's conflict where the booking is in its state but the hook does not fit", async function () {
