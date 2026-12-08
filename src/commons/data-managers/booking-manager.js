@@ -455,15 +455,32 @@ class BookingManager {
    * snapshot an abort restores with {@link replaceBooking}. No match answers
    * `null`; the caller reads the state and raises the guard error.
    *
+   * With `hook` the write is of one hook alone, the rest of the stored
+   * booking untouched: `push` adds the hook where the booking carries none
+   * of its type yet, `pull` removes the hooks of a type where it carries
+   * one. So a step that changes only a hook - a withdrawal request, its
+   * rejection - never writes back fields another write changed meanwhile.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[] }} [options] Fields to remove from the
-   *   document with the write (`reinstate` drops the refund audit)
+   * @param {{ unset?: string[], hook?: { push?: Object, pull?: string } }} [options]
+   *   Fields to remove from the document with the write (`reinstate` drops
+   *   the refund audit), or the one hook to add or the type to remove
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
     const bookingEntity =
       booking instanceof Booking ? booking : new Booking(booking);
+
+    // A hook alone writes nothing else of the booking, so only the hook
+    // is checked (`BookingHook.create`), not the booking as it was read.
+    if (options.hook) {
+      return await BookingManager._storeHookIfStatus(
+        bookingEntity,
+        expectStatus,
+        options.hook,
+      );
+    }
 
     bookingEntity.validate();
 
@@ -483,6 +500,25 @@ class BookingManager {
         status: expectStatus,
       },
       update,
+      { upsert: false, new: false },
+    ).lean();
+  }
+
+  /**
+   * The write of `storeBookingIfStatus` with `hook`: one hook added or the
+   * hooks of a type removed, conditioned on the state and on whether the
+   * booking carries a hook of that type.
+   */
+  static async _storeHookIfStatus(bookingEntity, expectStatus, { push, pull }) {
+    const type = push ? push.type : pull;
+    return await BookingModel.findOneAndUpdate(
+      {
+        id: bookingEntity.id,
+        tenantId: bookingEntity.tenantId,
+        status: expectStatus,
+        "hooks.type": push ? { $ne: type } : type,
+      },
+      push ? { $push: { hooks: { ...push } } } : { $pull: { hooks: { type } } },
       { upsert: false, new: false },
     ).lean();
   }

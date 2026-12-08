@@ -19,6 +19,7 @@ const {
 } = require("../src/commons/services/booking-lifecycle/booking-state");
 const {
   checkWithdrawalRequest,
+  openWithdrawalRequestOf,
   readWithdrawalToken,
   signWithdrawalToken,
   withdrawalFormUrl,
@@ -549,7 +550,7 @@ describe("withdrawal request", function () {
       expect(noRequest.code).to.equal("withdrawal_request_not_found");
     });
 
-    it("accepts with the request's bank details on the receipt, and the request goes", async function () {
+    it("accepts with the request's bank details on the receipt; the request is no longer open but stays as history", async function () {
       const { adapters, single } = await requested();
       await single.acceptWithdrawal(TENANT, "B-1", {
         trigger: TRIGGER.ADMIN,
@@ -557,7 +558,11 @@ describe("withdrawal request", function () {
       });
       const row = adapters.store.rows.get("B-1");
       expect(row.status).to.equal("withdrawn");
-      expect(row.hooks).to.deep.equal([]);
+      expect(openWithdrawalRequestOf(row)).to.equal(null);
+      // The bank details stay, encrypted, for a receipt issued again.
+      expect(
+        decryptBankDetails(requestHookOf(row).payload.bankDetails),
+      ).to.include({ iban: "DE89370400440532013000" });
       const [{ args }] = adapters.documents.calls.filter(
         (call) => call.op === "issue",
       );
@@ -682,7 +687,8 @@ describe("withdrawal request", function () {
       for (const id of ["B-1", "B-2"]) {
         const row = adapters.store.rows.get(id);
         expect(row.status).to.equal("withdrawn");
-        expect(requestHookOf(row)).to.equal(undefined);
+        expect(openWithdrawalRequestOf(row)).to.equal(null);
+        expect(requestHookOf(row)).to.not.equal(undefined);
         expect(row.cancellationRefund.appliedRefundPercentage).to.equal(100);
       }
       expect(adapters.store.rows.get("B-3").status).to.equal("confirmed");

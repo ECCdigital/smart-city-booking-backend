@@ -175,15 +175,18 @@ function requestBankDetailsOf(bookings) {
 
 /**
  * A booking withdrawn (glossary "Widerruf"), already in the state the
- * transition leads to from `from` (`guardedNextState`): an open request
- * gone, the full refund calculated and kept as its audit. Answers the
- * refund calculation.
+ * transition leads to from `from` (`guardedNextState`): the full refund
+ * calculated and kept as its audit. Answers the refund calculation.
+ *
+ * The withdrawal request stays at the booking as its history: a booking no
+ * longer live has no open request (`openWithdrawalRequestOf`), and the
+ * request's bank details, encrypted, remain for a withdrawal receipt issued
+ * again - the first one may fail after the booking is written.
  */
 function withdrawnRefundOf(
   booking,
   { tenant, from, cancelledAt, trigger, cancelledByUserId },
 ) {
-  booking.hooks = withoutWithdrawalRequest(booking.hooks);
   const refund = CancellationRefundService.calculate({
     tenant,
     booking,
@@ -1350,14 +1353,23 @@ function createBookingLifecycle(adapters) {
       { paid: isPaidBooking(booking) },
     );
     const status = booking.status;
-    booking.addHook(BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST, payload);
+    const hook = booking.addHook(
+      BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+      payload,
+    );
 
     const notice = noticeOf(tenantId, bookingId);
 
+    // The hook alone is written: a change of the booking meanwhile stays,
+    // and of two requests racing only one gets in.
     const ctx = { ...run, bookingId, booking, store, stateFrom: status };
     return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
-        store.save(booking, { expectStatus: status, transition }),
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          hook: { push: hook, conflict: "withdrawal_request_open" },
+        }),
       ),
       notice("WITHDRAWAL_REQUEST_RECEIVED", request),
       notice("WITHDRAWAL_REQUEST_NOTICE", request),
@@ -1400,7 +1412,14 @@ function createBookingLifecycle(adapters) {
     const ctx = { ...run, bookingId, booking, store, stateFrom: status };
     return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
-        store.save(booking, { expectStatus: status, transition }),
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          hook: {
+            pull: BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+            conflict: "withdrawal_request_not_found",
+          },
+        }),
       ),
       notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),
     ]);

@@ -14,6 +14,7 @@ const crypto = require("crypto");
 const { BadRequestError } = require("../../../errors/BaseError");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
+const { decryptBankDetails } = require("../../utilities/bank-details");
 
 /** How a paid booking's refund reaches the customer. */
 const REFUND_METHOD = Object.freeze({
@@ -124,6 +125,20 @@ function openWithdrawalRequestOf(booking) {
   );
 }
 
+/**
+ * The bank details of a booking's withdrawal request, decrypted, open or -
+ * on a withdrawn booking - kept as its history; `null` without. The
+ * withdrawal receipt issued again names them.
+ */
+function withdrawalRequestBankDetailsOf(booking) {
+  const hook = (booking?.hooks || []).find(
+    (entry) => entry?.type === BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+  );
+  return hook?.payload?.bankDetails
+    ? decryptBankDetails(hook.payload.bankDetails)
+    : null;
+}
+
 /** The hooks of a booking without its withdrawal request. */
 function withoutWithdrawalRequest(hooks = []) {
   return hooks.filter(
@@ -224,6 +239,7 @@ module.exports = {
   checkWithdrawalRequest,
   requiredReasonOf,
   openWithdrawalRequestOf,
+  withdrawalRequestBankDetailsOf,
   withoutWithdrawalRequest,
   signWithdrawalToken,
   readWithdrawalToken,

@@ -63,7 +63,11 @@ const {
 } = require("../../../commons/services/booking/booking-customer-view");
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const {
+  withdrawalRequestBankDetailsOf,
+} = require("../../../commons/services/booking/withdrawal-request");
+const {
   CancellationRefundService,
+  refundBankDetails,
 } = require("../../../commons/services/payment/cancellation-refund-service");
 
 const logger = createComponentLogger("booking-controller");
@@ -1156,6 +1160,13 @@ class BookingController {
             ? {
                 alreadyPaid:
                   booking.cancellationRefund.cancelledFrom === STATUS.CONFIRMED,
+                // The request's bank details, kept at the withdrawn booking,
+                // where the refund goes by transfer.
+                bankDetails:
+                  refundBankDetails(
+                    withdrawalRequestBankDetailsOf(booking),
+                    booking.cancellationRefund.cancelledFrom,
+                  ) || undefined,
                 refundCalculation: booking.cancellationRefund,
               }
             : {
