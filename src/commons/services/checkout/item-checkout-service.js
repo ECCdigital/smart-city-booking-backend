@@ -801,19 +801,24 @@ class ItemCheckoutService {
         return null;
     }
 
-    const fits = ({ interval: { start, end } }, value) =>
-      (start === null || start === "" || start <= value) &&
-      (end === null || end === "" || end >= value);
+    const noBound = (bound) => bound === null || bound === "";
+    const fits = ({ interval: { start, end } }, value, startIncluded) =>
+      (noBound(start) || (startIncluded ? start <= value : start < value)) &&
+      (noBound(end) || end >= value);
+    // A value on the bound of two Tarifs, as 2 hours between 0 to 2 and
+    // 2 to 3 hours, belongs to the Tarif it ends. A Tarif takes a value on
+    // its start only when no Tarif ends there, as 1 item of 1 to 5 items.
+    const pick = (value) =>
+      priceCategoriesToCheck.find((pc) => fits(pc, value(pc), false)) ??
+      priceCategoriesToCheck.find((pc) => fits(pc, value(pc), true));
 
-    let category = priceCategoriesToCheck.find((pc) =>
-      fits(pc, valueToCheck(pc)),
-    );
+    let category = pick(valueToCheck);
     // Counting started units must not leave a booking without the Tarif it
     // has by the minute: bounds that are no whole unit, as 0 to 2.5 hours,
     // fall between the exact and the counted duration. Then the exact one
     // picks the Tarif.
     if (!category && exactValue !== undefined) {
-      category = priceCategoriesToCheck.find((pc) => fits(pc, exactValue));
+      category = pick(() => exactValue);
     }
 
     return category ?? null;
