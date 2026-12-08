@@ -1,7 +1,8 @@
 /**
- * The public tenant export (`GET /api/tenants/public`) on its access
- * applications: the customer-service contact of every active access
- * application that has one, and nothing else of the application. The
+ * The public tenant export (`GET /api/tenants/public`) and the booking
+ * snapshot of a tenant on their access applications: the title and
+ * customer-service contact of every active access application that has
+ * one, and nothing else of the application. The
  * export is a whitelist - a secret of an application can only leave when
  * someone writes it in here, so every entry is pinned key by key.
  */
@@ -38,16 +39,36 @@ function tenantFixture(applications) {
 }
 
 describe("Tenant.exportPublic access apps", function () {
-  it("carries id and customer service of an active access app, and nothing else", function () {
+  it("carries id, title and customer service of an active access app, and nothing else", function () {
     const exported = tenantFixture([ifbsApp()]).exportPublic();
 
     expect(exported.accessApps).to.deep.equal([
-      { id: "ifbs", customerService: CUSTOMER_SERVICE },
+      {
+        id: "ifbs",
+        title: "iFBS Fahrradboxen",
+        customerService: CUSTOMER_SERVICE,
+      },
     ]);
     expect(Object.keys(exported.accessApps[0])).to.deep.equal([
       "id",
+      "title",
       "customerService",
     ]);
+  });
+
+  it("answers title: null for an access app without a title", function () {
+    const exported = tenantFixture([
+      ifbsApp({ title: undefined }),
+      ifbsApp({ id: "pareva", title: null }),
+    ]).exportPublic();
+
+    expect(exported.accessApps.map((app) => app.title)).to.deep.equal([
+      null,
+      null,
+    ]);
+    expect(exported.accessApps[0].customerService).to.deep.equal(
+      CUSTOMER_SERVICE,
+    );
   });
 
   it("leaves an inactive access app out", function () {
@@ -146,5 +167,29 @@ describe("Tenant.exportPublic usesDigitalKeys", function () {
     const exported = new Tenant({ id: TENANT, name: "Stadt" }).exportPublic();
 
     expect(exported.usesDigitalKeys).to.equal(false);
+  });
+});
+
+describe("Tenant.exportBookingSnapshot access apps", function () {
+  it("carries id, title and customer service of an active access app, and nothing else", function () {
+    const snapshot = tenantFixture([ifbsApp()]).exportBookingSnapshot();
+
+    expect(snapshot.accessApps).to.deep.equal([
+      {
+        id: "ifbs",
+        title: "iFBS Fahrradboxen",
+        customerService: CUSTOMER_SERVICE,
+      },
+    ]);
+    expect(JSON.stringify(snapshot)).to.not.include("secret");
+    expect(JSON.stringify(snapshot)).to.not.include("key-1");
+  });
+
+  it("answers title: null for an access app without a title", function () {
+    const snapshot = tenantFixture([
+      ifbsApp({ title: null }),
+    ]).exportBookingSnapshot();
+
+    expect(snapshot.accessApps[0]).to.include({ id: "ifbs", title: null });
   });
 });
