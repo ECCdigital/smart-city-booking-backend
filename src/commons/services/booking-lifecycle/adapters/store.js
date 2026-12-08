@@ -118,6 +118,18 @@ const store = {
   },
 
   /**
+   * Notes that the payment link went to the booker of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} sentAt
+   * @returns {Promise<void>}
+   */
+  async stampPaymentLinkSent(tenantId, bookingIds, sentAt) {
+    await BookingManager.setPaymentLinkSentAt(tenantId, bookingIds, sentAt);
+  },
+
+  /**
    * Takes a booking out of the series it belongs to, and removes the series
    * once it has no member left (`booking-deletion.js`).
    *

@@ -1751,6 +1751,30 @@
     "instanceOwner": 200,
     "expiredToken": 401
   },
+  "POST /api/:tenant/bookings/:id/invoice-notice/dismiss": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 200,
+    "tenantOwner": 200,
+    "instanceOwner": 200,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/bookings/:id/payment-link/send": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 409,
+    "tenantOwner": 409,
+    "instanceOwner": 409,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/bookings/:id/payment-link-notice/dismiss": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 200,
+    "tenantOwner": 200,
+    "instanceOwner": 200,
+    "expiredToken": 401
+  },
   "POST /api/:tenant/bookings/:id/cancellation-receipt": {
     "anonymous": 401,
     "signedIn": 409,
@@ -1872,6 +1896,30 @@
     "expiredToken": 401
   },
   "POST /api/:tenant/group-bookings/:id/invoice": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 200,
+    "tenantOwner": 200,
+    "instanceOwner": 200,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/group-bookings/:id/invoice-notice/dismiss": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 200,
+    "tenantOwner": 200,
+    "instanceOwner": 200,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/group-bookings/:id/payment-link/send": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 409,
+    "tenantOwner": 409,
+    "instanceOwner": 409,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/group-bookings/:id/payment-link-notice/dismiss": {
     "anonymous": 401,
     "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
     "roleHolder": 200,

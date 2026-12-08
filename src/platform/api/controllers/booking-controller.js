@@ -1269,6 +1269,138 @@ class BookingController {
     }
   }
 
+  /**
+   * „Keine neue Rechnung“: the admin keeps the invoice although period or
+   * price changed after it; the notice stays away until they change again.
+   * Answers the booking.
+   */
+  static async dismissInvoiceNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info({ tenantId, bookingId }, "Invoice notice dismissed");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * „Geänderten Link versenden“: the payment link of a booking awaiting
+   * payment goes to the booker again, for the amount it has now. Same
+   * right as the invoice. Answers the booking with `paymentLinkSentAt`;
+   * 409 `not_payment_due`, `no_payment_link` or `payment_link_not_sent`.
+   */
+  static async sendPaymentLink(request, response) {
+    const { tenant: tenantId, id: bookingId } = request.params;
+    try {
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await bookingLifecycle.sendPaymentLink(tenantId, booking.id);
+      logger.info({ tenantId, bookingId }, "Payment link sent again");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      answerTransitionError(err, response, {
+        code: "send_payment_link_failed",
+        fallback: "Could not send payment link",
+      });
+    }
+  }
+
+  /**
+   * „Nicht versenden“: the admin keeps the payment link the booker has
+   * although the price changed after it; the notice stays away until the
+   * price changes again. Answers the booking.
+   */
+  static async dismissPaymentLinkNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setPaymentLinkNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info({ tenantId, bookingId }, "Payment link notice dismissed");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
+    }
+  }
+
   static async getCancellationReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, cancellationReceiptId },

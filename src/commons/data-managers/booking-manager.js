@@ -44,9 +44,29 @@ const CUSTOMER_UPLOAD_FIELDS = Object.freeze([
 ]);
 
 /**
+ * The moments of the invoice and payment link notices that their routes
+ * and the payment link mail write with atomic updates of their own
+ * (`setInvoiceNoticeDismissedAt`, `setPaymentLinkSentAt`,
+ * `setPaymentLinkNoticeDismissedAt`). Like the customer uploads, a write
+ * of the whole booking never carries them, and a restore keeps them as
+ * stored: a dismissal or a link sent in between is not undone.
+ */
+const NOTICE_FIELDS = Object.freeze([
+  "invoiceNoticeDismissedAt",
+  "paymentLinkSentAt",
+  "paymentLinkNoticeDismissedAt",
+]);
+
+/** The fields a write of the whole booking leaves to their atomic writes. */
+const WRITTEN_APART = Object.freeze([
+  ...CUSTOMER_UPLOAD_FIELDS,
+  ...NOTICE_FIELDS,
+]);
+
+/**
  * A booking split for a write: `rest` to set, `onInsert` the fields of
- * customer uploads it carries, for a new booking alone. Leaves the entity
- * as it is.
+ * customer uploads and notices it carries, for a new booking alone.
+ * Leaves the entity as it is.
  *
  * @param {Booking} bookingEntity
  * @returns {{rest: Object, onInsert: Object}}
@@ -55,7 +75,7 @@ function splitForWrite(bookingEntity) {
   const rest = {};
   const onInsert = {};
   for (const [field, value] of Object.entries(bookingEntity)) {
-    if (!CUSTOMER_UPLOAD_FIELDS.includes(field)) {
+    if (!WRITTEN_APART.includes(field)) {
       rest[field] = value;
     } else if (value !== undefined) {
       onInsert[field] = value;
@@ -451,8 +471,8 @@ class BookingManager {
     for (const field of unsetFields) {
       delete bookingEntity[field];
     }
-    // Never the fields of customer uploads: the booking exists, and they
-    // are their atomic writes'.
+    // Never the fields of customer uploads and notices: the booking
+    // exists, and they are their atomic writes'.
     const { rest } = splitForWrite(bookingEntity);
     const update = { $set: rest, ...unsetOf(unsetFields) };
 
@@ -526,8 +546,8 @@ class BookingManager {
    * Puts a previous document back as a whole, as
    * {@link storeBookingIfStatus} answered it: what the document did not
    * carry is gone again, unlike a `$set` of it. The fields of customer
-   * uploads stay as stored now, in the same write: an upload or check
-   * since the snapshot is not undone.
+   * uploads and notices stay as stored now, in the same write: an upload,
+   * check, dismissal or link sent since the snapshot is not undone.
    *
    * @param {Object} document The document to put back
    * @returns {Promise<void>}
@@ -538,7 +558,7 @@ class BookingManager {
     delete fields.__v;
     // An update pipeline on the driver: the snapshot as a literal (no value
     // of it read as an expression), `_id` and the fields of customer
-    // uploads from the stored document.
+    // uploads and notices from the stored document.
     await BookingModel.collection.updateOne(
       { id: fields.id, tenantId: fields.tenantId },
       [
@@ -547,10 +567,7 @@ class BookingManager {
             $mergeObjects: [
               { $literal: fields },
               Object.fromEntries(
-                ["_id", ...CUSTOMER_UPLOAD_FIELDS].map((field) => [
-                  field,
-                  `$${field}`,
-                ]),
+                ["_id", ...WRITTEN_APART].map((field) => [field, `$${field}`]),
               ),
             ],
           },
@@ -895,6 +912,57 @@ class BookingManager {
         ? { id: bookingId, tenantId }
         : { id: bookingId, tenantId, customerUploadEndedAt: null },
       { $set: { customerUploadEndedAt: endedAt } },
+    );
+  }
+
+  /**
+   * Records that an admin answered „Keine neue Rechnung“ to the notice that
+   * the invoice no longer fits, on each of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} dismissedAt
+   * @returns {Promise<void>}
+   */
+  static async setInvoiceNoticeDismissedAt(tenantId, bookingIds, dismissedAt) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { invoiceNoticeDismissedAt: dismissedAt } },
+    );
+  }
+
+  /**
+   * Records that the payment link went to the booker of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} sentAt
+   * @returns {Promise<void>}
+   */
+  static async setPaymentLinkSentAt(tenantId, bookingIds, sentAt) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { paymentLinkSentAt: sentAt } },
+    );
+  }
+
+  /**
+   * Records that an admin answered „Nicht versenden“ to the notice that
+   * the payment link of the bookings changed, a booking's or a series'.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} dismissedAt
+   * @returns {Promise<void>}
+   */
+  static async setPaymentLinkNoticeDismissedAt(
+    tenantId,
+    bookingIds,
+    dismissedAt,
+  ) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { paymentLinkNoticeDismissedAt: dismissedAt } },
     );
   }
 

@@ -613,6 +613,128 @@ class GroupBookingController {
   }
 
   /**
+   * „Keine neue Rechnung“ for the aggregated invoice: the notice of every
+   * member stays away until its period or price changes again. Answers
+   * the group with its members.
+   */
+  static async dismissGroupBookingInvoiceNotice(req, res, next) {
+    try {
+      const tenantId = req.params.tenant;
+      const groupBookingId = req.params.id;
+
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        groupBooking.bookingIds,
+        Date.now(),
+      );
+      logger.info({ tenantId, groupBookingId }, "Invoice notice dismissed");
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * „Geänderten Link versenden“ for a series: the aggregated payment link
+   * goes to the booker again, for the total the members have now. Same
+   * right as the aggregated invoice. Answers the group with its members;
+   * 409 `not_payment_due`, `no_payment_link` or `payment_link_not_sent`.
+   */
+  static async sendGroupBookingPaymentLink(req, res) {
+    const tenantId = req.params.tenant;
+    const groupBookingId = req.params.id;
+    try {
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await groupBookingLifecycle.sendPaymentLink(tenantId, groupBooking.id);
+      logger.info({ tenantId, groupBookingId }, "Payment link sent again");
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      answerTransitionError(error, res, {
+        code: "send_group_payment_link_failed",
+        fallback: { message: "Could not send payment link" },
+      });
+    }
+  }
+
+  /**
+   * „Nicht versenden“ for a series: the notice that the payment link
+   * changed stays away on every member until its price changes again.
+   * Answers the group with its members.
+   */
+  static async dismissGroupBookingPaymentLinkNotice(req, res, next) {
+    try {
+      const tenantId = req.params.tenant;
+      const groupBookingId = req.params.id;
+
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await BookingManager.setPaymentLinkNoticeDismissedAt(
+        tenantId,
+        groupBooking.bookingIds,
+        Date.now(),
+      );
+      logger.info(
+        { tenantId, groupBookingId },
+        "Payment link notice dismissed",
+      );
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * Reprints the aggregated cancellation document of a cancelled group as a
    * further revision, from the refund audits the cancellation left at the
    * members. Same right as the receipt reprint; a group with a member that

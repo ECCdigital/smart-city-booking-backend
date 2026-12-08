@@ -45,6 +45,8 @@ const {
   isPriced,
   hasTicketPosition,
   paymentRequestSteps,
+  sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
 } = require("./booking-lifecycle");
 const {
@@ -373,6 +375,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         all(paymentDue, notSelfBooking(trigger)),
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       notice(
         "BOOKING_CONFIRMATION",
@@ -443,6 +446,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         paymentDue,
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       ...organizerEach(bookings),
       provisionFailureNotice(notice),
@@ -709,7 +713,35 @@ function createGroupBookingLifecycle(adapters) {
     ]);
   }
 
-  return { admit, confirm, pay, cancel, reinstate };
+  /**
+   * „Geänderten Link versenden“ for a series: the aggregated payment link
+   * of a group whose members all await payment goes to the booker again,
+   * for the total the members have now, as the group's approval sends it.
+   * Then `paymentLinkSentAt` is stamped on every member. No state changes.
+   * A mail that fails is the error of the call, nothing stamped; a stamp
+   * that fails after the mail is logged, the call succeeds.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `group_booking_not_found`, `booking_not_found`
+   * @throws {ConflictError} `not_payment_due`, `no_payment_link`,
+   *   `payment_link_not_sent` (see `sendLinkAgain`)
+   */
+  async function sendPaymentLink(tenantId, groupBookingId) {
+    const { group, bookings } = await loadMembers(tenantId, groupBookingId);
+    await sendLinkAgain(payment, mail, {
+      tenantId,
+      bookings,
+      groupBookingId: group.id,
+      refs: { groupBookingId },
+    });
+    await stampLinkSentQuietly(() =>
+      store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
+    );
+  }
+
+  return { admit, confirm, pay, cancel, reinstate, sendPaymentLink };
 }
 
 /** The group lifecycle over the production adapters. */
