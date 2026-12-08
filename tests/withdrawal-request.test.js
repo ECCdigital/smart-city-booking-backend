@@ -128,7 +128,11 @@ describe("withdrawal request", function () {
   });
 
   afterEach(function () {
-    process.env.CRYPTO_SECRET = secret;
+    if (secret === undefined) {
+      delete process.env.CRYPTO_SECRET;
+    } else {
+      process.env.CRYPTO_SECRET = secret;
+    }
     if (storeFrontUrl === undefined) {
       delete process.env.STORE_FRONT_URL;
     } else {
@@ -755,6 +759,30 @@ describe("withdrawal request", function () {
       expect(args[0].options.bankDetails).to.include({
         iban: "GB33BUKB20201555555555",
       });
+    });
+
+    it("lends no date's account to a date paid after its request", async function () {
+      const { adapters, single, group } = lifecycleOver(
+        [
+          booking({ id: "B-1", groupBookingId: GROUP, status: "payment_due" }),
+          booking({ id: "B-2", groupBookingId: GROUP }),
+        ],
+        [groupRow],
+      );
+      // B-1 asks while unpaid: no refund, no account.
+      await single.requestWithdrawal(TENANT, "B-1", {
+        trigger: TRIGGER.CUSTOMER,
+      });
+      adapters.store.rows.get("B-1").status = "confirmed";
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      const err = await failing(
+        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+      );
+      expect(err).to.be.instanceOf(ConflictError);
+      expect(err.code).to.equal("withdrawal_requests_differ");
     });
 
     it("settles requests for the same account together, however it was typed", async function () {

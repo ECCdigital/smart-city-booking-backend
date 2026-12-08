@@ -81,11 +81,13 @@ const { decryptBankDetails } = require("../../utilities/bank-details");
 /**
  * The refund a member's open withdrawal request asks for, in a form two
  * requests compare by: the way and, for a transfer, the account. `null`
- * where the request asks for no refund (an unpaid date).
+ * for an unpaid date, which gets nothing back. A paid date whose request
+ * came before the payment asks for no way: that is an instruction of its
+ * own, not one to borrow from another date.
  */
 function refundInstructionOf(booking) {
-  const payload = openWithdrawalRequestOf(booking)?.payload;
-  if (!payload?.refundMethod) return null;
+  if (!isPaidBooking(booking)) return null;
+  const payload = openWithdrawalRequestOf(booking)?.payload ?? {};
   const bank = payload.bankDetails
     ? decryptBankDetails(payload.bankDetails)
     : {};
@@ -94,7 +96,7 @@ function refundInstructionOf(booking) {
       .replace(/\s+/g, "")
       .toUpperCase();
   return JSON.stringify([
-    payload.refundMethod,
+    payload.refundMethod ?? null,
     plain(bank.iban),
     plain(bank.bic),
     String(bank.accountHolder ?? "")
@@ -270,8 +272,8 @@ function createGroupBookingLifecycle(adapters) {
   /**
    * The write of the one hook of every member whose state stays, each
    * expected in its own state: `hookOf(booking)` names the hook added
-   * (`push`) or the type removed (`pull`) and the conflict where it does
-   * not fit (`BookingManager.storeBookingIfStatus`).
+   * (`push`) or removed (`pull`) and the conflict where it does not fit
+   * (`BookingManager.storeBookingIfStatus`).
    */
   function saveHooksEach(bookings, transition, hookOf) {
     return bookings.map((booking) =>
@@ -1008,6 +1010,10 @@ function createGroupBookingLifecycle(adapters) {
         groupBookingId,
       });
     }
+    // The requests the staff decided on, not ones that replaced them.
+    const requests = new Map(
+      members.map((booking) => [booking.id, openWithdrawalRequestOf(booking)]),
+    );
     for (const booking of members) {
       booking.hooks = withoutWithdrawalRequest(booking.hooks);
     }
@@ -1022,8 +1028,8 @@ function createGroupBookingLifecycle(adapters) {
     );
 
     return runPipeline(ctx, [
-      ...saveHooksEach(members, transition, () => ({
-        pull: BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+      ...saveHooksEach(members, transition, (booking) => ({
+        pull: requests.get(booking.id),
         conflict: "withdrawal_request_not_found",
       })),
       notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),
