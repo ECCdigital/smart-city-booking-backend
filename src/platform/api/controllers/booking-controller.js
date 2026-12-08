@@ -1298,6 +1298,9 @@ class BookingController {
         tenantId,
         scopeOf(request),
       );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
       // The references of customer uploads never leave.
       await withCustomerUploadState(
         [updatedBooking],
@@ -1336,6 +1339,9 @@ class BookingController {
         tenantId,
         scopeOf(request),
       );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
       // The references of customer uploads never leave.
       await withCustomerUploadState(
         [updatedBooking],
@@ -1380,6 +1386,9 @@ class BookingController {
         tenantId,
         scopeOf(request),
       );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
       // The references of customer uploads never leave.
       await withCustomerUploadState(
         [updatedBooking],
