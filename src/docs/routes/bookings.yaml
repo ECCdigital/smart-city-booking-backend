@@ -449,6 +449,9 @@
       its group), a signed-in customer by owning the booking. Anyone else gets
       404 `booking_not_found`, as for a booking that is not there, so no
       booking number can be probed.
+    security:
+      - {}
+      - bearerAuth: []
     parameters:
       - $ref: "#/components/parameters/BookingTenantParam"
       - $ref: "#/components/parameters/BookingIdParam"
@@ -502,10 +505,12 @@
                       nullable: true
                       enum: [ORIGINAL_PAYMENT, BANK_TRANSFER]
                     ibanMasked: { type: string }
+      "401":
+        description: An expired or invalid bearer token; renew it or send none
       "404":
         description: "`booking_not_found` - no such booking, or the caller may not withdraw it"
       "500":
-        description: "`withdrawal_request_read_failed`"
+        description: The plain text `Could not read the withdrawal request`
   post:
     tags:
       - Bookings
@@ -520,6 +525,9 @@
       booking or the series. The refund fields are asked for where a date is
       paid: the way (`refundMethod`) and, for a transfer, the account and the
       consent.
+    security:
+      - {}
+      - bearerAuth: []
     parameters:
       - $ref: "#/components/parameters/BookingTenantParam"
       - $ref: "#/components/parameters/BookingIdParam"
@@ -561,19 +569,22 @@
         description: >-
           `refund_method_required`, `account_holder_required`,
           `iban_invalid`, `bic_invalid` or `consent_required`
+      "401":
+        description: An expired or invalid bearer token; renew it or send none
       "403":
         description: >-
-          `withdrawal_not_offered` - a business booking, after 14 days, no
-          longer live, or the tenant has no address
+          `withdrawal_not_offered` - a live booking that is business, past
+          14 days, or of a tenant without an address
       "404":
         description: "`booking_not_found` - no such booking, or the caller may not withdraw it"
       "409":
         description: >-
+          `invalid_transition` - the booking is no longer live (cancelled,
+          rejected, withdrawn), also where it left its state meanwhile;
           `withdrawal_request_open` - a request is open already, also one
-          that came in meanwhile; `invalid_transition` - the booking left its
-          state meanwhile
+          that came in meanwhile
       "500":
-        description: "`withdrawal_request_failed`"
+        description: The plain text `Could not request the withdrawal`
 
 /api/{tenant}/bookings/{bookingId}/reject-withdrawal:
   post:
@@ -617,7 +628,7 @@
           `invalid_transition` - the booking left its state meanwhile, or
           `withdrawal_request_not_found` - the request was decided meanwhile
       "500":
-        description: "`withdrawal_rejection_failed`"
+        description: The plain text `Could not reject the withdrawal request`
 
 /api/{tenant}/bookings/{bookingId}/refund-state:
   put:
@@ -680,7 +691,8 @@
     summary: Set the payment state of a cancelled booking
     description: |
       A booking cancelled before it was paid, with a cancellation fee above
-      zero, carries a payment state at its refund audit,
+      zero, carries a payment state at its refund audit - also a request the
+      customer cancelled, which is `rejected` -
       `cancellationRefund.paymentState`: `open` from the cancellation on,
       `completed` once the administration has received the fee. This route
       sets it by hand. `completed` records `paymentCompletedAt` and

@@ -178,7 +178,7 @@
           state; or `withdrawal_requests_differ` - they ask for different
           refunds (params carry `groupBookingId` and `bookingIds`)
       "500":
-        description: "`withdrawal_acceptance_failed`"
+        description: The plain text `Could not accept the withdrawal requests`
 
 /api/{tenant}/group-bookings/{groupBookingId}/reject-withdrawal:
   post:
@@ -220,7 +220,7 @@
           Group booking not found, or a member of it, or
           `withdrawal_request_not_found` - no request open
       "500":
-        description: "`withdrawal_rejection_failed`"
+        description: The plain text `Could not reject the withdrawal request`
 
 /api/{tenant}/group-bookings/{groupBookingId}:
   put:
