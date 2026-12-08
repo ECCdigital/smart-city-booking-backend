@@ -1,5 +1,6 @@
 const { bookableSchemaDefinition } = require("../../schemas/bookableSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
+const { normalizeSortPriority } = require("./sort-priority");
 const {
   absoluteUrl,
   enrichAttachment,
@@ -36,6 +37,10 @@ class Bookable {
     Object.assign(this, defaults, filteredParams);
 
     this.customFields = params.customFields || undefined;
+
+    // One rule for creating, changing and loading (glossary
+    // "Sortierpriorität"): a bookable stored before the field reads as 50.
+    this.sortPriority = normalizeSortPriority(params.sortPriority);
 
     // Update timestamp on modification
     this.timeUpdated = Date.now();
@@ -180,82 +185,6 @@ class Bookable {
   }
 
   /**
-   * Calculate total price for booking duration
-   * @param {number} timeBegin Start time
-   * @param {number} timeEnd End time
-   * @returns {number} Total price
-   */
-  getTotalPrice(timeBegin, timeEnd) {
-    if (this.priceCategories.length === 0) {
-      return 0;
-    }
-
-    const duration = (timeEnd - timeBegin) / 1000 / 60 / 60; // Hours
-    const basePrice = this.getBasePriceForTime(timeBegin, timeEnd);
-
-    switch (this.priceType) {
-      case PRICE_TYPES.PER_HOUR:
-        return Math.round(basePrice * duration * 100) / 100;
-      case PRICE_TYPES.PER_DAY:
-        return Math.round(((basePrice * duration) / 24) * 100) / 100;
-      case PRICE_TYPES.PER_ITEM:
-      case PRICE_TYPES.PER_SQUARE_METER:
-      default:
-        return Math.round(basePrice * 100) / 100;
-    }
-  }
-
-  /**
-   * Get base price for specific time period
-   * @param {number} timeBegin Start time
-   * @param {number} timeEnd End time
-   * @returns {number} Base price
-   */
-  getBasePriceForTime(timeBegin, timeEnd) {
-    // Find applicable price category based on time and conditions
-    const applicableCategory = this.priceCategories.find((category) => {
-      return this.isPriceCategoryApplicable(category, timeBegin, timeEnd);
-    });
-
-    return applicableCategory ? applicableCategory.priceEur : 0;
-  }
-
-  /**
-   * Check if price category applies to given time
-   * @param {Object} category Price category
-   * @param {number} timeBegin Start time
-   * @param {number} timeEnd End time
-   * @returns {boolean} True if category applies
-   */
-  isPriceCategoryApplicable(category, timeBegin, timeEnd) {
-    // Check time interval
-    if (category.interval) {
-      const startHour = new Date(timeBegin).getHours();
-      const endHour = new Date(timeEnd).getHours();
-
-      if (
-        category.interval.start !== null &&
-        startHour < category.interval.start
-      ) {
-        return false;
-      }
-      if (category.interval.end !== null && endHour > category.interval.end) {
-        return false;
-      }
-    }
-
-    // Check weekdays
-    if (category.weekdays && category.weekdays.length > 0) {
-      const weekday = new Date(timeBegin).getDay();
-      if (!category.weekdays.includes(weekday)) {
-        return false;
-      }
-    }
-
-    return true;
-  }
-
-  /**
    * Check if bookable is available for booking duration
    * @param {number} duration Duration in milliseconds
    * @returns {boolean} True if duration is valid
@@ -387,6 +316,7 @@ class Bookable {
       type: this.type,
       title: this.title,
       description: this.description,
+      sortPriority: this.sortPriority,
       images: enrichMediaReferences(this.images, this.tenantId).map(
         (reference) => ({ ...reference, url: resolveUrl(reference.url) }),
       ),
@@ -420,6 +350,7 @@ class Bookable {
       priceValueAddedTax: this.priceValueAddedTax,
       priceCategories: this.priceCategories,
       priceType: this.priceType,
+      priceCountStartedHours: this.priceCountStartedHours,
       relatedBookableIds: this.relatedBookableIds,
       checkoutBookableIds: this.checkoutBookableIds,
       eventId: this.eventId,
@@ -516,6 +447,9 @@ class Bookable {
   }
 
   validate() {
+    // A value set after construction gets the same lenient rule.
+    this.sortPriority = normalizeSortPriority(this.sortPriority);
+
     SchemaUtils.validate(this, bookableSchemaDefinition);
 
     if (!Object.values(BOOKABLE_TYPES).includes(this.type)) {

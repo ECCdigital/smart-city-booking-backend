@@ -211,6 +211,7 @@ Example:
   "title": "Example Title",
   "description": "Example Description",
   "isPublic": true,
+  "sortPriority": 50,
   "imgUrl": "https://example.com/image.jpg",
   "flags": ["flag1", "flag2"],
   "tags": ["tag1", "tag2"],
@@ -291,6 +292,7 @@ Example:
     }
   ],
   "priceType": "per-item",
+  "priceCountStartedHours": false,
   "priceValueAddedTax": 19,
   "enableCoupons": true,
 
@@ -345,6 +347,7 @@ Key fields of a bookable:
 | description                  | Description of the bookable.                                                                                                                                                                                                                                       |
 | location                     | Geo object with `coordinates`, `display_address`, `address`, and `meta` (same shape as Event location).                                                                                                                                                            |
 | isPublic                     | If `false`, the bookable is hidden from public listings.                                                                                                                                                                                                           |
+| sortPriority                 | Sort priority (glossary „Sortierpriorität“): whole number 0–100, higher first, default `50`. A value sent in is rounded, then held to 0–100, never an error; missing or non-numeric is `50`, also for a bookable stored without it.                                |
 | isBookable                   | If `false`, the bookable cannot be checked out.                                                                                                                                                                                                                    |
 | amount                       | Available capacity/amount. `null` means unlimited.                                                                                                                                                                                                                 |
 | minBookingDuration           | Minimum booking duration in minutes (if schedule-related).                                                                                                                                                                                                         |
@@ -367,6 +370,7 @@ Key fields of a bookable:
 | blockPeriods                 | Block periods with `id`, `label`, `startWeekday`, `startTime`, `endWeekday`, `endTime`.                                                                                                                                                                            |
 | priceCategories              | List of price categories including price, interval, affected weekdays and holidays.                                                                                                                                                                                |
 | priceType                    | Price type (e.g. `per-hour`, `per-day`, `per-item`, `per-square-meter`).                                                                                                                                                                                           |
+| priceCountStartedHours       | If `true`, an hour price counts every started hour from the booking's begin in full; otherwise it is reckoned by the minute. A day price counts started days with `fixedPrice` instead.                                                                            |
 | priceValueAddedTax           | VAT rate (in percent) applied to this bookable.                                                                                                                                                                                                                    |
 | enableCoupons                | If `true`, coupons can be applied to this bookable.                                                                                                                                                                                                                |
 | tags                         | Tags used for internal grouping and filtering.                                                                                                                                                                                                                     |

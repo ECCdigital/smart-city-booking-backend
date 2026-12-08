@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const { chromium } = require("playwright");
 
-const logger = bunyan.createLogger({
-  name: "LazyBrowser.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("lazy-browser");
 
 class LazyBrowser {
   constructor(idleTimeout = 5 * 60 * 1000) {

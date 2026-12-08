@@ -66,6 +66,10 @@ The route world answers within the reach: bookables, events, coupons, media and 
 
 Mail tests run over the in-memory transport: `installInMemoryMailTransport()` from `tests/helpers/in-memory-mail-transport.js` puts `mail-service/transports/in-memory-transport.js` behind `MailerService.send` and answers the sink of the mails sent; a no-reply host named `broken` refuses every send. The fixture behind the data managers is `installMailStackStore()` from `tests/helpers/mail-stack-fixtures.js`; `compose` is tested at its value (`tests/mail-compose.test.js`), the rendered bodies by the snapshots. The supervision notices run over the same fixture plus `installSupervisionOutboxStore()` from `tests/helpers/supervision-outbox-store.js` (the outbox in memory, with the unique `dedupeKey` and the dispatch claim); a dispatch is fire-and-forget, so a test awaits `SupervisionNotificationService.whenIdle()`. The booking lifecycle harness runs `compose` for real and records each mail at the transport as `mail.<type> <to> [<attachments>]`.
 
+## Log lines
+
+`captureLogLines()` from `tests/helpers/log-lines.js` catches every line of every logger as an object (`log.lines`), as it would stand on stdout; `log.stop()` in `afterEach` ends it and fails on a line that breaks the field schema (`logLineProblems`: `level` and `log_event`, snake_case, flat, one line, no mail address outside `mail_to`, no IP or user agent, no token or password). Assert on the lines, not on who called the logger.
+
 ## Running
 
 ```bash

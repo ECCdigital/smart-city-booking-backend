@@ -12,6 +12,11 @@ const {
   supervisionOf,
 } = require("../services/supervision/supervision-constants");
 const { ROLE_GROUPS, ROLE_LEVELS } = require("../entities/role/role-catalogue");
+const {
+  EmailNotVerifiedError,
+  NoLocalAccountError,
+  SsoIdentityConflictError,
+} = require("../../errors/SsoAccountError");
 
 class UserManager {
   static async getUser(id, withSensitive = false) {
@@ -207,70 +212,72 @@ class UserManager {
   }
 
   /**
-   * Resolves a local user from Keycloak token claims.
-   * Prefers keycloakId (sub) over email; syncs keycloakId when found by email only.
+   * The account of a Keycloak token's claims, the one place that finds and
+   * binds it (ECCdigital/tickets#1478), in this order:
+   *
+   * 1. the account bound to `sub` (`keycloakId`), whatever `email_verified`
+   *    says;
+   * 2. else the account of the claim `email`, bound to `sub` (written as
+   *    its `keycloakId`) only when the token carries `email_verified: true`;
+   * 3. else none.
+   *
+   * `preferred_username` is no address: without `email` only `sub` finds
+   * an account.
+   *
+   * @param {Object} claims The token's claims (or Keycloak's introspection)
+   * @param {Object} [options]
+   * @param {boolean} [options.withSensitive=false]
+   * @param {boolean} [options.syncKeycloakId=true] Whether to bind the
+   *   account of a confirmed e-mail to `sub`; the signup only asks
+   * @returns {Promise<Object>} The account
+   * @throws {SsoIdentityConflictError} `sub` and `email` name two different
+   *   accounts
+   * @throws {EmailNotVerifiedError} An account has the e-mail, but the token
+   *   does not confirm it
+   * @throws {NoLocalAccountError} No account
    */
   static async resolveKeycloakUser(
     claims,
     { withSensitive = false, syncKeycloakId = true } = {},
   ) {
     const keycloakId = String(claims?.sub || "").trim();
-    const email = String(claims?.email || claims?.preferred_username || "")
+    const email = String(claims?.email || "")
       .trim()
       .toLowerCase();
 
-    let user = null;
-    let userKeycloakId = null;
-    let keycloakBoundUserId = null;
-    let emailBoundUserId = null;
-
-    if (keycloakId) {
-      const keycloakUser = await UserManager.getUserBy(
-        { keycloakId },
-        withSensitive,
-      );
-      if (keycloakUser) {
-        keycloakBoundUserId = keycloakUser.id;
-        userKeycloakId = keycloakUser.keycloakId;
-        user = keycloakUser;
-      }
-    }
-
-    if (email) {
-      const emailUser = await UserManager.getUser(email, withSensitive);
-      if (emailUser) {
-        emailBoundUserId = emailUser.id;
-        if (!user) {
-          user = emailUser;
-        }
-      }
-    }
+    const keycloakUser = keycloakId
+      ? await UserManager.getUserBy({ keycloakId }, withSensitive)
+      : null;
+    const emailUser = email
+      ? await UserManager.getUser(email, withSensitive)
+      : null;
 
     if (
-      keycloakBoundUserId &&
-      emailBoundUserId &&
-      keycloakBoundUserId.toLowerCase() !== emailBoundUserId.toLowerCase()
+      keycloakUser &&
+      emailUser &&
+      keycloakUser.id.toLowerCase() !== emailUser.id.toLowerCase()
     ) {
-      throw {
-        message: "Identity conflict: email already bound to another account",
-        status: 409,
-      };
+      throw new SsoIdentityConflictError();
     }
 
-    if (!user) {
-      throw {
-        message: "User not found",
-        status: 404,
-        keycloakEmail: email || null,
-      };
+    if (keycloakUser) {
+      return keycloakUser;
     }
 
-    if (syncKeycloakId && keycloakId && userKeycloakId !== keycloakId) {
-      await UserManager.updateUser({ id: user.id, keycloakId });
-      user.keycloakId = keycloakId;
+    if (!emailUser) {
+      throw new NoLocalAccountError(email || null);
     }
 
-    return user;
+    if (claims.email_verified !== true) {
+      throw new EmailNotVerifiedError();
+    }
+
+    if (syncKeycloakId && keycloakId) {
+      await UserManager.updateUser({ id: emailUser.id, keycloakId });
+      emailUser.keycloakId = keycloakId;
+    }
+
+    return emailUser;
   }
 
   static async updateUserByMongoId(mongoId, userSet, session = null) {

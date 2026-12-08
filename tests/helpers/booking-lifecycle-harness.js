@@ -1122,7 +1122,7 @@ async function installHarness({
         tenantId: this.tenantId,
         paymentMethod: "CREDIT_CARD",
       });
-      return true;
+      return { result: "ok", providerStatus: "paid" };
     }
   }
   sinon

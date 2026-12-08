@@ -1,11 +1,8 @@
 const { createClient } = require("webdav");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const { posix } = require("node:path");
 
-const logger = bunyan.createLogger({
-  name: "file-manager.js",
-  level: process.env.LOG_LEVEL || "info",
-});
+const logger = createComponentLogger("file-manager");
 
 /**
  * Custom error class for Nextcloud-related errors

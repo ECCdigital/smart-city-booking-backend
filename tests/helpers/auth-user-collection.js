@@ -28,8 +28,8 @@ function account(id, password, fields = {}) {
 /**
  * The user collection in memory, behind `UserModel`. It answers the two
  * forms of an id condition MongoDB would - an exact value and `$regex` with
- * `$options` - the document key `_id`, the empty filter and `isSuspended`,
- * and refuses every other filter,
+ * `$options` - the document key `_id`, the empty filter, `isSuspended` and
+ * `keycloakId`, and refuses every other filter,
  * so a lookup it does not know fails loudly instead of matching by accident.
  * A write sets the fields it names (`$set`, or a plain object as Mongoose
  * reads one), inserts only on `upsert` and keeps `keycloakId` unique, as the
@@ -68,6 +68,14 @@ function installUserCollection(documents) {
     // The list of the suspended.
     if (keys.length === 1 && keys[0] === "isSuspended") {
       return (doc.isSuspended ?? false) === filter.isSuspended;
+    }
+    // The account bound to a Keycloak `sub`.
+    if (
+      keys.length === 1 &&
+      keys[0] === "keycloakId" &&
+      typeof filter.keycloakId === "string"
+    ) {
+      return doc.keycloakId === filter.keycloakId;
     }
     if (keys.length !== 1 || keys[0] !== "id") {
       throw new Error(

@@ -3,7 +3,6 @@ require("dotenv").config();
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
-const bunyan = require("bunyan");
 const swaggerUi = require("swagger-ui-express");
 
 const DatabaseManager = require("./commons/utilities/database-manager.js");
@@ -14,7 +13,13 @@ const {
 } = require("./commons/utilities/migration-state");
 const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
-const { requestLogger, startHeartbeat } = require("./middleware/logger.js");
+const {
+  createComponentLogger,
+  fatalListener,
+  requestContext,
+  requestLogger,
+  startHeartbeat,
+} = require("./middleware/logger.js");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
 const { assertStorageConfig } = require("./commons/services/storage");
@@ -27,6 +32,7 @@ const {
 } = require("./commons/services/media/media-import-status");
 const { applyTrustedProxies } = require("./commons/utilities/trusted-proxies");
 const { warnIfContactMissing } = require("./commons/services/geo/user-agent");
+const { reportIfHashSecretMissing } = require("./middleware/log-hash");
 const {
   CustomerUploadJobs,
 } = require("./commons/services/customer-upload/customer-upload-jobs");
@@ -37,17 +43,21 @@ assertStorageConfig();
 // The geo services work without a contact mail, but say so once.
 warnIfContactMissing();
 
+// Without its key the API logs no person (no user_hash, no actor_hash), but
+// says so once with an error line.
+reportIfHashSecretMissing();
+
 // Size the libvips thread pool to the container, not to the detected cores.
 applySharpConcurrency();
 
 const dbm = DatabaseManager.getInstance();
 
-const logger = bunyan.createLogger({
-  name: "server.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("server");
 
 const app = express();
+
+// First: every line written while a request is handled carries its id.
+app.use(requestContext);
 
 const swaggerSpec = require("./docs/swagger-config");
 
@@ -232,14 +242,13 @@ async function gracefulShutdown(signal) {
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
-process.on("uncaughtException", (err) => {
-  logger.error("Uncaught Exception", err);
-  gracefulShutdown("uncaughtException");
-});
-
-process.on("unhandledRejection", (reason, promise) => {
-  logger.error("Unhandled Rejection at:", promise, "reason:", reason);
-  gracefulShutdown("unhandledRejection");
-});
+process.on(
+  "uncaughtException",
+  fatalListener("uncaughtException", gracefulShutdown),
+);
+process.on(
+  "unhandledRejection",
+  fatalListener("unhandledRejection", gracefulShutdown),
+);
 
 module.exports = app;

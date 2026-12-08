@@ -1,12 +1,9 @@
 const jwt = require("jsonwebtoken");
 const { v4: uuidv4 } = require("uuid");
 const TokenSessionService = require("../services/token-session-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "jwt-helper",
-  level: process.env.LOG_LEVEL || "info",
-});
+const logger = createComponentLogger("jwt-helper");
 
 /**
  * A helper class for managing JSON Web Tokens (JWTs).
@@ -39,8 +36,6 @@ class JwtHelper {
     const token = jwt.sign(payload, process.env.JWT_SECRET, {
       algorithm: process.env.JWT_ALGORITHM || "HS256",
     });
-
-    logger.debug(`Access token generated for user ${user.id} (no DB tracking)`);
 
     return token;
   }
@@ -86,12 +81,8 @@ class JwtHelper {
         deviceId: context.deviceId,
       });
     } catch (error) {
-      logger.error("Error creating refresh token session:", error);
+      logger.error({ err: error }, "Refresh token session not stored");
     }
-
-    logger.debug(`Refresh token generated for user ${user.id}`, {
-      jti: payload.jti,
-    });
 
     return token;
   }
@@ -104,27 +95,21 @@ class JwtHelper {
    * @throws {Error} If the token is invalid, expired, or fails verification.
    */
   static verifyToken(token) {
-    try {
-      const decoded = jwt.verify(token, process.env.JWT_SECRET, {
-        issuer: process.env.JWT_ISSUER || "smart-city-booking",
-        audience: process.env.JWT_AUDIENCE || "smart-city-api",
-      });
+    // Whoever refuses the token writes it (`logTokenRefusal`), once.
+    const decoded = jwt.verify(token, process.env.JWT_SECRET, {
+      issuer: process.env.JWT_ISSUER || "smart-city-booking",
+      audience: process.env.JWT_AUDIENCE || "smart-city-api",
+    });
 
-      if (!decoded.v || decoded.v < 2) {
-        throw new Error(
-          "Token version no longer supported - please login again",
-        );
-      }
-
-      if (decoded.type !== "access") {
-        throw new Error("Invalid token type");
-      }
-
-      return decoded;
-    } catch (error) {
-      logger.error("Token verification failed:", error.message);
-      throw error;
+    if (!decoded.v || decoded.v < 2) {
+      throw new Error("Token version no longer supported - please login again");
     }
+
+    if (decoded.type !== "access") {
+      throw new Error("Invalid token type");
+    }
+
+    return decoded;
   }
 
   /**
@@ -135,30 +120,26 @@ class JwtHelper {
    * @throws {Error} If the token is invalid, expired, revoked, or fails verification.
    */
   static async verifyRefreshToken(token) {
-    try {
-      const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
-        issuer: process.env.JWT_ISSUER || "smart-city-booking",
-        audience: process.env.JWT_AUDIENCE || "smart-city-api",
-      });
+    // Whoever refuses the token writes it (`logTokenRefusal`), once.
+    const decoded = jwt.verify(token, process.env.JWT_REFRESH_SECRET, {
+      issuer: process.env.JWT_ISSUER || "smart-city-booking",
+      audience: process.env.JWT_AUDIENCE || "smart-city-api",
+    });
 
-      if (decoded.type !== "refresh") {
-        throw new Error("Invalid token type");
-      }
-
-      if (decoded.jti) {
-        const isBlacklisted = await TokenSessionService.isBlacklisted(
-          decoded.jti,
-        );
-        if (isBlacklisted) {
-          throw new Error("Refresh token has been revoked");
-        }
-      }
-
-      return decoded;
-    } catch (error) {
-      logger.error("Refresh token verification failed:", error.message);
-      throw error;
+    if (decoded.type !== "refresh") {
+      throw new Error("Invalid token type");
     }
+
+    if (decoded.jti) {
+      const isBlacklisted = await TokenSessionService.isBlacklisted(
+        decoded.jti,
+      );
+      if (isBlacklisted) {
+        throw new Error("Refresh token has been revoked");
+      }
+    }
+
+    return decoded;
   }
 
   /**
@@ -170,43 +151,27 @@ class JwtHelper {
    * @throws {Error} If an error occurs during the revocation process.
    */
   static async revokeToken(token, reason = "logout") {
-    try {
-      const decoded = jwt.decode(token);
+    const decoded = jwt.decode(token);
 
-      if (!decoded) {
-        logger.warn("Cannot revoke token - invalid token");
-        return false;
-      }
-
-      if (decoded.type === "access") {
-        logger.debug(
-          "Access token revocation skipped - tokens expire automatically",
-        );
-        return true;
-      }
-
-      if (!decoded.jti) {
-        logger.warn("Cannot revoke refresh token without JTI");
-        return false;
-      }
-
-      const success = await TokenSessionService.addToBlacklist(
-        decoded.jti,
-        reason,
-      );
-
-      if (success) {
-        logger.info(`Refresh token revoked for user ${decoded.sub}`, {
-          jti: decoded.jti,
-          reason,
-        });
-      }
-
-      return success;
-    } catch (error) {
-      logger.error("Error revoking token:", error);
-      throw error;
+    if (!decoded) {
+      logger.warn("Cannot revoke token - invalid token");
+      return false;
     }
+
+    if (decoded.type === "access") {
+      logger.debug(
+        "Access token revocation skipped - tokens expire automatically",
+      );
+      return true;
+    }
+
+    if (!decoded.jti) {
+      logger.warn("Cannot revoke refresh token without JTI");
+      return false;
+    }
+
+    // A failure is written by whoever answers it, once.
+    return TokenSessionService.addToBlacklist(decoded.jti, reason);
   }
 
   /**
@@ -223,9 +188,7 @@ class JwtHelper {
         userId,
         reason,
       );
-      logger.info(`Revoked ${count} refresh tokens for user ${userId}`, {
-        reason,
-      });
+      logger.info({ reason }, `Revoked ${count} refresh tokens`);
       return count;
     } catch (error) {
       logger.error("Error revoking all user tokens:", error);

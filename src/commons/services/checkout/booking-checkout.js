@@ -11,7 +11,7 @@
  */
 
 const { randomInt } = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { v4: uuidV4 } = require("uuid");
 const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
@@ -37,6 +37,11 @@ const {
   CUSTOMER_UPLOAD_REVIEW,
 } = require("../../schemas/customerUploadReferenceSchema");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
+const {
+  checkoutContext,
+  logCheckoutCompleted,
+  logCheckoutRefused,
+} = require("./checkout-log");
 const {
   BadRequestError,
   BaseError,
@@ -67,10 +72,7 @@ const {
   CUSTOMER_UPLOAD_REASONS,
 } = require("../customer-upload/customer-upload-service");
 
-const logger = bunyan.createLogger({
-  name: "booking-checkout.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-checkout");
 
 /** Who admits a booking: the administration under its policy, else the customer. */
 function triggerOf(policy) {
@@ -266,7 +268,6 @@ async function createBooking({
   staffUploadFiles = null,
 }) {
   checkoutPolicy.assertCheckoutPolicy(policy);
-  const checkoutId = providedCheckoutId || uuidV4();
 
   const {
     timeBegin,
@@ -302,13 +303,6 @@ async function createBooking({
     bookableItems,
     customFieldValues: rawCustomFieldValues,
   });
-
-  logger.info(
-    `${tenantId}, cid ${checkoutId} -- checkout request by user ${user?.id} with simulate=${simulate}`,
-  );
-  logger.debug(
-    `${tenantId}, cid ${checkoutId} -- Checkout Details: timeBegin=${timeBegin}, timeEnd=${timeEnd}, bookableItems=${bookableItems}, couponCode=${couponCode}, name=${name}, company=${company}, street=${street}, zipCode=${zipCode}, location=${location}, email=${mail}, phone=${phone}, comment=${comment}`,
-  );
 
   await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
@@ -375,12 +369,6 @@ async function createBooking({
 
   booking.validate();
 
-  logger.debug(
-    `${tenantId}, cid ${checkoutId} -- Booking prepared: ${JSON.stringify(
-      booking,
-    )}`,
-  );
-
   if (simulate === false) {
     const references =
       customerUploadFiles !== null
@@ -402,11 +390,6 @@ async function createBooking({
       throw err;
     }
     await CouponService.incrementCouponUsage(couponCode, tenantId);
-    logger.info(
-      `${tenantId}, cid ${checkoutId} -- Booking ${booking.id} stored by user ${user?.id} as ${booking.status}`,
-    );
-  } else {
-    logger.info(`${tenantId}, cid ${checkoutId} -- Simulated booking`);
   }
   return booking;
 }
@@ -552,42 +535,53 @@ async function createSingleBooking({
   checkoutId,
   customerUploadFiles = [],
 }) {
-  await assertSignedInWhereRequired({
+  const checkout = checkoutContext({
     tenantId,
+    checkoutId,
+    simulate: Boolean(simulate),
+    bookableId: bookingAttempt?.bookableItems?.[0]?.bookableId,
     user,
-    bookableItems: bookingAttempt?.bookableItems,
+    mail: bookingAttempt?.mail,
     policy,
   });
 
-  const booking = await createBooking({
-    tenantId,
-    user,
-    bookingAttempt,
-    simulate,
-    policy,
-    checkoutId,
-    customerUploadFiles: checkoutPolicy.runsChecks(policy)
-      ? customerUploadFiles
-      : null,
-    staffUploadFiles: checkoutPolicy.runsChecks(policy)
-      ? null
-      : customerUploadFiles,
-  });
+  let booking;
+  try {
+    await assertSignedInWhereRequired({
+      tenantId,
+      user,
+      bookableItems: bookingAttempt?.bookableItems,
+      policy,
+    });
+
+    booking = await createBooking({
+      tenantId,
+      user,
+      bookingAttempt,
+      simulate,
+      policy,
+      checkoutId,
+      customerUploadFiles: checkoutPolicy.runsChecks(policy)
+        ? customerUploadFiles
+        : null,
+      staffUploadFiles: checkoutPolicy.runsChecks(policy)
+        ? null
+        : customerUploadFiles,
+    });
+
+    if (!simulate) {
+      await admitSingleBooking(tenantId, booking, policy, user);
+    }
+  } catch (err) {
+    logCheckoutRefused(checkout, err);
+    throw err;
+  }
+
+  // What fails after the admission is no refusal of the checkout.
+  logCheckoutCompleted(checkout, [booking]);
 
   if (simulate) {
     return booking;
-  }
-
-  try {
-    await bookingLifecycle.admit(tenantId, booking.id, {
-      trigger: triggerOf(policy),
-    });
-  } catch (err) {
-    logger.error(
-      `${tenantId} -- admission of booking ${booking.id} aborted, rolling back: ${err.message}`,
-    );
-    await rollback(tenantId, booking);
-    throw causeOf(err);
   }
 
   if (!checkoutPolicy.runsChecks(policy)) {
@@ -595,6 +589,22 @@ async function createSingleBooking({
   }
 
   return await BookingManager.getBooking(booking.id, tenantId, DOMAIN);
+}
+
+/**
+ * Admits a stored booking to the lifecycle; where the admission aborts,
+ * the booking is rolled back and what caused the abort thrown.
+ */
+async function admitSingleBooking(tenantId, booking, policy, user) {
+  try {
+    await bookingLifecycle.admit(tenantId, booking.id, {
+      trigger: triggerOf(policy),
+      actorId: user?.id,
+    });
+  } catch (err) {
+    await rollback(tenantId, booking);
+    throw causeOf(err);
+  }
 }
 
 async function generateGroupBookingReference(
@@ -664,20 +674,80 @@ async function generateGroupBookingReference(
  * admitted; where that fails, the members go again. A booking the staff
  * makes asks for none.
  *
- * @param {{ tenantId: string, user?: Object, contactData: Object, bookingAttempts: Object[], paymentProvider: string, simulate: boolean, policy?: string, customerUploadFiles?: Array<{key: string, file: Object}>, customerUploadTargets?: Object }} params
+ * One line `checkout.complete` stands for the checkout (`checkout-log.js`):
+ * `ok` for every member, or the refusal, a refused window with its index
+ * among `bookingAttempts`.
+ *
+ * @param {{ tenantId: string, user?: Object, contactData: Object, bookingAttempts: Object[], paymentProvider: string, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{key: string, file: Object}>, customerUploadTargets?: Object }} params
  * @returns {Promise<GroupBooking>} The group with its members as stored after the admission; under `simulate` the group it would book, unstored, with the computed members
  */
-async function createGroupBooking({
-  tenantId,
-  user,
-  contactData,
-  bookingAttempts,
-  paymentProvider,
-  simulate,
-  policy = CheckoutPolicy.SELF_SERVICE,
-  customerUploadFiles = [],
-  customerUploadTargets = {},
-}) {
+async function createGroupBooking(params) {
+  const {
+    tenantId,
+    user,
+    contactData,
+    bookingAttempts,
+    simulate,
+    policy = CheckoutPolicy.SELF_SERVICE,
+    checkoutId = uuidV4(),
+  } = params;
+  const checkout = checkoutContext({
+    tenantId,
+    checkoutId,
+    simulate: Boolean(simulate),
+    bookableId: Array.isArray(bookingAttempts)
+      ? bookingAttempts[0]?.bookableItems?.[0]?.bookableId
+      : undefined,
+    user,
+    mail: contactData?.mail,
+    policy,
+  });
+
+  let group;
+  try {
+    group = await bookGroup({ ...params, policy }, checkout);
+  } catch (err) {
+    logCheckoutRefused(checkout, err);
+    throw err;
+  }
+
+  // What fails after the admission is no refusal of the checkout.
+  logCheckoutCompleted(
+    checkout,
+    group.bookings,
+    simulate ? undefined : group.groupBooking.id,
+  );
+
+  if (simulate) {
+    return group.groupBooking;
+  }
+  return await GroupBookingManager.getGroupBooking(
+    tenantId,
+    group.groupBooking.id,
+    true,
+    DOMAIN,
+  );
+}
+
+/**
+ * The group checkout up to the admission: answers the group and its
+ * members, the group stored and admitted - under `simulate` unstored, with
+ * the computed members. A refused window is logged with its index here.
+ */
+async function bookGroup(
+  {
+    tenantId,
+    user,
+    contactData,
+    bookingAttempts,
+    paymentProvider,
+    simulate,
+    policy,
+    customerUploadFiles = [],
+    customerUploadTargets = {},
+  },
+  checkout,
+) {
   if (!Array.isArray(bookingAttempts) || bookingAttempts.length === 0) {
     throw new BadRequestError("missing_booking_attempts");
   }
@@ -724,11 +794,6 @@ async function createGroupBooking({
         )
       : [];
 
-  const checkoutId = uuidV4();
-  logger.info(
-    `${tenantId}, cid ${checkoutId} -- multiple checkout request by user ${user?.id}, simulate=${simulate}`,
-  );
-
   const allBookings = [];
   const bookingOfAttempt = new Map();
 
@@ -744,13 +809,22 @@ async function createGroupBooking({
     bookingAttempt.paymentProvider = paymentProvider;
     bookingAttempt.comment = contactData.comment || "";
 
-    const booking = await createBooking({
-      tenantId,
-      user,
-      bookingAttempt,
-      simulate,
-      policy,
-    });
+    let booking;
+    try {
+      booking = await createBooking({
+        tenantId,
+        user,
+        bookingAttempt,
+        simulate,
+        policy,
+      });
+    } catch (err) {
+      logCheckoutRefused(
+        { ...checkout, attemptIndex: bookingAttempts.indexOf(bookingAttempt) },
+        err,
+      );
+      throw err;
+    }
 
     allBookings.push(booking);
     bookingOfAttempt.set(bookingAttempt, booking);
@@ -771,9 +845,6 @@ async function createGroupBooking({
         booking.customerUploads = references.get(booking.id) ?? [];
       }
     } catch (err) {
-      logger.error(
-        `${tenantId} -- customer uploads of a group checkout not stored, rolling back: ${err.message}`,
-      );
       for (const booking of allBookings) {
         await rollback(tenantId, booking);
       }
@@ -793,9 +864,6 @@ async function createGroupBooking({
   try {
     uniqueId = await generateGroupBookingReference(tenantId);
   } catch (err) {
-    logger.error(
-      `${tenantId} -- no reference for a group booking, rolling back: ${err.message}`,
-    );
     await rollbackMembers();
     throw err;
   }
@@ -812,15 +880,12 @@ async function createGroupBooking({
   // answers the group it would book, with the members it computed.
   if (simulate) {
     groupBooking.bookings = allBookings;
-    return groupBooking;
+    return { groupBooking, bookings: allBookings };
   }
 
   try {
     await GroupBookingManager.storeGroupBooking(groupBooking);
   } catch (err) {
-    logger.error(
-      `${tenantId} -- group booking ${uniqueId} not stored, rolling back: ${err.message}`,
-    );
     await rollbackMembers();
     throw err;
   }
@@ -828,11 +893,9 @@ async function createGroupBooking({
   try {
     await groupBookingLifecycle.admit(tenantId, uniqueId, {
       trigger: triggerOf(policy),
+      actorId: user?.id,
     });
   } catch (err) {
-    logger.error(
-      `${tenantId} -- admission of group booking ${uniqueId} aborted, rolling back: ${err.message}`,
-    );
     for (const booking of allBookings) {
       await rollback(tenantId, booking);
     }
@@ -840,12 +903,7 @@ async function createGroupBooking({
     throw causeOf(err);
   }
 
-  return await GroupBookingManager.getGroupBooking(
-    tenantId,
-    uniqueId,
-    true,
-    DOMAIN,
-  );
+  return { groupBooking, bookings: allBookings };
 }
 
 /**
@@ -857,21 +915,26 @@ async function createGroupBooking({
  */
 async function runUpdateTransition(tenantId, transition, { booking, userId }) {
   const trigger = TRIGGER.ADMIN;
+  const actorId = userId;
   switch (transition) {
     case TRANSITION.AMEND:
-      await bookingLifecycle.amend(tenantId, booking, { trigger });
+      await bookingLifecycle.amend(tenantId, booking, { trigger, actorId });
       return;
     case TRANSITION.CONFIRM: {
       const errors = BookingService.transitionErrors(transition, [booking]);
       if (errors.length > 0) {
         throw new BadRequestError(errors[0].code, { errors });
       }
-      await bookingLifecycle.confirm(tenantId, booking.id, { trigger });
+      await bookingLifecycle.confirm(tenantId, booking.id, {
+        trigger,
+        actorId,
+      });
       return;
     }
     case TRANSITION.PAY:
       await bookingLifecycle.pay(tenantId, booking.id, {
         trigger,
+        actorId,
         paymentMethod: booking.paymentMethod,
         timePaid: booking.timePaid,
       });
@@ -879,13 +942,17 @@ async function runUpdateTransition(tenantId, transition, { booking, userId }) {
     case TRANSITION.CANCEL:
       await bookingLifecycle.cancel(tenantId, booking.id, {
         trigger,
+        actorId,
         reason: booking.rejectionReason,
         refundPercentage: 100,
         cancelledByUserId: userId,
       });
       return;
     case TRANSITION.REINSTATE:
-      await bookingLifecycle.reinstate(tenantId, booking.id, { trigger });
+      await bookingLifecycle.reinstate(tenantId, booking.id, {
+        trigger,
+        actorId,
+      });
       return;
     default:
       throw new Error(`updateBooking: no way to run ${transition}`);
@@ -899,17 +966,32 @@ async function runUpdateTransition(tenantId, transition, { booking, userId }) {
  * booking moves to the corrected address. A booking of an account, a guest
  * booking and one without a Buchungsweg keep their owner.
  *
+ * The correction never hands the booking to the user who edits it where
+ * they may delete their own bookings only: with `deleteOwn` alone, entering
+ * one's own mail would make a foreign booking one's own to delete. Who may
+ * delete every booking, or none, takes it over as before.
+ *
  * @param {Booking} oldBooking The booking as it is stored
  * @param {string} [mail] The mail of the form
+ * @param {{ editorId?: string|null, deletesOwnOnly?: boolean }} [editor] Who
+ *   edits, and whether they may delete their own bookings, not every one
  * @returns {string} The owner (`assignedUserId`)
  */
-function ownerAfterEdit(oldBooking, mail) {
+function ownerAfterEdit(
+  oldBooking,
+  mail,
+  { editorId = null, deletesOwnOnly = false } = {},
+) {
   const primary = primaryEmailFromMail(mail);
   const corrected =
     oldBooking.bookedVia === BookedVia.ADMIN &&
     primary &&
     primary !== primaryEmailFromMail(oldBooking.mail);
-  return corrected ? primary : oldBooking.assignedUserId;
+  if (!corrected) {
+    return oldBooking.assignedUserId;
+  }
+  const toEditor = primary === primaryEmailFromMail(editorId);
+  return toEditor && deletesOwnOnly ? oldBooking.assignedUserId : primary;
 }
 
 /**
@@ -929,12 +1011,13 @@ function ownerAfterEdit(oldBooking, mail) {
  *
  * @param {string} tenantId
  * @param {Object} updatedBooking The booking as the form sends it
- * @param {{ requestBody?: Object, userId?: string|null }} [options] The
+ * @param {{ requestBody?: Object, userId?: string|null, deletesOwnOnly?: boolean }} [options] The
  *   form as it was sent, whose three flags the plan reads (the entity
  *   derives its flags from the state it read off them, so "paid but not
  *   confirmed" is not visible on it any more; a caller without a body hands
  *   the entity, which always carries the three, so it speaks in flags),
- *   and the user updating, named at the cancellation the plan runs
+ *   the user updating, named at the cancellation the plan runs, and
+ *   whether they may delete their own bookings only (`ownerAfterEdit`)
  * @returns {Promise<Booking>} The booking as it is stored afterwards
  * @throws {NotFoundError} `booking_not_found`
  * @throws {BadRequestError} `invalid_status_change`, or the code of a
@@ -943,7 +1026,7 @@ function ownerAfterEdit(oldBooking, mail) {
 async function updateBooking(
   tenantId,
   updatedBooking,
-  { requestBody = updatedBooking, userId = null } = {},
+  { requestBody = updatedBooking, userId = null, deletesOwnOnly = false } = {},
 ) {
   const oldBooking = await BookingManager.getBooking(
     updatedBooking.id,
@@ -978,7 +1061,10 @@ async function updateBooking(
   // booking is in, so the checkout prepares it without them.
   const bundleCheckoutService = new BundleCheckoutService(
     {
-      user: ownerAfterEdit(oldBooking, updatedBooking.mail),
+      user: ownerAfterEdit(oldBooking, updatedBooking.mail, {
+        editorId: userId,
+        deletesOwnOnly,
+      }),
       tenant: tenantId,
       timeBegin: updatedBooking.timeBegin,
       timeEnd: updatedBooking.timeEnd,

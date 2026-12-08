@@ -11,12 +11,10 @@ const {
   NotFoundError,
   BadRequestError,
 } = require("../../../errors/BaseError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "calendar-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("calendar-controller");
 
 /**
  * CalendarController class.
@@ -95,7 +93,7 @@ class CalendarController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get occupancies");
     }
   }
@@ -157,6 +155,7 @@ class CalendarController {
       response.status(200).send(result);
     } catch (error) {
       if (error instanceof NotFoundError) {
+        failRequestWith(response, error);
         return response.status(404).send({
           error: `Bookable with id ${bookableId} not found`,
           code: error.code,
@@ -171,13 +170,14 @@ class CalendarController {
           date_range_too_large: "Date range exceeds maximum limit",
         };
 
+        failRequestWith(response, error);
         return response.status(400).send({
           error: messages[error.code] || "Bad request",
           code: error.code,
         });
       }
 
-      console.error(error);
+      failRequestWith(response, error);
       response.status(500).send({ error: "Internal server error" });
     }
   }
@@ -224,12 +224,13 @@ class CalendarController {
       response.status(200).send(availability);
     } catch (error) {
       if (error instanceof NotFoundError) {
+        failRequestWith(response, error);
         return response.status(404).send({
           error: `Bookable with id ${bookableId} not found`,
           code: error.code,
         });
       }
-      console.error(error);
+      failRequestWith(response, error);
       response.status(500).send({ error: "Internal server error" });
     }
   }
@@ -280,12 +281,13 @@ class CalendarController {
       response.status(200).send(availability);
     } catch (error) {
       if (error instanceof NotFoundError) {
+        failRequestWith(response, error);
         return response.status(404).send({
           error: `Bookable with id ${bookableId} not found`,
           code: error.code,
         });
       }
-      console.error(error);
+      failRequestWith(response, error);
       response.status(500).send({ error: "Internal server error" });
     }
   }

@@ -4,12 +4,9 @@ const {
   isStorageFailure,
   readBookingDocument,
 } = require("../media/booking-documents");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "cancellation-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("cancellation-service");
 
 /**
  * The cancellation document: rendered for the issuance

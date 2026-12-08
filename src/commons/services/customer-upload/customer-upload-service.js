@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const sharp = require("sharp");
 
 const BookingManager = require("../../data-managers/booking-manager");
@@ -49,10 +49,7 @@ const {
   verifyCustomerUploadLink,
 } = require("./customer-upload-link");
 
-const logger = bunyan.createLogger({
-  name: "customer-upload-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("customer-upload-service");
 
 const MEGABYTE = 1024 * 1024;
 

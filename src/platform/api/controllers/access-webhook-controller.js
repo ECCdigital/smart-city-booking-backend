@@ -1,14 +1,9 @@
-const bunyan = require("bunyan");
+const { failRequestWith } = require("../../../middleware/logger");
 const AccessAppLifecycleService = require("../../../commons/services/access/access-app-lifecycle-service");
 const AccessService = require("../../../commons/services/access/access-service");
 const {
   getAccessProvider,
 } = require("../../../commons/services/access/providers/access-provider-registry");
-
-const logger = bunyan.createLogger({
-  name: "access-webhook-controller.js",
-  level: process.env.LOG_LEVEL,
-});
 
 class AccessWebhookController {
   static async handle(request, response) {
@@ -35,7 +30,7 @@ class AccessWebhookController {
 
       return response.sendStatus(200);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not process access webhook");
     }
   }

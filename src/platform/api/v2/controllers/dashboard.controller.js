@@ -1,13 +1,8 @@
-const bunyan = require("bunyan");
+const { failRequestWith } = require("../../../../middleware/logger");
 const DashboardService = require("../../../../commons/services/dashboard/dashboard-service");
 const ApiResponse = require("../../../../commons/utilities/api-response");
 const { scopeOf } = require("../../../../commons/services/authorization");
 const { BaseError } = require("../../../../errors/BaseError");
-
-const logger = bunyan.createLogger({
-  name: "dashboard.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
 
 class DashboardControllerV2 {
   /**
@@ -24,7 +19,7 @@ class DashboardControllerV2 {
       );
       return ApiResponse.ok(res, { data });
     } catch (err) {
-      return DashboardControllerV2._handleError(err, res, "getInstanceSummary");
+      return DashboardControllerV2._handleError(err, res);
     }
   }
 
@@ -37,11 +32,12 @@ class DashboardControllerV2 {
       );
       return ApiResponse.ok(res, { data });
     } catch (err) {
-      return DashboardControllerV2._handleError(err, res, "getTenantSummary");
+      return DashboardControllerV2._handleError(err, res);
     }
   }
 
-  static _handleError(err, res, action) {
+  static _handleError(err, res) {
+    failRequestWith(res, err);
     if (err instanceof BaseError) {
       const status = err.statusCode || 500;
       if (status === 400) {
@@ -56,7 +52,6 @@ class DashboardControllerV2 {
       return ApiResponse.error(res, err.code || err.message);
     }
 
-    logger.error({ err }, `${action}: unexpected error`);
     return ApiResponse.error(res, "Internal server error");
   }
 }

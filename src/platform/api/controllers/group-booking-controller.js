@@ -1,6 +1,7 @@
 const GroupBookingManager = require("../../../commons/data-managers/group-booking-manager");
 const BookingManager = require("../../../commons/data-managers/booking-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
@@ -10,11 +11,12 @@ const {
   CancellationRefundService,
 } = require("../../../commons/services/payment/cancellation-refund-service");
 const {
-  issue: issueDocument,
+  issueByAdministration,
 } = require("../../../commons/services/documents/document-issuance");
 const {
   groupBookingLifecycle,
   bookingDeletion,
+  assertDeletionConfirmed,
   TRANSITION,
   TRIGGER,
 } = require("../../../commons/services/booking-lifecycle");
@@ -30,10 +32,7 @@ const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
 
-const logger = bunyan.createLogger({
-  name: "group-booking-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("group-booking-controller");
 
 /** The fields `PUT /group-bookings/:id` writes: the comment alone. */
 const UPDATABLE_FIELDS = ["internalComments"];
@@ -57,6 +56,7 @@ class GroupBookingController {
 
       res.status(200).send(groupBookings);
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -87,6 +87,7 @@ class GroupBookingController {
       );
       res.status(200).send(groupBooking);
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -118,6 +119,7 @@ class GroupBookingController {
       );
       res.status(200).send(groupBooking);
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -161,10 +163,7 @@ class GroupBookingController {
 
       return res.status(200).send(updatedGroupBooking);
     } catch (error) {
-      logger.error(
-        { tenantId: tenantId, error: error.message },
-        "Error updating group booking",
-      );
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -232,9 +231,6 @@ class GroupBookingController {
         groupBooking.bookings,
       );
       if (errors.length > 0) {
-        logger.error(
-          `${tenantId} -- group-booking ${groupBookingId} cannot be committed: ${JSON.stringify(errors)}`,
-        );
         return res.status(200).json({
           success: false,
           data: null,
@@ -244,6 +240,7 @@ class GroupBookingController {
 
       await groupBookingLifecycle.confirm(tenantId, groupBookingId, {
         trigger: TRIGGER.ADMIN,
+        actorId: req.user?.id,
       });
 
       const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
@@ -283,6 +280,7 @@ class GroupBookingController {
 
       await groupBookingLifecycle.pay(tenantId, groupBookingId, {
         trigger: TRIGGER.ADMIN,
+        actorId: req.user?.id,
         paymentMethod,
         timePaid,
       });
@@ -329,7 +327,7 @@ class GroupBookingController {
       );
       return res.status(200).send(preview);
     } catch (error) {
-      logger.error(error);
+      failRequestWith(res, error);
       return res
         .status(error.statusCode || 500)
         .send(error.message || "Could not calculate cancellation refund");
@@ -354,6 +352,7 @@ class GroupBookingController {
         try {
           CancellationRefundService.validateRefundPercentage(refundPercentage);
         } catch (error) {
+          failRequestWith(res, error);
           return res.status(400).send(error.code);
         }
       }
@@ -368,9 +367,6 @@ class GroupBookingController {
         groupBooking.bookings,
       );
       if (errors.length > 0) {
-        logger.error(
-          `${tenantId} -- group-booking ${groupBookingId} cannot be rejected: ${JSON.stringify(errors)}`,
-        );
         return res.status(200).json({
           success: false,
           data: null,
@@ -380,6 +376,7 @@ class GroupBookingController {
 
       await groupBookingLifecycle.cancel(tenantId, groupBookingId, {
         trigger: TRIGGER.ADMIN,
+        actorId: user.id,
         reason,
         bankDetails: bankDetails || null,
         refundPercentage,
@@ -452,19 +449,15 @@ class GroupBookingController {
             "group_booking_reinstatement_conflict",
             { groupBookingId, conflicts },
           );
-          logger.info(
-            `${tenantId} -- group-booking ${groupBookingId} not reinstated, periods are taken: ${JSON.stringify(conflicts)}`,
-          );
+          failRequestWith(res, error);
           return res.status(error.statusCode).json(error.toJSON());
         }
         bookingIds = free.map((booking) => booking.id);
       }
 
-      logger.info(
-        `${tenantId} -- reinstating group-booking ${groupBookingId} by user ${req.user?.id}`,
-      );
       await groupBookingLifecycle.reinstate(tenantId, groupBookingId, {
         trigger: TRIGGER.ADMIN,
+        actorId: req.user?.id,
         bookingIds,
       });
 
@@ -509,20 +502,20 @@ class GroupBookingController {
         groupBooking.bookings,
       );
       if (errors.length > 0) {
-        logger.error(
-          `${tenantId} -- group-booking ${groupBookingId} cannot get a receipt: ${JSON.stringify(errors)}`,
-        );
         return res.status(200).json({ success: false, data: null, errors });
       }
 
       // A reprint is a further revision of the one aggregated receipt,
       // attached to every member; nothing is mailed.
-      await issueDocument({
-        tenantId,
-        bookingIds: groupBooking.bookingIds,
-        type: "receipt",
-        groupBookingId,
-      });
+      await issueByAdministration(
+        {
+          tenantId,
+          bookingIds: groupBooking.bookingIds,
+          type: "receipt",
+          groupBookingId,
+        },
+        { actorId: req.user?.id },
+      );
 
       const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
         tenantId,
@@ -537,6 +530,7 @@ class GroupBookingController {
         errors: [],
       });
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -569,20 +563,22 @@ class GroupBookingController {
         groupBooking.bookings,
       );
       if (errors.length > 0) {
-        logger.error(
-          `${tenantId} -- group-booking ${groupBookingId} cannot get an invoice: ${JSON.stringify(errors)}`,
-        );
         return res.status(200).json({ success: false, data: null, errors });
       }
 
-      const { file } = await issueDocument({
-        tenantId,
-        bookingIds: groupBooking.bookingIds,
-        type: "invoice",
-        groupBookingId,
-      });
+      const { file } = await issueByAdministration(
+        {
+          tenantId,
+          bookingIds: groupBooking.bookingIds,
+          type: "invoice",
+          groupBookingId,
+        },
+        { actorId: req.user?.id },
+      );
 
       if (shouldSendEmail) {
+        // The invoice is issued whatever becomes of its mail; a mail that
+        // fails stands on error in its line mail.send.
         try {
           await mailService.notify("INVOICE", {
             tenantId,
@@ -591,10 +587,9 @@ class GroupBookingController {
             attachments: [file],
           });
         } catch (err) {
-          logger.error(
-            "Error while sending aggregated invoice:",
-            groupBookingId,
-            err,
+          logger.warn(
+            { err, tenantId, groupId: groupBookingId },
+            "Invoice mail not sent",
           );
         }
       }
@@ -612,6 +607,7 @@ class GroupBookingController {
         errors: [],
       });
     } catch (error) {
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -641,9 +637,7 @@ class GroupBookingController {
         groupBooking.bookingIds,
         Date.now(),
       );
-      logger.info(
-        `${tenantId} -- invoice notice of group booking ${groupBookingId} dismissed by user ${req.user?.id}`,
-      );
+      logger.info({ tenantId, groupBookingId }, "Invoice notice dismissed");
 
       const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
         tenantId,
@@ -679,9 +673,7 @@ class GroupBookingController {
       }
 
       await groupBookingLifecycle.sendPaymentLink(tenantId, groupBooking.id);
-      logger.info(
-        `${tenantId} -- payment link of group booking ${groupBookingId} sent again by user ${req.user?.id}`,
-      );
+      logger.info({ tenantId, groupBookingId }, "Payment link sent again");
 
       const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
         tenantId,
@@ -725,7 +717,8 @@ class GroupBookingController {
         Date.now(),
       );
       logger.info(
-        `${tenantId} -- payment link notice of group booking ${groupBookingId} dismissed by user ${req.user?.id}`,
+        { tenantId, groupBookingId },
+        "Payment link notice dismissed",
       );
 
       const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
@@ -775,20 +768,23 @@ class GroupBookingController {
         return res.status(error.statusCode).json(error.toJSON());
       }
 
-      await issueDocument({
-        tenantId,
-        bookingIds: groupBooking.bookingIds,
-        type: "cancellation",
-        groupBookingId,
-        options: {
-          alreadyPaid: groupBooking.areSomeBookingsPaid(),
-          cancellationReason: bookings[0].rejectionReason,
-          refundCalculations: bookings.map((booking) => ({
-            bookingId: booking.id,
-            ...booking.cancellationRefund,
-          })),
+      await issueByAdministration(
+        {
+          tenantId,
+          bookingIds: groupBooking.bookingIds,
+          type: "cancellation",
+          groupBookingId,
+          options: {
+            alreadyPaid: groupBooking.areSomeBookingsPaid(),
+            cancellationReason: bookings[0].rejectionReason,
+            refundCalculations: bookings.map((booking) => ({
+              bookingId: booking.id,
+              ...booking.cancellationRefund,
+            })),
+          },
         },
-      });
+        { actorId: req.user?.id },
+      );
 
       const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
         tenantId,
@@ -803,10 +799,7 @@ class GroupBookingController {
         errors: [],
       });
     } catch (error) {
-      logger.error(
-        { error: error.message },
-        "Error creating group booking cancellation receipt",
-      );
+      failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }
   }
@@ -825,13 +818,34 @@ class GroupBookingController {
       if (!groupBooking) {
         return GroupBookingController._notFound(res, groupBookingId);
       }
+      // Every member is checked here, before anything is deleted: a
+      // confirmed or paid one makes the series go only with
+      // `?confirmed=true`, whatever the client has loaded.
+      const members = await BookingManager.getBookings(
+        tenantId,
+        groupBooking.bookingIds,
+        scopeOf(req),
+      );
+      assertDeletionConfirmed(members, req.query.confirmed === "true");
       for (const bookingId of groupBooking.bookingIds) {
-        await bookingDeletion.remove(tenantId, bookingId);
+        try {
+          await bookingDeletion.remove(tenantId, bookingId, {
+            actorId: req.user?.id,
+            groupBookingId,
+          });
+        } catch (error) {
+          // A member deleted on its own before is gone already; the
+          // series still goes.
+          if (!(error instanceof NotFoundError)) throw error;
+        }
         await WorkflowService.removeTask(tenantId, bookingId);
       }
       await GroupBookingManager.deleteGroupBooking(tenantId, groupBookingId);
       res.status(200).send(groupBooking);
     } catch (error) {
+      if (error instanceof ConflictError) {
+        return ApiResponse.fail(res, error);
+      }
       res.status(500).send({ message: error.message });
     }
   }

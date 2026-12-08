@@ -2,13 +2,11 @@ const CouponManager = require("../../../commons/data-managers/coupon-manager");
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const { Coupon } = require("../../../commons/entities/coupon/coupon");
 const { scopeOf } = require("../../../commons/services/authorization");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const CouponService = require("../../../commons/services/coupon-service");
 
-const logger = bunyan.createLogger({
-  name: "coupon-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("coupon-controller");
 
 class CouponController {
   /**
@@ -26,16 +24,14 @@ class CouponController {
       try {
         coupon.ownerUserId = user.id;
         const updatedCoupon = await CouponService.createCoupon(coupon, tenant);
-        logger.info(
-          `${tenant} -- created coupon ${coupon.id} by user ${user?.id}`,
-        );
+        logger.info(`${tenant} -- created coupon ${coupon.id}`);
         response.status(201).send(updatedCoupon);
       } catch (err) {
-        logger.error(err);
+        failRequestWith(response, err);
         return response.status(400).send(err.message);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not create coupon");
     }
   }
@@ -43,7 +39,6 @@ class CouponController {
   static async updateCoupon(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const coupon = new Coupon(request.body);
 
       // The coupon within the reach of the request; none there is a 404.
@@ -58,16 +53,14 @@ class CouponController {
 
       try {
         const updatedCoupon = await CouponService.updateCoupon(coupon, tenant);
-        logger.info(
-          `${tenant} -- updated coupon ${coupon.id} by user ${user?.id}`,
-        );
+        logger.info(`${tenant} -- updated coupon ${coupon.id}`);
         response.status(201).send(updatedCoupon);
       } catch (err) {
-        logger.error(err);
+        failRequestWith(response, err);
         return response.status(400).send(err.message);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not update coupon");
     }
   }
@@ -75,19 +68,15 @@ class CouponController {
   static async getCoupons(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const allowedCoupons = await CouponManager.getCoupons(
         tenant,
         scopeOf(request),
       );
 
-      logger.info(
-        `${tenant} -- Sending ${allowedCoupons.length} coupons to user ${user?.id}`,
-      );
       response.status(200).send(allowedCoupons);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send(err);
     }
   }
@@ -95,8 +84,6 @@ class CouponController {
   static async getCoupon(request, response) {
     const tenant = request.params.tenant;
     const { id } = request.params;
-
-    console.log(`Getting coupon with id ${id} for tenant ${tenant}`);
 
     // The lookup asks as the public (`coupon.lookup`): a tenant without a
     // public projection has no coupons to look up (ADR 0003), the 404
@@ -118,7 +105,7 @@ class CouponController {
       }
       response.status(200).send(coupon);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(400).send(err.message);
     }
   }
@@ -126,7 +113,6 @@ class CouponController {
   static async deleteCoupon(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const { id } = request.params;
 
       // The coupon within the reach of the request; none there is a 404.
@@ -140,12 +126,10 @@ class CouponController {
       }
 
       await CouponManager.removeCoupon(id, tenant);
-      logger.info(
-        `${tenant} -- removed coupon ${coupon.id} by user ${user?.id}`,
-      );
+      logger.info(`${tenant} -- removed coupon ${coupon.id}`);
       response.status(204).send();
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not delete coupon");
     }
   }
