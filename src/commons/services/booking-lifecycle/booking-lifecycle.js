@@ -109,9 +109,25 @@ function assertTrigger(transition, trigger) {
 }
 
 /**
+ * Stamps that the payment link went out. The stamp is no effect of its
+ * own: a stamp that fails is logged, the mail stands - the call that sent
+ * it does not fail, so nobody sends it again for the stamp.
+ *
+ * @param {function(): Promise<void>} stamp
+ * @returns {Promise<void>}
+ */
+async function stampLinkSentQuietly(stamp) {
+  try {
+    await stamp();
+  } catch (err) {
+    logger.error(`payment link sent, not stamped: ${err.message}`);
+  }
+}
+
+/**
  * The notice step of the payment link, followed by `onLinkSent` once the
- * mail went out - not where it was skipped or failed. The stamp is no
- * effect of its own: a stamp that fails is logged, the mail stands.
+ * mail went out - not where it was skipped or failed (see
+ * `stampLinkSentQuietly`).
  *
  * @param {Object} linkNotice The step of `PAYMENT_LINK_AFTER_APPROVAL`
  * @param {function(): Promise<void>} [onLinkSent]
@@ -126,11 +142,7 @@ function stampingLinkSent(linkNotice, onLinkSent) {
     run: async (...args) => {
       const result = await linkNotice.run(...args);
       if (result !== SKIPPED) {
-        try {
-          await onLinkSent();
-        } catch (err) {
-          logger.error(`payment link sent, not stamped: ${err.message}`);
-        }
+        await stampLinkSentQuietly(onLinkSent);
       }
       return result;
     },
@@ -857,7 +869,8 @@ function createBookingLifecycle(adapters) {
    * notice is the approval's `PAYMENT_LINK_AFTER_APPROVAL`. Then
    * `paymentLinkSentAt` is stamped. No state changes, no document, no
    * workflow event. A mail that fails is the error of the call, nothing
-   * stamped.
+   * stamped; a stamp that fails after the mail is logged, the call
+   * succeeds.
    *
    * @param {string} tenantId
    * @param {string} bookingId
@@ -876,7 +889,7 @@ function createBookingLifecycle(adapters) {
       groupBookingId: null,
       refs: { bookingId },
     });
-    await stampLinkSent(tenantId, [bookingId]);
+    await stampLinkSentQuietly(() => stampLinkSent(tenantId, [bookingId]));
   }
 
   /**
@@ -1085,5 +1098,6 @@ module.exports = {
   hasTicketPosition,
   paymentRequestSteps,
   sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
 };

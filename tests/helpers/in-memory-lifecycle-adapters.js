@@ -166,7 +166,7 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
     async stampPaymentLinkSent(tenantId, ids, sentAt) {
       for (const id of ids) {
         const row = rows.get(id);
-        if (row) row.paymentLinkSentAt = sentAt;
+        if (row && row.tenantId === tenantId) row.paymentLinkSentAt = sentAt;
       }
     },
     /** The `$push` of an issued document, as the issuance does it. */

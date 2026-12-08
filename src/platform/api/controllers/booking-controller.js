@@ -1343,6 +1343,12 @@ class BookingController {
         tenantId,
         scopeOf(request),
       );
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
       return response.status(200).send(updatedBooking);
     } catch (err) {
       next(err);
@@ -1376,6 +1382,12 @@ class BookingController {
         bookingId,
         tenantId,
         scopeOf(request),
+      );
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
       );
       return response.status(200).send(updatedBooking);
     } catch (err) {
@@ -1416,6 +1428,12 @@ class BookingController {
         bookingId,
         tenantId,
         scopeOf(request),
+      );
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
       );
       return response.status(200).send(updatedBooking);
     } catch (err) {

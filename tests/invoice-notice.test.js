@@ -198,6 +198,8 @@ describe("invoice notice: the change stamp and its dismissal", function () {
       expect(res.body.invoiceRelevantChangedAt).to.equal(
         h.stored(id).invoiceRelevantChangedAt,
       );
+      expect(res.body).to.not.have.property("customerUploads");
+      expect(res.body).to.have.property("customerUploadState");
       expect(h.takeEffects()).to.deep.equal(["store.dismissInvoiceNotice B1"]);
     });
 
@@ -305,6 +307,7 @@ describe("invoice notice: the change stamp and its dismissal", function () {
       expect(res.body.id).to.equal(id);
       for (const member of res.body.bookings) {
         expect(member.invoiceNoticeDismissedAt).to.be.within(before, after);
+        expect(member).to.not.have.property("customerUploads");
       }
       expect(res.body.bookings[0].invoiceRelevantChangedAt).to.equal(
         h.stored(first.id).invoiceRelevantChangedAt,

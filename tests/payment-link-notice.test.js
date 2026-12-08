@@ -13,6 +13,7 @@
 
 const { expect } = require("chai");
 const sinon = require("sinon");
+const BookingManager = require("../src/commons/data-managers/booking-manager");
 
 const {
   installHarness,
@@ -214,7 +215,26 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
       expect(res.body.paymentLinkSentAt).to.be.at.least(
         res.body.priceChangedAt,
       );
+      expect(res.body).to.not.have.property("customerUploads");
+      expect(res.body).to.have.property("customerUploadState");
       expect(stateOf(h.stored(id))).to.equal("payment_due");
+      expect(h.takeEffects()).to.deep.equal([
+        "payment.paymentRequest B1",
+        "mail.PAYMENT_LINK_AFTER_APPROVAL erika@example.test",
+      ]);
+    });
+
+    it("a stamp that fails after the mail is no failure: 200, the link went out once", async function () {
+      const id = await approvedBooking();
+      await repriced(id);
+      const sentBefore = h.stored(id).paymentLinkSentAt;
+      h.clearEffects();
+      BookingManager.setPaymentLinkSentAt.rejects(new Error("stamp failed"));
+
+      const res = await send(id);
+
+      expect(res.status).to.equal(200);
+      expect(h.stored(id).paymentLinkSentAt).to.equal(sentBefore);
       expect(h.takeEffects()).to.deep.equal([
         "payment.paymentRequest B1",
         "mail.PAYMENT_LINK_AFTER_APPROVAL erika@example.test",
@@ -289,6 +309,8 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
         priceChangedAt: h.stored(id).priceChangedAt,
         paymentLinkSentAt: h.stored(id).paymentLinkSentAt,
       });
+      expect(res.body).to.not.have.property("customerUploads");
+      expect(res.body).to.have.property("customerUploadState");
       expect(h.takeEffects()).to.deep.equal([
         "store.dismissPaymentLinkNotice B1",
       ]);
@@ -348,7 +370,24 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
       for (const member of res.body.bookings) {
         expect(member.status).to.equal("payment_due");
         expect(member.paymentLinkSentAt).to.be.within(before, after);
+        expect(member).to.not.have.property("customerUploads");
       }
+      expect(h.takeEffects()).to.deep.equal([
+        "payment.paymentRequest B1,B2 aggregated",
+        "mail.PAYMENT_LINK_AFTER_APPROVAL erika@example.test",
+      ]);
+    });
+
+    it("a stamp that fails after the mail is no failure: 200, the link went out once", async function () {
+      const id = await approvedGroup();
+      const [first] = h.members(id);
+      await repriced(first.id);
+      h.clearEffects();
+      BookingManager.setPaymentLinkSentAt.rejects(new Error("stamp failed"));
+
+      const res = await sendGroup(id);
+
+      expect(res.status).to.equal(200);
       expect(h.takeEffects()).to.deep.equal([
         "payment.paymentRequest B1,B2 aggregated",
         "mail.PAYMENT_LINK_AFTER_APPROVAL erika@example.test",
@@ -434,6 +473,7 @@ describe("payment link notice: the price stamp, the link sent and its dismissal"
       for (const member of res.body.bookings) {
         expect(member.paymentLinkNoticeDismissedAt).to.be.within(before, after);
         expect(member.paymentLinkSentAt).to.be.a("number");
+        expect(member).to.not.have.property("customerUploads");
       }
       expect(res.body.bookings[0].priceChangedAt).to.equal(
         h.stored(first.id).priceChangedAt,

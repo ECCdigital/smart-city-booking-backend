@@ -46,7 +46,10 @@
           tenant's provider answers no link (`params.paymentProvider`);
           `payment_link_not_sent` the notice had nobody to go to
       "500":
-        description: The mail failed; nothing stamped
+        description: |
+          Mostly the mail failed and nothing was stamped. It can also come
+          after the link went out and was stamped, where reading the
+          booking back fails: a retry may send the link a second time.
 
 /api/{tenant}/bookings/{bookingId}/payment-link-notice/dismiss:
   post:
@@ -114,7 +117,10 @@
           tenant's provider answers no link (`params.paymentProvider`);
           `payment_link_not_sent` the notice had nobody to go to
       "500":
-        description: The mail failed; nothing stamped
+        description: |
+          Mostly the mail failed and nothing was stamped. It can also come
+          after the link went out and was stamped, where reading the
+          booking back fails: a retry may send the link a second time.
 
 /api/{tenant}/group-bookings/{groupBookingId}/payment-link-notice/dismiss:
   post:

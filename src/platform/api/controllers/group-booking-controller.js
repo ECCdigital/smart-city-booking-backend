@@ -651,6 +651,7 @@ class GroupBookingController {
         true,
         scopeOf(req),
       );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
       return res.status(200).send(updatedGroupBooking);
     } catch (error) {
       next(error);
@@ -688,6 +689,7 @@ class GroupBookingController {
         true,
         scopeOf(req),
       );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
       return res.status(200).send(updatedGroupBooking);
     } catch (error) {
       answerTransitionError(error, res, {
@@ -732,6 +734,7 @@ class GroupBookingController {
         true,
         scopeOf(req),
       );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
       return res.status(200).send(updatedGroupBooking);
     } catch (error) {
       next(error);

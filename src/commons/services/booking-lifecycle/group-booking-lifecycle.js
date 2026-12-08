@@ -42,6 +42,7 @@ const {
   hasTicketPosition,
   paymentRequestSteps,
   sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
 } = require("./booking-lifecycle");
 const {
@@ -627,7 +628,8 @@ function createGroupBookingLifecycle(adapters) {
    * of a group whose members all await payment goes to the booker again,
    * for the total the members have now, as the group's approval sends it.
    * Then `paymentLinkSentAt` is stamped on every member. No state changes.
-   * A mail that fails is the error of the call, nothing stamped.
+   * A mail that fails is the error of the call, nothing stamped; a stamp
+   * that fails after the mail is logged, the call succeeds.
    *
    * @param {string} tenantId
    * @param {string} groupBookingId
@@ -644,7 +646,9 @@ function createGroupBookingLifecycle(adapters) {
       groupBookingId: group.id,
       refs: { groupBookingId },
     });
-    await store.stampPaymentLinkSent(tenantId, group.bookingIds, clock());
+    await stampLinkSentQuietly(() =>
+      store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
+    );
   }
 
   return { admit, confirm, pay, cancel, reinstate, sendPaymentLink };
