@@ -10,6 +10,9 @@ const sinon = require("sinon");
 
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const {
+  CancellationRefundService,
+} = require("../src/commons/services/payment/cancellation-refund-service");
+const {
   installHarness,
   checkoutBody,
   TENANT,
@@ -109,6 +112,28 @@ describe("the payment state of a booking cancelled unpaid", function () {
         "paymentState",
       );
     }
+  });
+
+  it("is open where the customer cancels their own request and a share is kept", function () {
+    const kept = { refundAmountEur: 50, cancellationFeeEur: 50 };
+    const audit = (calculation, status, cancelledFrom) =>
+      CancellationRefundService.toBookingAudit(calculation, {
+        status,
+        cancelledFrom,
+      });
+
+    expect(audit(kept, "rejected", "requested").paymentState).to.equal("open");
+    // A request the administration rejects keeps nothing.
+    expect(
+      audit(
+        { refundAmountEur: 100, cancellationFeeEur: 0 },
+        "rejected",
+        "requested",
+      ),
+    ).to.not.have.property("paymentState");
+    expect(audit(kept, "withdrawn", "payment_due")).to.not.have.property(
+      "paymentState",
+    );
   });
 
   it("marks the payment received, with the moment and the person, and takes it back", async function () {
