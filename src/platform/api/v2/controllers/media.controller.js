@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 
 const MediaManager = require("../../../../commons/data-managers/media-manager");
 const MediaService = require("../../../../commons/services/media/media-service");
@@ -24,13 +24,7 @@ const {
 } = require("../../../../commons/services/media/media-reference");
 const MediaRights = require("../../../../commons/services/media/media-rights");
 
-const logger = bunyan.createLogger({
-  name: "media.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-  // Provider errors carry their whole request, auth header included —
-  // the standard serializer keeps the message and the stack, nothing else.
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("media-controller-v2");
 
 const PATCHABLE_FIELDS = ["title", "altText", "tags", "visibility"];
 
@@ -188,10 +182,7 @@ class MediaControllerV2 {
       uploadedBy: req.user?.id,
     });
 
-    logger.info(
-      { tenantId, mediaId: media.id, userId: req.user?.id },
-      "Media uploaded",
-    );
+    logger.info({ tenantId, mediaId: media.id }, "Media uploaded");
 
     return res.status(201).json(MediaControllerV2._toResponse(media));
   }
@@ -431,10 +422,7 @@ class MediaControllerV2 {
 
     await MediaService.deleteMedia(media);
 
-    logger.info(
-      { tenantId, mediaId: media.id, userId: req.user?.id },
-      "Media deleted",
-    );
+    logger.info({ tenantId, mediaId: media.id }, "Media deleted");
 
     return res.status(204).end();
   }

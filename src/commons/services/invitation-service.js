@@ -9,12 +9,28 @@ const { normalizeUserId, userIdsMatch } = require("../utilities/user-id-utils");
 const TenantManager = require("../data-managers/tenant-manager");
 const { DOMAIN } = require("./authorization/reach");
 const { RoleManager } = require("../data-managers/role-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "invitation-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const { personHash } = require("../../middleware/log-hash");
+
+const logger = createComponentLogger("invitation-service");
+
+/**
+ * Writes a membership taken up by an invitation (`membership.roles`): the
+ * tenant and the member as `user_hash`. The member acts, not the
+ * administration, so there is no `actor_hash`; never the token.
+ */
+function logMembershipTakenUp(tenantId, userId, msg) {
+  logger.info(
+    {
+      logEvent: "membership.roles",
+      result: "ok",
+      tenantId,
+      userHash: personHash(userId),
+    },
+    msg,
+  );
+}
 
 class InvitationService {
   static async createInvitation(
@@ -344,6 +360,8 @@ class InvitationService {
         }
       }
 
+      logMembershipTakenUp(tenantID, userID, "Invitation accepted");
+
       if (mem.status !== "active") {
         await notifyOwnersOfNewMember(tenantID, userID, memberRoles);
       }
@@ -439,6 +457,11 @@ class InvitationService {
     });
 
     if (!wasActive && membership.status === "active") {
+      logMembershipTakenUp(
+        tenantID,
+        userID,
+        "Invitation completed after approval",
+      );
       await notifyOwnersOfNewMember(tenantID, userID, membership.roles);
     }
 
@@ -838,9 +861,7 @@ async function notifyOwnersOfNewMember(tenantId, userId, roleIds = []) {
       roleNames,
     });
   } catch (error) {
-    logger.error(
-      `${tenantId} -- owners not told of new member ${userId}: ${error.message}`,
-    );
+    logger.error({ tenantId, err: error }, "Owners not told of a new member");
   }
 }
 

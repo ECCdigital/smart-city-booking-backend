@@ -1,4 +1,5 @@
 const PaymentService = require("./payment-service");
+const { PaymentNotificationRejected } = PaymentService;
 const { getTenantApp } = require("../../../data-managers/tenant-manager");
 const BookingManager = require("../../../data-managers/booking-manager");
 const axios = require("axios");
@@ -6,13 +7,11 @@ const crypto = require("crypto");
 const { Agent } = require("node:https");
 const forge = require("node-forge");
 const { createSecureContext } = require("node:tls");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 const { DOMAIN } = require("../../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "epaybl-payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("epaybl-payment-service");
 
 class EPayBLPaymentService extends PaymentService {
   _createHttpsAgent(paymentApp) {
@@ -164,7 +163,10 @@ class EPayBLPaymentService extends PaymentService {
 
     const httpsAgent = this._createHttpsAgent(paymentApp);
 
-    logger.debug(`Posting to ePayBL at ${url} with payload:`, buchungsliste);
+    logger.debug(
+      { transaktionsnummer: buchungsliste.transaktionsnummer },
+      "Posting a Buchungsliste to ePayBL",
+    );
 
     const response = await axios.post(url, buchungsliste, {
       headers: { "Content-Type": "application/json" },
@@ -179,7 +181,7 @@ class EPayBLPaymentService extends PaymentService {
       throw new Error("No Paypage URL in ePayBL response");
     }
 
-    logger.warn("ePayBL error:", response.data?.ergebnis);
+    logger.debug({ providerStatus: rc }, "ePayBL refused the Buchungsliste");
     throw new Error(`ePayBL error: ${response.data?.ergebnis?.ergebnistext}`);
   }
 
@@ -245,7 +247,7 @@ class EPayBLPaymentService extends PaymentService {
         cfg,
         buchungsliste,
       );
-      logger.info(`ePayBL Paypage URL for ${bookingId}: ${paypageUrl}`);
+      logger.debug({ bookingId }, "ePayBL Paypage URL received");
       paymentUrls.push({ bookingId, url: paypageUrl });
     }
 
@@ -310,15 +312,11 @@ class EPayBLPaymentService extends PaymentService {
       cfg,
       buchungsliste,
     );
-    logger.info(
-      `ePayBL aggregated Paypage URL for ${merchantTxId}: ${paypageUrl}`,
-    );
+    logger.debug({ merchantTxId }, "ePayBL aggregated Paypage URL received");
     return [{ bookingIds: this.bookingIds, url: paypageUrl }];
   }
 
   async paymentNotification(body) {
-    logger.info(`[ePayBL] FULL notification body`, JSON.stringify(body));
-
     try {
       const notificationData = body?.data || body;
 
@@ -355,14 +353,19 @@ class EPayBLPaymentService extends PaymentService {
       });
 
       if (status === "notify") {
-        logger.info(
-          `[ePayBL] Skipping 'notify' status for tenant=${this.tenantId}`,
-        );
-        return true;
+        return {
+          result: PAYMENT_RESULT.SKIPPED,
+          reason: "interim_notification",
+          providerStatus: status,
+        };
       }
 
       if (!this.bookingIds || !this.tenantId) {
-        throw new Error("Missing parameters");
+        throw new PaymentNotificationRejected(
+          "missing_parameters",
+          "Missing parameters",
+          status,
+        );
       }
 
       const paymentApp = await getTenantApp(this.tenantId, "ePayBL");
@@ -371,10 +374,11 @@ class EPayBLPaymentService extends PaymentService {
 
       if (paymentApp.notificationSecret) {
         if (!hash) {
-          logger.warn(
-            `[ePayBL] Secret configured but no hash in notification — rejecting`,
+          throw new PaymentNotificationRejected(
+            "missing_parameters",
+            "Missing hash in notification",
+            status,
           );
-          throw new Error("Missing hash in notification");
         }
 
         const hashParts = [
@@ -434,20 +438,26 @@ class EPayBLPaymentService extends PaymentService {
         });
 
         if (hash !== expectedHash) {
-          logger.warn(`[ePayBL] Hash mismatch for ${this.tenantId}`, {
-            receivedHash: hash,
-            expectedHash: expectedHash,
-            firstDiffAt: [...expectedHash].findIndex((c, i) => c !== hash?.[i]),
-          });
-          throw new Error("Hash mismatch");
+          logger.debug(
+            {
+              firstDiffAt: [...expectedHash].findIndex(
+                (c, i) => c !== hash?.[i],
+              ),
+            },
+            "[ePayBL] Hash mismatch",
+          );
+          throw new PaymentNotificationRejected(
+            "hash_mismatch",
+            "Hash mismatch",
+            status,
+          );
         }
 
         hashValid = true;
-        logger.info(`[ePayBL] Hash validation successful for ${this.tenantId}`);
+        logger.debug("[ePayBL] Hash validation successful");
       } else {
-        logger.warn(
-          `[ePayBL] No notificationSecret configured for ${this.tenantId}` +
-            ` — skipping hash validation`,
+        logger.debug(
+          "[ePayBL] No notificationSecret configured, skipping hash validation",
         );
       }
 
@@ -484,31 +494,26 @@ class EPayBLPaymentService extends PaymentService {
           saldo: zusatzdaten?.saldo,
         });
       } catch (statusErr) {
-        logger.warn(`[ePayBL] Status check failed`, {
-          httpStatus: statusErr.response?.status,
-          responseBody: statusErr.response?.data,
-          responseHeaders: statusErr.response?.headers,
-          requestUrl: statusUrl,
-          errorCode: statusErr.code,
-          message: statusErr.message,
-        });
+        logger.debug(
+          {
+            httpStatus: statusErr.response?.status,
+            errorCode: statusErr.code,
+            errorMessage: statusErr.message,
+          },
+          "[ePayBL] Status check failed",
+        );
       }
 
       const apiConfirmedPaid = verifiedStatus === "INAKTIV";
 
       if (!hashValid && !apiConfirmedPaid) {
-        logger.error(
-          `[ePayBL] Cannot verify payment for ${this.tenantId}: ` +
-            `no hash secret configured and API status check failed ` +
-            `or not paid. Rejecting notification.`,
-          {
-            hashValid,
-            apiConfirmedPaid,
-            verifiedStatus,
-            hasSecret: !!paymentApp.notificationSecret,
-          },
+        // No hash secret configured, and the status API did not answer or
+        // did not answer paid.
+        throw new PaymentNotificationRejected(
+          "unverified",
+          "Payment could not be verified by any means",
+          verifiedStatus ?? status,
         );
-        throw new Error("Payment could not be verified by any means");
       }
 
       if (apiConfirmedPaid || (hashValid && status === "success")) {
@@ -525,11 +530,13 @@ class EPayBLPaymentService extends PaymentService {
 
         const resolvedMethod = paymentMapping[zahlverfahren] || "OTHER";
 
-        logger.info(`[ePayBL] Payment verified for ${this.tenantId}`, {
-          verifiedBy: apiConfirmedPaid ? "API" : "HASH",
-          bookingIds: this.bookingIds,
-          paymentMethod: resolvedMethod,
-        });
+        logger.debug(
+          {
+            verifiedBy: apiConfirmedPaid ? "API" : "HASH",
+            paymentMethod: resolvedMethod,
+          },
+          "[ePayBL] Payment verified",
+        );
 
         await this.handleSuccessfulPayment({
           bookingIds: this.bookingIds,
@@ -537,16 +544,17 @@ class EPayBLPaymentService extends PaymentService {
           paymentMethod: resolvedMethod,
         });
 
-        return true;
+        return {
+          result: PAYMENT_RESULT.OK,
+          providerStatus: apiConfirmedPaid ? verifiedStatus : status,
+        };
       } else {
-        logger.warn(
-          `${this.tenantId} -- ePayBL payment not successful: ` +
-            `API=${verifiedStatus}, notification=${status}`,
-        );
-        return true;
+        return {
+          result: PAYMENT_RESULT.NOT_PAID,
+          providerStatus: verifiedStatus ?? status,
+        };
       }
     } catch (error) {
-      logger.error("ePayBL notification error:", error);
       throw error;
     }
   }

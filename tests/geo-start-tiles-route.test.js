@@ -7,6 +7,7 @@
  * memory. Seam 1 of the spec of map ECCdigital/tickets#372.
  */
 
+const { EventEmitter } = require("events");
 const { expect } = require("chai");
 const bunyan = require("bunyan");
 const sinon = require("sinon");
@@ -611,7 +612,7 @@ describe("GET /api/v2/:tenant/geo/start and /geo/tiles/:z/:x/:y", function () {
             headers: {},
             ip: "127.0.0.1",
           },
-          {},
+          new EventEmitter(),
           () => {},
         );
       } finally {

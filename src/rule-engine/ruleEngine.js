@@ -10,12 +10,9 @@ const { RESOURCE_CATALOG } = require("./ruleMetadata");
 const TenantManager = require("../commons/data-managers/tenant-manager");
 const { DOMAIN } = require("../commons/services/authorization/reach");
 const crypto = require("crypto");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "ruleEngine",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("rule-engine");
 
 const ALLOWED_RESOURCES = new Set(Object.keys(RESOURCE_CATALOG));
 const MAX_ACTION_RESULTS = Number(process.env.RULE_MAX_ACTION_RESULTS) || 500;

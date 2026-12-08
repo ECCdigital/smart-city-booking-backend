@@ -1,10 +1,6 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "after-answer.js",
-  level: process.env.LOG_LEVEL,
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("after-answer");
 
 /** The work under way; `whenIdle` lets a test wait for it. */
 const inFlight = new Set();
@@ -14,15 +10,22 @@ const inFlight = new Set();
  * verification resend, forgot password; ECCdigital/tickets#259): looking up
  * the address, creating the account and sending its mail never delay the
  * answer, so neither its time nor its status tells whether the address has
- * an account. What fails is logged, never answered.
+ * an account. What fails is logged as the event of the work with `result:
+ * failed`, never answered.
  *
  * @param {() => Promise<*>} work
- * @param {string} what What the work does, for the log
+ * @param {Object} event The fields of the work's line: `logEvent`, the
+ *   person as `userHash` and, where it has one, its `step`; never the address
  */
-function afterAnswer(work, what) {
+function afterAnswer(work, event) {
   const running = new Promise((resolve) => setImmediate(resolve))
     .then(work)
-    .catch((error) => logger.error({ err: error }, `${what} failed`))
+    .catch((error) =>
+      logger.error(
+        { ...event, result: "failed", err: error },
+        "Work after the answer failed",
+      ),
+    )
     .finally(() => inFlight.delete(running));
   inFlight.add(running);
 }

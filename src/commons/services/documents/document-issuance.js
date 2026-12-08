@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
@@ -20,10 +20,8 @@ const {
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "document-issuance.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("document-issuance");
+const { logIntervention } = require("../booking-lifecycle/booking-log");
 
 /** Width the counter of a document number is padded to. */
 const NUMBER_WIDTH = 4;
@@ -124,8 +122,9 @@ const DOCUMENT_TYPES = Object.freeze({
  * @param {Object[]} [params.bookings] The loaded bookings, if the caller
  *   holds them.
  * @param {Object} [params.options] Passed through to the renderer.
- * @returns {Promise<{ attachment: Object, file: { name: string, buffer: Buffer } }>}
- *   The attachment as pushed to the first booking, and the file.
+ * @returns {Promise<{ attachment: Object, number: string, file: { name: string, buffer: Buffer } }>}
+ *   The attachment as pushed to the first booking, the document number as
+ *   printed, and the file.
  */
 async function issue({
   tenantId,
@@ -243,8 +242,40 @@ async function issue({
 
   return {
     attachment: attachmentFor(loaded[0].id),
+    number,
     file: { name: rendered.name, buffer: rendered.buffer },
   };
+}
+
+/**
+ * The issue the administration asks for directly - a reprint, an invoice
+ * made by hand -, not as an effect of a transition: `issue`, and the line
+ * `document.issue` per booking with the number and the staff member,
+ * `failed` on error.
+ *
+ * @param {Object} params What `issue` takes
+ * @param {{ actorId?: string|null }} by The staff member
+ * @returns {Promise<{ attachment: Object, number: string, file: Object }>}
+ */
+async function issueByAdministration(params, { actorId = null } = {}) {
+  const line = {
+    tenantId: params.tenantId,
+    bookingIds: params.bookingIds,
+    groupBookingId: params.groupBookingId,
+    actorId,
+  };
+  try {
+    const issued = await issue(params);
+    logIntervention("document.issue", {
+      ...line,
+      documentNumber: issued.number,
+      result: "ok",
+    });
+    return issued;
+  } catch (err) {
+    logIntervention("document.issue", { ...line, result: "failed", err });
+    throw err;
+  }
 }
 
 /**
@@ -348,6 +379,7 @@ function fieldsOf(attachmentFields, bookingId) {
 
 module.exports = {
   issue,
+  issueByAdministration,
   remove,
   groupBookingIdOf,
   mailAttachments,

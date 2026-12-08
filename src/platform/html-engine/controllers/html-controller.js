@@ -2,15 +2,14 @@ const {
   BookableManager,
 } = require("../../../commons/data-managers/bookable-manager");
 const HtmlEngine = require("../html-engine");
+const {
+  orderBookables,
+  parseBookableIds,
+} = require("../../../commons/services/bookable-list-order");
 const EventManager = require("../../../commons/data-managers/event-manager");
 const { scopeOf } = require("../../../commons/services/authorization");
 const { BaseError } = require("../../../errors/BaseError");
-const bunyan = require("bunyan");
-
-const logger = bunyan.createLogger({
-  name: "html-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const { failRequestWith } = require("../../../middleware/logger");
 
 /**
  * The HTML embed engine: every page reads through the managers with the
@@ -25,12 +24,7 @@ class HtmlController {
     try {
       const tenantId = request.params.tenant;
       const type = request.query.type;
-      const ids = request.query.ids;
-      const sanitizedIds =
-        ids
-          ?.split(",")
-          .map((id) => id.trim())
-          .filter((id) => id.length > 0) || null;
+      const ids = parseBookableIds(request.query.ids);
       let bookables = await BookableManager.getBookables(
         tenantId,
         scopeOf(request),
@@ -40,19 +34,11 @@ class HtmlController {
         bookables = bookables.filter((bookable) => bookable.type === type);
       }
 
-      if (sanitizedIds && sanitizedIds.length > 0) {
-        bookables = bookables.filter((bookable) =>
-          sanitizedIds.includes(bookable.id),
-        );
+      if (ids.length > 0) {
+        bookables = bookables.filter((bookable) => ids.includes(bookable.id));
       }
 
-      if (sanitizedIds && sanitizedIds.length > 0) {
-        bookables.sort((a, b) => {
-          return sanitizedIds.indexOf(a.id) - sanitizedIds.indexOf(b.id);
-        });
-      } else {
-        bookables.reverse();
-      }
+      bookables = orderBookables(bookables, { ids, sort: request.query.sort });
 
       if (bookables.length === 0) {
         response.status(404).send("No bookables found");
@@ -158,12 +144,12 @@ class HtmlController {
 
   /** A typed error answers its status (the public's 404), the rest a 500. */
   static _fail(response, err, notFoundText) {
+    failRequestWith(response, err);
     if (err instanceof BaseError) {
       return response
         .status(err.statusCode)
         .send(err.statusCode === 404 ? notFoundText : err.message);
     }
-    logger.error(err);
     response.status(500).send("Internal server error");
   }
 }

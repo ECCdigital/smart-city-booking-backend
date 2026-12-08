@@ -1,7 +1,7 @@
 const BookingManager = require("../data-managers/booking-manager");
 const { BookableManager } = require("../data-managers/bookable-manager");
 const TenantManager = require("../data-managers/tenant-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const cheerio = require("cheerio");
 const Handlebars = require("./pdf-handlebars");
 const lazyBrowser = require("./LazyBrowser");
@@ -20,10 +20,7 @@ const {
   CancellationRefundService,
 } = require("../services/payment/cancellation-refund-service");
 
-const logger = bunyan.createLogger({
-  name: "pdf-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("pdf-service");
 
 /**
  * Pagination rules injected into every document before rendering. They only

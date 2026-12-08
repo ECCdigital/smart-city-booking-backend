@@ -9,7 +9,7 @@ const documentIssuance = require("../../documents/document-issuance");
 const documents = {
   /**
    * @param {{ tenantId: string, bookingIds: string[], type: string, groupBookingId?: string|null, bookings?: Object[], options?: Object }} params
-   * @returns {Promise<{ attachment: Object, file: { name: string, buffer: Buffer } }>}
+   * @returns {Promise<{ attachment: Object, number: string, file: { name: string, buffer: Buffer } }>}
    */
   async issue(params) {
     return await documentIssuance.issue(params);

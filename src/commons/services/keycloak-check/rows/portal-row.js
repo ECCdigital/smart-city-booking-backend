@@ -7,7 +7,13 @@
  */
 
 const { probe } = require("../probe-client");
-const { STATUS, finding, originAndPath, notCheckable } = require("../findings");
+const {
+  STATUS,
+  finding,
+  originAndPath,
+  redirectTargetOf,
+  notCheckable,
+} = require("../findings");
 
 const ROW_ID = 10;
 
@@ -80,23 +86,6 @@ function portalFinding(context, expected, result) {
     return finding(STATUS.NA, "storefront_not_redirecting", details);
   }
   return comparisonFinding(expected, actual);
-}
-
-/**
- * Where a redirect points, resolved against the probed address; `null`
- * for an answer that is no redirect or carries no readable `Location`.
- *
- * @param {Object} result The probe result
- * @returns {?URL} The target
- */
-function redirectTargetOf(result) {
-  const location = result.headers.location;
-  if (result.status < 300 || result.status >= 400 || !location) return null;
-  try {
-    return new URL(location, result.url);
-  } catch {
-    return null;
-  }
 }
 
 /**

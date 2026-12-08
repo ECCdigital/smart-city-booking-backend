@@ -24,8 +24,14 @@ function positiveInt(name, fallback) {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+/**
+ * A limit read from `envName`, named for the log by it: `RATE_LIMIT_SIGNUP_PER_IP`
+ * is `signup_per_ip` (`rate_limit.check`, ECCdigital/tickets#1425). The name
+ * never holds the subject, which the key does (an IP, an address).
+ */
 function limitFrom(envName, defaultLimit, defaultWindowSeconds) {
   return {
+    name: envName.replace(/^RATE_LIMIT_/, "").toLowerCase(),
     limit: positiveInt(envName, defaultLimit),
     windowMs:
       positiveInt(`${envName}_WINDOW_SECONDS`, defaultWindowSeconds) * 1000,
