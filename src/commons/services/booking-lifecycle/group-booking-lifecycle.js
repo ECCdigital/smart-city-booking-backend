@@ -962,7 +962,8 @@ function createGroupBookingLifecycle(adapters) {
       booking.hooks = withoutWithdrawalRequest(booking.hooks);
     }
 
-    const notice = noticeOf(tenantId, group);
+    // The mail names the dates whose request is rejected, not the others.
+    const notice = noticeOf(tenantId, group, members);
     const ctx = ctxOf(
       run,
       narrowed(group, members),

@@ -727,6 +727,22 @@ describe("withdrawal request", function () {
       expect(err.code).to.equal("withdrawal_request_not_found");
     });
 
+    it("names only the dates whose request it rejects", async function () {
+      const { adapters, single, group } = lifecycleOver(members(), [groupRow]);
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      adapters.mail.calls.length = 0;
+      await group.rejectWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.ADMIN,
+        reason: "Nicht zulässig",
+      });
+      const [rejected] = mails(adapters);
+      expect(rejected.type).to.equal("WITHDRAWAL_REQUEST_REJECTED");
+      expect(rejected.ctx.bookingIds).to.deep.equal(["B-2"]);
+    });
+
     it("rejects for every member with one mail", async function () {
       const { adapters, group } = lifecycleOver(members(), [groupRow]);
       await group.requestWithdrawal(TENANT, GROUP, {
