@@ -15,6 +15,19 @@ function cancelData(cancellationRefund) {
   );
 }
 
+/** The cancellation mail's data for a series with these refunds. */
+function seriesCancelData(...refunds) {
+  return MailType.BOOKING_CANCEL.templateData(
+    { reason: "Verhindert" },
+    {
+      bookings: refunds.map((cancellationRefund, index) => ({
+        id: `B-${index + 1}`,
+        cancellationRefund,
+      })),
+    },
+  );
+}
+
 function refund(overrides) {
   return {
     cancelledFrom: "confirmed",
@@ -105,5 +118,49 @@ describe("the cancellation mail's settlement block", function () {
     for (const text of texts({ cancellationSettlement: null })) {
       assert.strictEqual(text, "Eigener Text des Mandanten Buchungsdetails");
     }
+  });
+
+  it("adds up every member of a series, not the first one's amounts", function () {
+    const data = seriesCancelData(
+      refund(),
+      refund({
+        originalAmountEur: 80,
+        refundAmountEur: 60,
+        cancellationFeeEur: 20,
+      }),
+    );
+    for (const text of texts(data)) {
+      assert.match(text, /Bereits bezahlt : 120,00\s€/);
+      assert.match(text, /Erstattung: 90,00\s€ \(75 %\)/);
+      assert.match(text, /Einbehaltener Betrag: 30,00\s€/);
+    }
+  });
+
+  it("names no share for a series whose members keep different ones", function () {
+    const data = seriesCancelData(
+      refund(),
+      refund({
+        originalAmountEur: 80,
+        refundAmountEur: 40,
+        cancellationFeeEur: 40,
+        suggestedRefundPercentage: 50,
+        hoursBeforeStart: 30,
+      }),
+    );
+    assert.strictEqual(data.refundPercentage, null);
+    assert.strictEqual(data.appliedTierLabel, null);
+    for (const text of texts(data)) {
+      assert.match(text, /Erstattung: 70,00\s€ Einbehaltener/);
+      assert.doesNotMatch(text, /%/);
+    }
+  });
+
+  it("leaves the block out of a series paid in part", function () {
+    const data = seriesCancelData(
+      refund(),
+      refund({ cancelledFrom: "payment_due" }),
+    );
+    assert.strictEqual(data.cancellationSettlement, null);
+    assert.strictEqual(data.alreadyPaid, false);
   });
 });

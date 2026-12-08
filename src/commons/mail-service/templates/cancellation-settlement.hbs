@@ -2,7 +2,8 @@
   The money of a cancellation, fixed in every cancellation mail below the
   booking details: not part of the tenant's text, so no stored text can
   leave it out. A paid booking tells what comes back, an unpaid one what
-  drops away and what is still due.
+  drops away and what is still due. A series adds its members up; the
+  share in percent stands where they all keep the same.
 }}
 {{#with cancellationSettlement}}
   <h2>Status</h2>
@@ -13,7 +14,7 @@
       <br />
       Erstattung:
       {{priceFormatted refundAmountEur}}
-      ({{refundPercentage}}&nbsp;%)
+      {{#if showsRefundPercentage}}({{refundPercentage}}&nbsp;%){{/if}}
       {{#if hasCancellationFee}}
         <br />
         Einbehaltener Betrag: {{priceFormatted cancellationFeeEur}}
@@ -25,7 +26,7 @@
       {{priceFormatted refundAmountEur}}
       von
       {{priceFormatted originalAmountEur}}
-      ({{refundPercentage}}&nbsp;%)
+      {{#if showsRefundPercentage}}({{refundPercentage}}&nbsp;%){{/if}}
       {{#if hasCancellationFee}}
         <br />
         Noch ausstehend: {{priceFormatted cancellationFeeEur}}

@@ -85,6 +85,71 @@ function isRequest(bookings) {
   return bookings.some((booking) => booking.status === STATUS.REQUESTED);
 }
 
+/** A sum of euro amounts, added up in cents. */
+function sumEur(values) {
+  return (
+    values.reduce(
+      (total, value) => total + Math.round((Number(value) || 0) * 100),
+      0,
+    ) / 100
+  );
+}
+
+/** The one value all items share, `null` where they differ. */
+function sharedValueOf(items, read) {
+  const values = [...new Set(items.map(read))];
+  return values.length === 1 ? values[0] : null;
+}
+
+/**
+ * The money of a cancellation for its mail, over every booking cancelled:
+ * one booking's audit as it is, the members of a series added up so the
+ * amounts match the total of the booking details. Percentage, tier and
+ * time before the start stand only where all members share them, the
+ * paid state only where all were cancelled from the same state: a series
+ * paid in part has no settlement block (`alreadyPaid` `null`).
+ *
+ * @param {Object[]} bookings The bookings cancelled
+ * @returns {{ refund: Object, alreadyPaid: boolean|null }}
+ */
+function cancellationRefundOf(bookings) {
+  const audits = bookings.map((booking) => booking.cancellationRefund || {});
+  const datas = audits.map((audit) =>
+    CancellationRefundService.toMailTemplateData(audit),
+  );
+  const paidStates = audits.map(
+    (audit) => audit.cancelledFrom === STATUS.CONFIRMED,
+  );
+  const alreadyPaid = sharedValueOf(paidStates, (paid) => paid);
+  if (datas.length === 1) {
+    return {
+      refund: { ...datas[0], showsRefundPercentage: true },
+      alreadyPaid,
+    };
+  }
+
+  const originalAmountEur = sumEur(datas.map((d) => d.originalAmountEur));
+  const cancellationFeeEur = sumEur(datas.map((d) => d.cancellationFeeEur));
+  const refundPercentage = sharedValueOf(datas, (d) => d.refundPercentage);
+  return {
+    refund: {
+      ...datas[0],
+      hasRefundPreview: originalAmountEur > 0,
+      originalAmountEur,
+      refundAmountEur: sumEur(datas.map((d) => d.refundAmountEur)),
+      cancellationFeeEur,
+      hasCancellationFee: cancellationFeeEur > 0,
+      refundPercentage,
+      showsRefundPercentage: refundPercentage !== null,
+      hoursBeforeStart: sharedValueOf(datas, (d) => d.hoursBeforeStart),
+      daysBeforeStart: sharedValueOf(datas, (d) => d.daysBeforeStart),
+      timeBeforeStartLabel: sharedValueOf(datas, (d) => d.timeBeforeStartLabel),
+      appliedTierLabel: sharedValueOf(datas, (d) => d.appliedTierLabel),
+    },
+    alreadyPaid,
+  };
+}
+
 /**
  * The refund a withdrawal request names, for the mails of the request
  *: the way it was paid, or the transfer to the
@@ -161,23 +226,21 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: true,
     addRejectionLink: false,
-    // The refund is the one recorded at the first booking; paid where it
-    // was cancelled from `confirmed`, as the cancellation document reads it.
-    // `cancellationSettlement` is the wrapper's fixed block of the money,
-    // below the booking details, whatever text the tenant stored.
+    // The refund recorded at the bookings, a series' members added up;
+    // paid where they were cancelled from `confirmed`, as the cancellation
+    // document reads it. `cancellationSettlement` is the wrapper's fixed
+    // block of the money, below the booking details, whatever text the
+    // tenant stored.
     templateData: ({ reason }, { bookings }) => {
-      const refund = CancellationRefundService.toMailTemplateData(
-        bookings[0].cancellationRefund,
-      );
-      const alreadyPaid =
-        bookings[0].cancellationRefund?.cancelledFrom === STATUS.CONFIRMED;
+      const { refund, alreadyPaid } = cancellationRefundOf(bookings);
       return {
         cancelReason: reason,
         ...refund,
-        alreadyPaid,
-        cancellationSettlement: refund.hasRefundPreview
-          ? { ...refund, alreadyPaid }
-          : null,
+        alreadyPaid: alreadyPaid === true,
+        cancellationSettlement:
+          refund.hasRefundPreview && alreadyPaid !== null
+            ? { ...refund, alreadyPaid }
+            : null,
       };
     },
   },
