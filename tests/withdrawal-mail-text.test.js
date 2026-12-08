@@ -35,3 +35,39 @@ describe("the plain text of the withdrawal mails", function () {
     );
   });
 });
+
+/**
+ * The confirmation of a series' withdrawal reads every date: a free date
+ * first does not hide the refund of a paid one after it.
+ */
+describe("the withdrawal confirmation of a series", function () {
+  const { MailType } = require("../src/commons/mail-service/mail-types");
+  const withdrawn = (id, audit) => ({ id, cancellationRefund: audit });
+  const free = {
+    originalAmountEur: 0,
+    refundAmountEur: 0,
+    cancellationFeeEur: 0,
+    appliedRefundPercentage: 100,
+    cancelledFrom: "confirmed",
+  };
+  const paid = {
+    originalAmountEur: 40,
+    refundAmountEur: 40,
+    cancellationFeeEur: 0,
+    appliedRefundPercentage: 100,
+    cancelledFrom: "confirmed",
+    refundState: "open",
+  };
+
+  it("refunds the paid date, whatever the order of the dates", function () {
+    for (const bookings of [
+      [withdrawn("B-1", free), withdrawn("B-2", paid)],
+      [withdrawn("B-2", paid), withdrawn("B-1", free)],
+    ]) {
+      const data = MailType.BOOKING_WITHDRAWAL.templateData({}, { bookings });
+      assert.strictEqual(data.refundDue, true);
+      assert.strictEqual(data.hasRefundPreview, true);
+      assert.strictEqual(data.refundAmountEur, 40);
+    }
+  });
+});

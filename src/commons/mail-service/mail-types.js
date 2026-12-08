@@ -256,31 +256,26 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: true,
     addRejectionLink: false,
-    // `refundDue`: the booking was paid, the amount goes back in full.
-    // Dates of a series accepted together add up their amounts.
+    // `refundDue`: a date was paid, its amount goes back in full. Dates of
+    // a series accepted together add up their amounts; whether something
+    // goes back or lapses reads every date, whatever their order.
     templateData: (ctx, { bookings }) => {
-      const sum = (field) =>
-        bookings.reduce(
-          (total, booking) =>
-            total +
-            Math.round(
-              (Number(booking.cancellationRefund?.[field]) || 0) * 100,
-            ),
-          0,
-        ) / 100;
-      const data = CancellationRefundService.toMailTemplateData(
-        bookings[0].cancellationRefund,
-      );
+      const audits = bookings.map((booking) => booking.cancellationRefund);
+      const sum = (field) => sumEur(audits.map((audit) => audit?.[field]));
+      const data = CancellationRefundService.toMailTemplateData(audits[0]);
+      const originalAmountEur = sum("originalAmountEur");
       return {
         ...data,
         ...(bookings.length > 1
           ? {
-              originalAmountEur: sum("originalAmountEur"),
+              originalAmountEur,
               refundAmountEur: sum("refundAmountEur"),
+              hasRefundPreview: originalAmountEur > 0,
             }
           : {}),
-        refundDue:
-          bookings[0].cancellationRefund?.refundState === REFUND_STATE.OPEN,
+        refundDue: audits.some(
+          (audit) => audit?.refundState === REFUND_STATE.OPEN,
+        ),
       };
     },
   },
