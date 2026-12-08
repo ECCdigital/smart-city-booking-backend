@@ -216,7 +216,8 @@ function buildCancellationSampleData(
     originalVatEur: totals.vatEur,
     refundBruttoEur: bruttoEur,
     refundVatEur: totals.vatEur,
-    alreadyPaid: true,
+    paidBruttoEur: bruttoEur,
+    paidVatEur: totals.vatEur,
     retainedLabel: "Einbehalt nach Erstattungsstufe (0 %)",
   });
   const settlementTable = renderPartial("pdfCancellationSettlementTable", {

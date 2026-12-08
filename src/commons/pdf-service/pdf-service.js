@@ -630,7 +630,8 @@ class PdfService {
       originalVatEur: booking.vatIncludedEur,
       refundBruttoEur: calculation.refundAmountEur,
       refundVatEur: documentOptions.targetVatEur,
-      alreadyPaid,
+      paidBruttoEur: alreadyPaid ? booking.priceEur : 0,
+      paidVatEur: alreadyPaid ? booking.vatIncludedEur : 0,
       retainedLabel: PdfService._retainedLabel([calculation]),
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
@@ -886,6 +887,7 @@ class PdfService {
     const {
       cancellationReason,
       alreadyPaid = false,
+      paidBookingIds,
       originalInvoiceDate,
       bankDetails,
       groupBookingId,
@@ -913,11 +915,11 @@ class PdfService {
         origin: "system",
         adminOverride: false,
       }));
-    const { bookingRows, totals } = PdfService._buildAggregatedData(
-      bookings,
-      allBookables,
-      { negative: true, refundCalculations: calculations },
-    );
+    const { bookingRows, totals, finalVatEur } =
+      PdfService._buildAggregatedData(bookings, allBookables, {
+        negative: true,
+        refundCalculations: calculations,
+      });
     const formattedCalculations = calculations.map((calculation) => ({
       bookingId: calculation.bookingId,
       ...PdfService._buildCancellationCalculationData(calculation),
@@ -944,14 +946,26 @@ class PdfService {
     const originalBruttoEur = sum(
       bookings.map((booking) => booking.priceEur || 0),
     );
+    // The members actually paid: those named where a series is paid in
+    // part, else all or none as `alreadyPaid` says.
+    const paidBookings = paidBookingIds
+      ? bookings.filter((booking) => paidBookingIds.includes(booking.id))
+      : alreadyPaid
+        ? bookings
+        : [];
     const settlement = buildCancellationSettlement({
       originalBruttoEur,
       originalVatEur: sum(
         bookings.map((booking) => booking.vatIncludedEur || 0),
       ),
       refundBruttoEur: totals.bruttoEur,
-      refundVatEur: totals.vatEur,
-      alreadyPaid,
+      // The VAT of the refund itself, not the pre-discount display VAT of
+      // a coupon booking that `totals.vatEur` shows.
+      refundVatEur: finalVatEur,
+      paidBruttoEur: sum(paidBookings.map((booking) => booking.priceEur || 0)),
+      paidVatEur: sum(
+        paidBookings.map((booking) => booking.vatIncludedEur || 0),
+      ),
       retainedLabel: PdfService._retainedLabel(calculations),
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
@@ -1585,6 +1599,9 @@ class PdfService {
   static _buildAggregatedData(bookings, allBookables, options = {}) {
     let bruttoEur = 0;
     let vatEur = 0;
+    // The VAT of the amounts themselves, in cents: `vatEur` follows the
+    // table, which shows a coupon booking's VAT before the discount.
+    let finalVatCents = 0;
     const refundCalculationsByBookingId = new Map(
       (options.refundCalculations || []).map((calculation) => [
         calculation.bookingId,
@@ -1620,6 +1637,10 @@ class PdfService {
         CancellationRefundService.describeTimeBeforeStart(refundCalculation);
       bruttoEur += tableTotals.bruttoEur;
       vatEur += tableTotals.vatEur;
+      finalVatCents += Math.round(
+        (bookingOptions.targetVatEur ??
+          PdfService._scaleCurrency(booking.vatIncludedEur, scale ?? 1)) * 100,
+      );
 
       return {
         id: booking.id,
@@ -1644,6 +1665,7 @@ class PdfService {
     return {
       bookingRows,
       totals: PdfService._buildTotals(bruttoEur, vatEur, options),
+      finalVatEur: finalVatCents / 100,
     };
   }
 

@@ -14,7 +14,10 @@ const formatters = require("./pdf-formatters");
  * @param {number} amounts.originalVatEur The VAT in it
  * @param {number} amounts.refundBruttoEur The gross amount refunded
  * @param {number} amounts.refundVatEur The VAT in the refund
- * @param {boolean} amounts.alreadyPaid Whether the invoice was paid
+ * @param {number} amounts.paidBruttoEur The gross amount actually paid of
+ *   the invoice: all of it, none, or - for a series paid in part - the
+ *   members paid
+ * @param {number} amounts.paidVatEur The VAT in it
  * @param {string} amounts.retainedLabel The label of the share kept
  * @returns {{ rows: Object[], remaining: Object }}
  */
@@ -23,7 +26,8 @@ function buildCancellationSettlement({
   originalVatEur,
   refundBruttoEur,
   refundVatEur,
-  alreadyPaid,
+  paidBruttoEur,
+  paidVatEur,
   retainedLabel,
 }) {
   const original = amount(cents(originalBruttoEur), cents(originalVatEur));
@@ -31,7 +35,7 @@ function buildCancellationSettlement({
     original.brutto - cents(refundBruttoEur),
     original.vat - cents(refundVatEur),
   );
-  const paid = alreadyPaid ? original : amount(0, 0);
+  const paid = amount(cents(paidBruttoEur), cents(paidVatEur));
   const remaining = amount(
     retained.brutto - paid.brutto,
     retained.vat - paid.vat,

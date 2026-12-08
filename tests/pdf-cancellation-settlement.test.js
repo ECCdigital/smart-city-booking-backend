@@ -21,6 +21,8 @@ const SIXTY_KEPT = {
   refundVatEur: 7.6,
   retainedLabel: "Einbehalt nach Erstattungsstufe (60 %)",
 };
+const PAID = { paidBruttoEur: 119, paidVatEur: 19 };
+const UNPAID = { paidBruttoEur: 0, paidVatEur: 0 };
 
 /**
  * The settlement table of a cancellation receipt: the invoice reversed, the
@@ -30,7 +32,7 @@ const SIXTY_KEPT = {
 describe("cancellation settlement", () => {
   it("settles a paid booking as a refund, every column with the same sign", () => {
     assert.deepStrictEqual(
-      lines(buildCancellationSettlement({ ...SIXTY_KEPT, alreadyPaid: true })),
+      lines(buildCancellationSettlement({ ...SIXTY_KEPT, ...PAID })),
       [
         "Ursprünglicher Rechnungsbetrag: 100,00 € | 19,00 € | 119,00 €",
         "Stornierung: -100,00 € | -19,00 € | -119,00 €",
@@ -44,7 +46,7 @@ describe("cancellation settlement", () => {
   it("settles an unpaid booking as a payment still due", () => {
     const settlement = buildCancellationSettlement({
       ...SIXTY_KEPT,
-      alreadyPaid: false,
+      ...UNPAID,
     });
 
     assert.deepStrictEqual(lines(settlement).slice(3), [
@@ -53,12 +55,30 @@ describe("cancellation settlement", () => {
     ]);
   });
 
+  it("sets only what was paid against a series paid in part", () => {
+    // Two members of 119 € each, 50 % kept of both, only the first paid.
+    const settlement = buildCancellationSettlement({
+      originalBruttoEur: 238,
+      originalVatEur: 38,
+      refundBruttoEur: 119,
+      refundVatEur: 19,
+      paidBruttoEur: 119,
+      paidVatEur: 19,
+      retainedLabel: "Einbehalt nach Erstattungsstufe (50 %)",
+    });
+
+    assert.deepStrictEqual(lines(settlement).slice(3), [
+      "Bezahlter Betrag: -100,00 € | -19,00 € | -119,00 €",
+      "Verbleibender Betrag: 0,00 € | 0,00 € | 0,00 €",
+    ]);
+  });
+
   it("names nothing left where the payment and the share kept match", () => {
     const settlement = buildCancellationSettlement({
       ...SIXTY_KEPT,
       refundBruttoEur: 0,
       refundVatEur: 0,
-      alreadyPaid: true,
+      ...PAID,
     });
 
     assert.strictEqual(settlement.remaining.label, "Verbleibender Betrag");
@@ -71,7 +91,8 @@ describe("cancellation settlement", () => {
       originalVatEur: 5.32,
       refundBruttoEur: 11.11,
       refundVatEur: 1.77,
-      alreadyPaid: true,
+      paidBruttoEur: 33.33,
+      paidVatEur: 5.32,
       retainedLabel: "Einbehalt",
     });
     const sum = (field) =>

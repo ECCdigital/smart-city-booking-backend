@@ -594,6 +594,52 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(!html.includes("Verbleibende Erstattung"));
   });
 
+  it("sets only the members paid against a series paid in part", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      cancellationTemplate: "",
+      location: "Musterstadt",
+    });
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+    const calculation = (bookingId) => ({
+      bookingId,
+      cancelledAt: Date.parse("2026-07-20T12:00:00+02:00"),
+      hoursBeforeStart: 13,
+      originalAmountEur: 119,
+      suggestedRefundPercentage: 50,
+      appliedRefundPercentage: 50,
+      refundAmountEur: 59.5,
+      cancellationFeeEur: 59.5,
+      appliedTierHours: 12,
+      origin: "admin",
+      adminOverride: false,
+    });
+    const result = await PdfService.generateAggregatedCancellationReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "2026-0016-1",
+      "RE-1-1",
+      {
+        alreadyPaid: true,
+        paidBookingIds: ["booking-1"],
+        groupBookingId: "group-1",
+        refundCalculations: [
+          calculation("booking-1"),
+          calculation("booking-2"),
+        ],
+      },
+    );
+
+    const html = result.buffer.toString();
+    assert.match(html, /Bezahlter Betrag[\s\S]*?-119,00/);
+    assert.match(html, /Verbleibender Betrag[\s\S]*?0,00/);
+    assert.ok(!html.includes("Verbleibende Erstattung"));
+  });
+
   it("builds cancellation filenames from the cancellation number", () => {
     assert.strictEqual(
       PdfService._buildCancellationFilename("aggregated", "2026-0014-1"),
@@ -906,6 +952,25 @@ describe("PdfService fixed coupon display", () => {
 
     assert.strictEqual(items[0].unitPriceEur, 100);
     assert.strictEqual(items[0].totalPriceEur, 100);
+  });
+
+  it("hands the settlement of a series the VAT of the refund, not the display VAT", () => {
+    const refund = (bookingId) => ({
+      bookingId,
+      appliedRefundPercentage: 100,
+      refundAmountEur: 109,
+    });
+    const { totals, finalVatEur } = PdfService._buildAggregatedData(
+      [makeFixedCouponBooking(), makeFixedCouponBooking({ id: "booking-2" })],
+      bookables,
+      {
+        negative: true,
+        refundCalculations: [refund("booking-1"), refund("booking-2")],
+      },
+    );
+
+    assert.strictEqual(totals.vatEur, 38);
+    assert.strictEqual(finalVatEur, 34.8);
   });
 
   it("labels fixed coupons explicitly as Rabatt", () => {
