@@ -16,6 +16,16 @@ function primaryEmailFromMail(mail) {
   return primary ? primary.toLowerCase() : "";
 }
 
+/**
+ * A new checkout id, as a checkout without one gets it: also the id of a
+ * failed checkout whose own could not be resolved, so its answer and its
+ * log line still share one.
+ * @returns {string}
+ */
+function generateCheckoutId() {
+  return "01" + uuidv4();
+}
+
 async function resolveCheckoutId(checkoutId, userID, tenantId) {
   if (checkoutId) {
     return { checkoutId, generated: false };
@@ -30,7 +40,7 @@ async function resolveCheckoutId(checkoutId, userID, tenantId) {
       return { checkoutId: "01" + id, generated: false };
     }
   }
-  return { checkoutId: "01" + uuidv4(), generated: true };
+  return { checkoutId: generateCheckoutId(), generated: true };
 }
 
 /**
@@ -123,6 +133,7 @@ async function countAmountsInBooking(bookableItems, tenantId) {
 }
 
 module.exports = {
+  generateCheckoutId,
   resolveCheckoutId,
   primaryEmailFromMail,
   resolveCheckoutItems,

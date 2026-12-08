@@ -243,6 +243,7 @@ describe("checkout on the access seam", function () {
       expect(response.status.firstCall.args).to.deep.equal([200]);
       expect(response.json.firstCall.args[0]).to.deep.equal({
         success: false,
+        checkoutId: "01checkout",
         error: {
           reason: "checkout.compartments_unavailable",
           checkType: null,
@@ -494,10 +495,14 @@ describe("checkout on the access seam", function () {
       });
     });
 
-    it("leaves any other BaseError as it is", function () {
+    it("answers any other BaseError as checkout.unknown, its params kept back", function () {
       const notFound = new NotFoundError("booking_not_found", { id: "B-9" });
 
-      expect(CheckoutController._toCheckoutError(notFound)).to.equal(notFound);
+      const answer = CheckoutController._toCheckoutError(notFound);
+
+      expect(answer).to.be.instanceOf(CheckoutError);
+      expect(answer.reason).to.equal("checkout.unknown");
+      expect(answer.params).to.deep.equal({});
     });
   });
 });
