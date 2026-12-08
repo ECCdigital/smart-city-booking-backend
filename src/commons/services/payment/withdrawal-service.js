@@ -11,8 +11,8 @@ const logger = createComponentLogger("withdrawal-service");
 /**
  * The withdrawal receipt (glossary "Widerrufbeleg"): rendered for the
  * issuance (`document-issuance.js`), which draws its number, stores it and
- * attaches it, and read back for the download route. One booking only - a
- * withdrawal is accepted per booking.
+ * attaches it, and read back for the download route. One booking, or
+ * several dates of a series accepted together (`groupBookingId`).
  */
 class WithdrawalService {
   /**
@@ -31,6 +31,7 @@ class WithdrawalService {
     bookingIds,
     bookings,
     number,
+    groupBookingId,
     options = {},
   }) {
     const booking = bookings[0];
@@ -41,15 +42,29 @@ class WithdrawalService {
       ? `${original.invoiceId || original.receiptId}-${original.revision}`
       : null;
 
-    const pdf = await PdfService.generateWithdrawalReceipt(
-      tenantId,
-      bookingIds[0],
-      number,
-      originalInvoiceNumber,
-      { ...options, originalInvoiceDate: original?.timeCreated },
-    );
+    const pdf = groupBookingId
+      ? await PdfService.generateAggregatedWithdrawalReceipt(
+          tenantId,
+          bookingIds,
+          number,
+          originalInvoiceNumber,
+          {
+            ...options,
+            originalInvoiceDate: original?.timeCreated,
+            groupBookingId,
+          },
+        )
+      : await PdfService.generateWithdrawalReceipt(
+          tenantId,
+          bookingIds[0],
+          number,
+          originalInvoiceNumber,
+          { ...options, originalInvoiceDate: original?.timeCreated },
+        );
 
-    const withdrawnAt = options.refundCalculation?.cancelledAt;
+    const withdrawnAt = (
+      options.refundCalculation || options.refundCalculations?.[0]
+    )?.cancelledAt;
     return {
       name: pdf.name,
       buffer: pdf.buffer,

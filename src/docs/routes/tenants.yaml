@@ -170,10 +170,11 @@
       to, a stored secret is `__stored_secret__`. A declined tenant (glossary "abgewiesen") is not in it: its owner's
       membership rests (glossary "Ruhende Mitgliedschaft") and it appears to
       them, as to every member, in the public export only. With `publicTenants=true` the list switches to the public tenant
-      export, which does not carry legal documents at all, but `accessApps`:
-      the title and customer-service contact of every active access
-      application that has one, and nothing else of the application, and
-      `usesDigitalKeys`.
+      export, which does not carry legal documents but the address of the
+      right of withdrawal (`rightOfWithdrawalUrl`), and `accessApps`: the
+      title and customer-service contact of every active access application
+      that has one, and nothing else of the application, `usesDigitalKeys`
+      and `rightOfWithdrawalUrl`.
       The full export carries the supervision level (`supervisionLevel`), `supervisionChangedAt` and
       `supervisionReason` (the reason of the latest level change, `null`
       without one), the public one none of them; `?supervisionLevel=` narrows
@@ -236,6 +237,15 @@
                       Public export only - `true` when the tenant has at least
                       one active access application, lockers included, with or
                       without a customer service (ECCdigital/tickets#459)
+                  rightOfWithdrawalUrl:
+                    type: string
+                    nullable: true
+                    description: |
+                      Public export only - the absolute address of the legal
+                      document of type `rightOfWithdrawal`, a public medium of
+                      the tenant or an external link; `null` without one. No
+                      other legal document leaves in the public export
+                      (ECCdigital/tickets#1340)
       "400":
         description: "`invalid_supervision_level`: a level outside the vocabulary"
 

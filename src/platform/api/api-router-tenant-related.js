@@ -21,6 +21,9 @@ const WorkflowController = require("./controllers/workflow-controller");
 const InvitationController = require("./controllers/invitation-controller");
 const RoleController = require("./controllers/role-controller");
 const { TenantController } = require("./controllers/tenant-controller");
+const {
+  WithdrawalRequestController,
+} = require("./controllers/withdrawal-request-controller");
 const BlacklistController = require("./controllers/blacklist-controller");
 const {
   GroupBookingController,
@@ -306,10 +309,34 @@ router.post(
   authorize("booking", "acceptWithdrawal"),
   BookingController.acceptWithdrawal,
 );
+// The withdrawal request of the storefront's form:
+// public, let in by the token of the booking mail or for the booking's owner
+// (the controller decides, 404 otherwise). The rejection is the
+// administration's, with the right of the acceptance.
+router.get(
+  "/bookings/:id/withdrawal-request",
+  publicRoute(),
+  WithdrawalRequestController.getWithdrawalRequest,
+);
+router.post(
+  "/bookings/:id/withdrawal-request",
+  publicRoute(),
+  WithdrawalRequestController.requestWithdrawal,
+);
+router.post(
+  "/bookings/:id/reject-withdrawal",
+  authorize("booking", "acceptWithdrawal"),
+  WithdrawalRequestController.rejectWithdrawal,
+);
 router.put(
   "/bookings/:id/refund-state",
   authorize("booking", "update"),
   BookingController.setRefundState,
+);
+router.put(
+  "/bookings/:id/payment-state",
+  authorize("booking", "update"),
+  BookingController.setPaymentState,
 );
 router.get(
   "/bookings/:id/cancellation-refund-preview",
@@ -449,6 +476,16 @@ router.post(
   "/group-bookings/:id/reject",
   authorize("groupBooking", "reject"),
   GroupBookingController.rejectGroupBooking,
+);
+router.post(
+  "/group-bookings/:id/accept-withdrawal",
+  authorize("groupBooking", "reject"),
+  WithdrawalRequestController.acceptGroupWithdrawal,
+);
+router.post(
+  "/group-bookings/:id/reject-withdrawal",
+  authorize("groupBooking", "reject"),
+  WithdrawalRequestController.rejectGroupWithdrawal,
 );
 // The reinstatement takes the right of the cancellation it undoes.
 router.post(

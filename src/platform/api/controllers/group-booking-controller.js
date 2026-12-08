@@ -776,6 +776,11 @@ class GroupBookingController {
           groupBookingId,
           options: {
             alreadyPaid: groupBooking.areSomeBookingsPaid(),
+            // A member is paid as of the state it was cancelled from; a
+            // series paid in part settles what was paid, not all of it.
+            paidBookingIds: bookings
+              .filter((booking) => booking.isPayed)
+              .map((booking) => booking.id),
             cancellationReason: bookings[0].rejectionReason,
             refundCalculations: bookings.map((booking) => ({
               bookingId: booking.id,

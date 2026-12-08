@@ -25,6 +25,7 @@ const {
   TRANSITION,
   TRIGGER,
   TRIGGERS,
+  LIVE_STATUSES,
   nextState,
 } = require("./booking-state");
 const {
@@ -44,12 +45,24 @@ const {
 } = require("../payment/cancellation-refund-service");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { isPrivateBooking } = require("../checkout/business-booking");
-const { encryptBankDetails } = require("../../utilities/bank-details");
+const {
+  encryptBankDetails,
+  decryptBankDetails,
+  maskBankDetails,
+} = require("../../utilities/bank-details");
 const {
   ConflictError,
   NotFoundError,
   ForbiddenError,
 } = require("../../../errors/BaseError");
+const {
+  checkWithdrawalRequest,
+  openWithdrawalRequestOf,
+  requiredReasonOf,
+  withdrawalMessageOf,
+  withoutWithdrawalRequest,
+} = require("../booking/withdrawal-request");
+const { withdrawalOffered } = require("../booking/booking-withdrawal");
 const {
   TRANSITION_RESULT,
   FAILURE_REASON,
@@ -58,6 +71,61 @@ const {
 const createComponentLogger = require("../../../middleware/logger");
 
 const logger = createComponentLogger("booking-lifecycle");
+
+/**
+ * The two steps of a withdrawal request besides
+ * the acceptance. Neither changes the state, so neither is a row of the
+ * transition table: their guard is a live booking.
+ */
+const WITHDRAWAL_REQUEST_TRANSITION = Object.freeze({
+  REQUEST: "requestWithdrawal",
+  REJECT: "rejectWithdrawal",
+});
+
+/** The guard of a step that keeps the state: a live booking. */
+function assertLive(booking, transition) {
+  if (!LIVE_STATUSES.includes(booking.status)) {
+    throw new ConflictError("invalid_transition", {
+      bookingId: booking.id,
+      status: booking.status,
+      transition,
+    });
+  }
+}
+
+/**
+ * Whether money has flowed for a booking: only then is there a refund and
+ * somewhere for it to go.
+ */
+function isPaidBooking(booking) {
+  return booking.status === STATUS.CONFIRMED && isPriced(booking);
+}
+
+/**
+ * The checked fields of a withdrawal request as its hook keeps them - the
+ * bank details encrypted - and the masked IBAN the mails name.
+ */
+function withdrawalRequestPayloadOf(input, { paid }) {
+  const { refundMethod, bankDetails } = checkWithdrawalRequest(input, {
+    paid,
+  });
+  const message = withdrawalMessageOf(input.message);
+  const payload = { refundMethod };
+  if (bankDetails) {
+    payload.bankDetails = encryptBankDetails(bankDetails);
+  }
+  if (message) {
+    payload.message = message;
+  }
+  return {
+    payload,
+    mail: {
+      refundMethod,
+      ibanMasked: bankDetails ? maskBankDetails(bankDetails).iban : "",
+      message,
+    },
+  };
+}
 
 const WORKFLOW_EVENT = Object.freeze({
   CREATE: "onCreate",
@@ -92,6 +160,47 @@ const sameValue = (a, b) =>
 
 /** A withdrawal costs nothing: what was paid is refunded in full. */
 const FULL_REFUND_PERCENTAGE = 100;
+
+/**
+ * The bank details of the first open withdrawal request among the
+ * bookings that has some, decrypted for the withdrawal receipt; `null`
+ * without.
+ */
+function requestBankDetailsOf(bookings) {
+  const request = bookings
+    .map((booking) => openWithdrawalRequestOf(booking))
+    .find((hook) => hook?.payload?.bankDetails);
+  return request ? decryptBankDetails(request.payload.bankDetails) : null;
+}
+
+/**
+ * A booking withdrawn (glossary "Widerruf"), already in the state the
+ * transition leads to from `from` (`guardedNextState`): the full refund
+ * calculated and kept as its audit. Answers the refund calculation.
+ *
+ * The withdrawal request stays at the booking as its history: a booking no
+ * longer live has no open request (`openWithdrawalRequestOf`), and the
+ * request's bank details, encrypted, remain for a withdrawal receipt issued
+ * again - the first one may fail after the booking is written.
+ */
+function withdrawnRefundOf(
+  booking,
+  { tenant, from, cancelledAt, trigger, cancelledByUserId },
+) {
+  const refund = CancellationRefundService.calculate({
+    tenant,
+    booking,
+    cancelledAt,
+    origin: REFUND_ORIGIN[trigger],
+    refundPercentage: FULL_REFUND_PERCENTAGE,
+    cancelledByUserId,
+  });
+  booking.cancellationRefund = CancellationRefundService.toBookingAudit(
+    refund,
+    { status: booking.status, cancelledFrom: from },
+  );
+  return refund;
+}
 
 function isPriced(booking) {
   return (Number(booking.priceEur) || 0) > 0;
@@ -769,6 +878,8 @@ function createBookingLifecycle(adapters) {
     if (hookId) {
       booking.removeHook(hookId);
     }
+    // A cancellation ends an open withdrawal request, its bank details too.
+    booking.hooks = withoutWithdrawalRequest(booking.hooks);
 
     const rejection =
       booking.status === STATUS.REJECTED &&
@@ -1134,20 +1245,17 @@ function createBookingLifecycle(adapters) {
       });
     }
     const from = booking.status;
+    // An open withdrawal request hands its bank details on to the receipt
+    // and goes; without one the acceptance runs as before.
+    const bankDetails = requestBankDetailsOf([booking]);
     booking.status = guardedNextState(run, booking, from);
-
-    const refund = CancellationRefundService.calculate({
+    const refund = withdrawnRefundOf(booking, {
       tenant,
-      booking,
+      from,
       cancelledAt: clock(),
-      origin: REFUND_ORIGIN[trigger],
-      refundPercentage: FULL_REFUND_PERCENTAGE,
+      trigger,
       cancelledByUserId,
     });
-    booking.cancellationRefund = CancellationRefundService.toBookingAudit(
-      refund,
-      { status: booking.status, cancelledFrom: from },
-    );
     const files = [];
 
     const notice = noticeOf(tenantId, bookingId);
@@ -1172,6 +1280,7 @@ function createBookingLifecycle(adapters) {
             bookings: [booking],
             options: {
               alreadyPaid: from === STATUS.CONFIRMED,
+              bankDetails: refundBankDetails(bankDetails, from) || undefined,
               refundCalculation: refund,
             },
           });
@@ -1191,6 +1300,129 @@ function createBookingLifecycle(adapters) {
     ]);
   }
 
+  /**
+   * The withdrawal request (glossary "Widerrufsanfrage"): the customer's
+   * withdrawal through the storefront's form. The state stays and the booking stays booked; a hook
+   * `WITHDRAWAL_REQUEST` keeps the refund chosen and, for a transfer, the
+   * bank details encrypted. The customer gets the confirmation of receipt,
+   * the tenant its notice with the link to the booking. The period counts
+   * as kept where the request comes in within it: the acceptance does not
+   * check it again.
+   *
+   * Checked in this order: a live booking (`ConflictError
+   * invalid_transition`), the withdrawal offered (`ForbiddenError
+   * withdrawal_not_offered`: business, after 14 days, no tenant address),
+   * no request open yet (`ConflictError withdrawal_request_open`), the
+   * fields of a paid booking (`BadRequestError`, see
+   * `checkWithdrawalRequest`).
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {{ trigger: string, refundMethod?: string, bankDetails?: Object, consent?: boolean }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function requestWithdrawal(
+    tenantId,
+    bookingId,
+    {
+      trigger,
+      actorId = null,
+      refundMethod,
+      bankDetails,
+      consent,
+      message,
+    } = {},
+  ) {
+    const transition = WITHDRAWAL_REQUEST_TRANSITION.REQUEST;
+    assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
+
+    const [booking, tenant] = await Promise.all([
+      load(tenantId, bookingId),
+      loadTenant(tenantId),
+    ]);
+    assertLive(booking, transition);
+    if (!withdrawalOffered(tenant, booking, clock())) {
+      throw new ForbiddenError("withdrawal_not_offered", { bookingId });
+    }
+    if (openWithdrawalRequestOf(booking)) {
+      throw new ConflictError("withdrawal_request_open", { bookingId });
+    }
+    const { payload, mail: request } = withdrawalRequestPayloadOf(
+      { refundMethod, bankDetails, consent, message },
+      { paid: isPaidBooking(booking) },
+    );
+    const status = booking.status;
+    const hook = booking.addHook(
+      BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+      payload,
+    );
+
+    const notice = noticeOf(tenantId, bookingId);
+
+    // The hook alone is written: a change of the booking meanwhile stays,
+    // and of two requests racing only one gets in.
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
+      step(PHASE.PERSIST, "store", "save", () =>
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          hook: { push: hook, conflict: "withdrawal_request_open" },
+        }),
+      ),
+      notice("WITHDRAWAL_REQUEST_RECEIVED", request),
+      notice("WITHDRAWAL_REQUEST_NOTICE", request),
+    ]);
+  }
+
+  /**
+   * The rejection of a withdrawal request (glossary "Ablehnung des
+   * Widerrufs"): the staff found it not admissible, such as under § 312g
+   * Abs. 2 Nr. 9 BGB. The state stays; the hook goes with its bank details
+   * and the customer gets the reason. A reason is mandatory
+   * (`BadRequestError reason_required`), an open request too
+   * (`NotFoundError withdrawal_request_not_found`).
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {{ trigger: string, reason?: string }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function rejectWithdrawal(
+    tenantId,
+    bookingId,
+    { trigger, actorId = null, reason = "" } = {},
+  ) {
+    const transition = WITHDRAWAL_REQUEST_TRANSITION.REJECT;
+    assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
+    const trimmed = requiredReasonOf(reason);
+
+    const booking = await load(tenantId, bookingId);
+    const request = openWithdrawalRequestOf(booking);
+    if (!request) {
+      throw new NotFoundError("withdrawal_request_not_found", { bookingId });
+    }
+    const status = booking.status;
+    booking.hooks = withoutWithdrawalRequest(booking.hooks);
+
+    const notice = noticeOf(tenantId, bookingId);
+
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
+      step(PHASE.PERSIST, "store", "save", () =>
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          // The request the staff decided on, not one that replaced it.
+          hook: { pull: request, conflict: "withdrawal_request_not_found" },
+        }),
+      ),
+      notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),
+    ]);
+  }
+
   return {
     admit,
     confirm,
@@ -1200,6 +1432,8 @@ function createBookingLifecycle(adapters) {
     reinstate,
     amend,
     acceptWithdrawal,
+    requestWithdrawal,
+    rejectWithdrawal,
     sendPaymentLink,
   };
 }
@@ -1225,4 +1459,9 @@ module.exports = {
   sendLinkAgain,
   stampLinkSentQuietly,
   provisionFailureNotice,
+  WITHDRAWAL_REQUEST_TRANSITION,
+  isPaidBooking,
+  requestBankDetailsOf,
+  withdrawnRefundOf,
+  withdrawalRequestPayloadOf,
 };

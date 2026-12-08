@@ -384,9 +384,9 @@ describe("PdfService document generation (rendering only)", () => {
     );
     assert.ok(!html.includes("Kalendertage"));
     assert.ok(html.includes("Automatisch nach Mandantenregel"));
-    assert.ok(html.includes("-59,50"));
-    assert.ok(html.includes("59,50"));
-    assert.ok(!html.includes("-119,00"));
+    assert.ok(html.includes("cancellation-settlement"));
+    assert.match(html, /Einbehalt nach Erstattungsstufe \(50 %\)/);
+    assert.match(html, /Verbleibende Erstattung[\s\S]*?-59,50/);
   });
 
   /** Renders the default single cancellation receipt; without a calculation the fallback one. */
@@ -528,7 +528,8 @@ describe("PdfService document generation (rendering only)", () => {
     assert.strictEqual(result.name, "Sammel-Stornorechnung-2026-0014-1.pdf");
     assert.ok(html.includes("2026-0014-1"));
     assert.ok(html.includes("pdf-items--detailed booked-items"));
-    assert.ok(html.includes("Details / Artikel:"));
+    assert.ok(html.includes("cancellation-settlement"));
+    assert.match(html, /Einbehalt nach Erstattungsstufe\s*</);
     assert.ok(html.includes("Automatisch nach Mandantenregel"));
     assert.ok(!html.includes("Manuell durch Administration"));
     assert.ok(html.includes("Bankverbindung für die Rückerstattung"));
@@ -547,54 +548,99 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("59,50"));
   });
 
-  it("uses aggregated invoice table layout for aggregated cancellations", async () => {
+  it("settles an unpaid aggregated cancellation as a payment still due", async () => {
     sinon.stub(TenantManager, "getTenant").resolves({
       id: "tenant-1",
       cancellationTemplate: "",
-      invoiceTemplate: "",
       location: "Musterstadt",
-      paymentPurposeSuffix: "Musterstadt",
-    });
-    sinon.stub(TenantManager, "getTenantApp").resolves({
-      daysUntilPaymentDue: 14,
-      bank: "Musterbank",
-      iban: "DE00",
-      bic: "XXX",
     });
     sinon
       .stub(BookingManager, "getBookings")
       .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
     sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
 
-    const invoiceResult = await PdfService.generateAggregatedInvoice(
+    const calculation = (bookingId) => ({
+      bookingId,
+      cancelledAt: Date.parse("2026-07-20T12:00:00+02:00"),
+      hoursBeforeStart: 13,
+      originalAmountEur: 119,
+      suggestedRefundPercentage: 50,
+      appliedRefundPercentage: 50,
+      refundAmountEur: 59.5,
+      cancellationFeeEur: 59.5,
+      appliedTierHours: 12,
+      origin: "admin",
+      adminOverride: false,
+    });
+    const result = await PdfService.generateAggregatedCancellationReceipt(
       "tenant-1",
       ["booking-1", "booking-2"],
-      "2026-0014-1",
-      { groupBookingId: "group-1" },
+      "2026-0015-1",
+      "RE-1-1",
+      {
+        alreadyPaid: false,
+        groupBookingId: "group-1",
+        refundCalculations: [
+          calculation("booking-1"),
+          calculation("booking-2"),
+        ],
+      },
     );
-    const cancellationResult =
-      await PdfService.generateAggregatedCancellationReceipt(
-        "tenant-1",
-        ["booking-1", "booking-2"],
-        "2026-0014-1",
-        "2026-0014-1",
-        {
-          groupBookingId: "group-1",
-        },
-      );
 
-    const extractTable = (html) => {
-      const start = html.indexOf('<table class="pdf-items');
-      const end = html.indexOf("</table>", start) + 8;
-      return html.slice(start, end);
-    };
-    const normalizeTable = (table) =>
-      table.replace(/[−-]?\d+,\d+\s*€/g, "AMT").replace(/x/g, "×");
+    const html = result.buffer.toString();
+    assert.match(html, /Einbehalt nach Erstattungsstufe \(50 %\)/);
+    assert.match(html, /Bezahlter Betrag[\s\S]*?0,00/);
+    assert.match(html, /Verbleibende Zahlung[\s\S]*?119,00/);
+    assert.ok(!html.includes("Verbleibende Erstattung"));
+  });
 
-    assert.strictEqual(
-      normalizeTable(extractTable(invoiceResult.buffer.toString())),
-      normalizeTable(extractTable(cancellationResult.buffer.toString())),
+  it("sets only the members paid against a series paid in part", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      cancellationTemplate: "",
+      location: "Musterstadt",
+    });
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+    const calculation = (bookingId) => ({
+      bookingId,
+      cancelledAt: Date.parse("2026-07-20T12:00:00+02:00"),
+      hoursBeforeStart: 13,
+      originalAmountEur: 119,
+      suggestedRefundPercentage: 50,
+      appliedRefundPercentage: 50,
+      refundAmountEur: 59.5,
+      cancellationFeeEur: 59.5,
+      appliedTierHours: 12,
+      origin: "admin",
+      adminOverride: false,
+    });
+    const result = await PdfService.generateAggregatedCancellationReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "2026-0016-1",
+      "RE-1-1",
+      {
+        alreadyPaid: true,
+        paidBookingIds: ["booking-1"],
+        groupBookingId: "group-1",
+        refundCalculations: [
+          calculation("booking-1"),
+          calculation("booking-2"),
+        ],
+      },
     );
+
+    const html = result.buffer.toString();
+    assert.match(html, /Bezahlter Betrag[\s\S]*?-119,00/);
+    assert.match(html, /Verbleibender Betrag[\s\S]*?0,00/);
+    assert.ok(!html.includes("Verbleibende Erstattung"));
+    // The text above the table reads the settlement, not a full refund.
+    assert.match(html, /Bezahlt wurden bisher\s*<strong>119,00/);
+    assert.ok(!html.includes("wird Ihnen erstattet"));
   });
 
   it("builds cancellation filenames from the cancellation number", () => {
@@ -675,7 +721,11 @@ describe("PdfService.generatePreview", () => {
     for (const type of ["receipt", "invoice", "cancellation", "withdrawal"]) {
       const result = await PdfService.generatePreview("tenant-1", type, null);
       const html = result.buffer.toString();
-      assert.ok(html.includes("Position 30"), `${type} preview has items`);
+      const content =
+        type === "cancellation" || type === "withdrawal"
+          ? "Ursprünglicher Rechnungsbetrag"
+          : "Position 30";
+      assert.ok(html.includes(content), `${type} preview has its table`);
       assert.ok(html.includes("Musterstadt"), `${type} preview has address`);
     }
   });
@@ -905,6 +955,25 @@ describe("PdfService fixed coupon display", () => {
 
     assert.strictEqual(items[0].unitPriceEur, 100);
     assert.strictEqual(items[0].totalPriceEur, 100);
+  });
+
+  it("hands the settlement of a series the VAT of the refund, not the display VAT", () => {
+    const refund = (bookingId) => ({
+      bookingId,
+      appliedRefundPercentage: 100,
+      refundAmountEur: 109,
+    });
+    const { totals, finalVatEur } = PdfService._buildAggregatedData(
+      [makeFixedCouponBooking(), makeFixedCouponBooking({ id: "booking-2" })],
+      bookables,
+      {
+        negative: true,
+        refundCalculations: [refund("booking-1"), refund("booking-2")],
+      },
+    );
+
+    assert.strictEqual(totals.vatEur, 38);
+    assert.strictEqual(finalVatEur, 34.8);
   });
 
   it("labels fixed coupons explicitly as Rabatt", () => {
@@ -1187,7 +1256,11 @@ describe("pdf sample data", () => {
     for (const [type, file] of Object.entries(templates)) {
       const template = Handlebars.compile(loadDefaultTemplate(file));
       const html = template(buildSampleData(type));
-      assert.ok(html.includes("Position 1"), `${type} renders items`);
+      const content =
+        type === "cancellation"
+          ? "Ursprünglicher Rechnungsbetrag"
+          : "Position 1";
+      assert.ok(html.includes(content), `${type} renders its table`);
     }
   });
 });

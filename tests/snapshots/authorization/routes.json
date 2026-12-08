@@ -1647,7 +1647,39 @@
     "instanceOwner": 200,
     "expiredToken": 401
   },
+  "GET /api/:tenant/bookings/:id/withdrawal-request": {
+    "anonymous": 404,
+    "signedIn": 200,
+    "roleHolder": 404,
+    "tenantOwner": 404,
+    "instanceOwner": 404,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/bookings/:id/withdrawal-request": {
+    "anonymous": 404,
+    "signedIn": 400,
+    "roleHolder": 404,
+    "tenantOwner": 404,
+    "instanceOwner": 404,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/bookings/:id/reject-withdrawal": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 400,
+    "tenantOwner": 400,
+    "instanceOwner": 400,
+    "expiredToken": 401
+  },
   "PUT /api/:tenant/bookings/:id/refund-state": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 400,
+    "tenantOwner": 400,
+    "instanceOwner": 400,
+    "expiredToken": 401
+  },
+  "PUT /api/:tenant/bookings/:id/payment-state": {
     "anonymous": 401,
     "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
     "roleHolder": 400,
@@ -1861,6 +1893,22 @@
     "roleHolder": 200,
     "tenantOwner": 200,
     "instanceOwner": 200,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/group-bookings/:id/accept-withdrawal": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 404,
+    "tenantOwner": 404,
+    "instanceOwner": 404,
+    "expiredToken": 401
+  },
+  "POST /api/:tenant/group-bookings/:id/reject-withdrawal": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 400,
+    "tenantOwner": 400,
+    "instanceOwner": 400,
     "expiredToken": 401
   },
   "POST /api/:tenant/group-bookings/:id/reinstate": {

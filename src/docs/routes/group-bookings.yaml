@@ -140,6 +140,88 @@
       "500":
         description: "`booking_reinstatement_failed` - the reinstatement aborted, the group stays as it was"
 
+/api/{tenant}/group-bookings/{groupBookingId}/accept-withdrawal:
+  post:
+    tags:
+      - Group bookings
+    summary: Accept the open withdrawal requests of a series
+    description: |
+      Every date of the series with a request open is withdrawn as the single
+      acceptance does it - a full refund, access revoked, the request's bank
+      details on the receipt - the other dates stay (ECCdigital/tickets#1341).
+      One withdrawal receipt for them all, aggregated where there are several,
+      and one mail. The dates must share one state and ask for the same
+      refund, way and account; otherwise accept them one by one at
+      `POST /api/{tenant}/bookings/{bookingId}/accept-withdrawal`. Needs the
+      right to cancel a group booking.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/GroupBookingTenantParam"
+      - $ref: "#/components/parameters/GroupBookingIdParam"
+    responses:
+      "200":
+        description: Requests accepted
+      "401":
+        description: Not authenticated
+      "403":
+        description: >-
+          Missing group booking permission (`groupBooking.reject`), or
+          `booking_withdrawal_not_private` - a business date has no withdrawal
+      "404":
+        description: >-
+          Group booking not found, or a member of it, or
+          `withdrawal_request_not_found` - no request open
+      "409":
+        description: >-
+          `invalid_transition` - the dates with a request are not in one
+          state; or `withdrawal_requests_differ` - they ask for different
+          refunds (params carry `groupBookingId` and `bookingIds`)
+      "500":
+        description: The plain text `Could not accept the withdrawal requests`
+
+/api/{tenant}/group-bookings/{groupBookingId}/reject-withdrawal:
+  post:
+    tags:
+      - Group bookings
+    summary: Reject the open withdrawal requests of a series
+    description: |
+      The request goes from every date of the series that has one, the
+      states stay, and the customer gets one mail with the reason, naming
+      those dates (ECCdigital/tickets#1341). Needs the right to cancel a
+      group booking.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/GroupBookingTenantParam"
+      - $ref: "#/components/parameters/GroupBookingIdParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [reason]
+            properties:
+              reason:
+                type: string
+                description: The reason the customer reads, plain text
+    responses:
+      "200":
+        description: Requests rejected
+      "400":
+        description: "`reason_required`"
+      "401":
+        description: Not authenticated
+      "403":
+        description: Missing group booking permission (`groupBooking.reject`)
+      "404":
+        description: >-
+          Group booking not found, or a member of it, or
+          `withdrawal_request_not_found` - no request open
+      "500":
+        description: The plain text `Could not reject the withdrawal request`
+
 /api/{tenant}/group-bookings/{groupBookingId}:
   put:
     tags:

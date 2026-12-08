@@ -455,15 +455,33 @@ class BookingManager {
    * snapshot an abort restores with {@link replaceBooking}. No match answers
    * `null`; the caller reads the state and raises the guard error.
    *
+   * With `hook` the write is of one hook alone, the rest of the stored
+   * booking untouched: `push` adds the hook where the booking carries none
+   * of its type yet, `pull` removes the hook it names by its id where the
+   * booking still carries that very hook - not one that replaced it
+   * meanwhile. So a step that changes only a hook - a withdrawal request,
+   * its rejection - never writes back fields another write changed.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[] }} [options] Fields to remove from the
-   *   document with the write (`reinstate` drops the refund audit)
+   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object } }} [options]
+   *   Fields to remove from the document with the write (`reinstate` drops
+   *   the refund audit), or the one hook to add or to remove
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
     const bookingEntity =
       booking instanceof Booking ? booking : new Booking(booking);
+
+    // A hook alone writes nothing else of the booking, so only the hook
+    // is checked (`BookingHook.create`), not the booking as it was read.
+    if (options.hook) {
+      return await BookingManager._storeHookIfStatus(
+        bookingEntity,
+        expectStatus,
+        options.hook,
+      );
+    }
 
     bookingEntity.validate();
 
@@ -483,6 +501,28 @@ class BookingManager {
         status: expectStatus,
       },
       update,
+      { upsert: false, new: false },
+    ).lean();
+  }
+
+  /**
+   * The write of `storeBookingIfStatus` with `hook`: one hook added where
+   * the booking carries none of its type, or one hook removed by its id
+   * where the booking still carries it; both under the state.
+   */
+  static async _storeHookIfStatus(bookingEntity, expectStatus, { push, pull }) {
+    return await BookingModel.findOneAndUpdate(
+      {
+        id: bookingEntity.id,
+        tenantId: bookingEntity.tenantId,
+        status: expectStatus,
+        ...(push
+          ? { "hooks.type": { $ne: push.type } }
+          : { "hooks.id": pull.id }),
+      },
+      push
+        ? { $push: { hooks: { ...push } } }
+        : { $pull: { hooks: { id: pull.id } } },
       { upsert: false, new: false },
     ).lean();
   }
@@ -508,26 +548,70 @@ class BookingManager {
     { refundState, completedAt, completedByUserId = null },
     scope,
   ) {
+    return BookingManager._setSettlementState(
+      "refund",
+      tenantId,
+      bookingId,
+      { state: refundState, completedAt, completedByUserId },
+      scope,
+    );
+  }
+
+  /**
+   * Sets the payment state of a booking that carries one - the fee an
+   * unpaid booking owes after its cancellation - as `setRefundState` does
+   * the refund state.
+   *
+   * @param {string} tenantId Tenant ID
+   * @param {string} bookingId Booking ID
+   * @param {{ paymentState: string, completedAt?: number, completedByUserId?: string|null }} state
+   * @param {{reach: string, userId?: string|null}} scope The reach the
+   *   caller writes under (ADR 0002)
+   * @returns {Promise<Booking|null>} The booking as written, or null
+   */
+  static async setPaymentState(
+    tenantId,
+    bookingId,
+    { paymentState, completedAt, completedByUserId = null },
+    scope,
+  ) {
+    return BookingManager._setSettlementState(
+      "payment",
+      tenantId,
+      bookingId,
+      { state: paymentState, completedAt, completedByUserId },
+      scope,
+    );
+  }
+
+  /**
+   * The one write of `setRefundState` and `setPaymentState`: the fields
+   * `<kind>State`, `<kind>CompletedAt` and `<kind>CompletedByUserId` of the
+   * refund audit.
+   */
+  static async _setSettlementState(
+    kind,
+    tenantId,
+    bookingId,
+    { state, completedAt, completedByUserId },
+    scope,
+  ) {
+    const stateField = `cancellationRefund.${kind}State`;
     const completion = {
-      "cancellationRefund.refundCompletedAt": completedAt,
-      "cancellationRefund.refundCompletedByUserId": completedByUserId,
+      [`cancellationRefund.${kind}CompletedAt`]: completedAt,
+      [`cancellationRefund.${kind}CompletedByUserId`]: completedByUserId,
     };
     const rawBooking = await BookingModel.findOneAndUpdate(
       {
         id: bookingId,
         tenantId: tenantId,
-        "cancellationRefund.refundState": { $exists: true, $ne: refundState },
+        [stateField]: { $exists: true, $ne: state },
         ...condition(scope),
       },
-      refundState === REFUND_STATE.COMPLETED
-        ? {
-            $set: {
-              "cancellationRefund.refundState": refundState,
-              ...completion,
-            },
-          }
+      state === REFUND_STATE.COMPLETED
+        ? { $set: { [stateField]: state, ...completion } }
         : {
-            $set: { "cancellationRefund.refundState": refundState },
+            $set: { [stateField]: state },
             $unset: Object.fromEntries(
               Object.keys(completion).map((field) => [field, ""]),
             ),
