@@ -5,7 +5,7 @@
  * create (`tenant.create`) is the router's; everything after it is here.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { readFileSync } = require("fs");
 const { join } = require("path");
 const { v4: uuidv4 } = require("uuid");
@@ -46,10 +46,7 @@ const COMMONS_ROOT = join(__dirname, "../..");
 const readTemplate = (relative) =>
   readFileSync(join(COMMONS_ROOT, relative), "utf8");
 
-const logger = bunyan.createLogger({
-  name: "tenant-creation-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("tenant-creation-service");
 
 const CONTACT_FIELDS = ["name", "contactName", "mail"];
 

@@ -1,5 +1,4 @@
 const CatalogService = require("../../../commons/services/catalog-service");
-const bunyan = require("bunyan");
 const InstanceManager = require("../../../commons/data-managers/instance-manager");
 const {
   BaseError,
@@ -14,11 +13,6 @@ const ApiResponse = require("../../../commons/utilities/api-response");
 const {
   assertCatalogSlugAccess,
 } = require("../../../commons/utilities/catalog-participation-utils");
-
-const logger = bunyan.createLogger({
-  name: "catalog-controller.js",
-  level: process.env.LOG_LEVEL,
-});
 
 /**
  * Whether the client's `If-None-Match` names the tag of the answer. The
@@ -92,10 +86,6 @@ class CatalogController {
   // tenant owner).
   static async getCatalogByTenant(request, response) {
     const tenantId = request.params.tenant;
-
-    logger.info(
-      `Sending catalog for tenant ${tenantId} to user ${request.user?.id} with details`,
-    );
 
     const catalog = await CatalogService.getCatalogByTenant(tenantId);
 

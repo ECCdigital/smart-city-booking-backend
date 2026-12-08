@@ -12,7 +12,6 @@
  * probed. A booking of a group is always withdrawn with its whole group.
  */
 
-const bunyan = require("bunyan");
 const {
   bookingLifecycle,
   groupBookingLifecycle,
@@ -23,11 +22,6 @@ const {
   withdrawalFormOf,
 } = require("../../../commons/services/booking/withdrawal-request-service");
 const { answerTransitionError } = require("./transition-error-answer");
-
-const logger = bunyan.createLogger({
-  name: "withdrawal-request-controller.js",
-  level: process.env.LOG_LEVEL,
-});
 
 /** The error body the storefront reads: `{ code, message }` with the rest. */
 function errorBody(error) {
@@ -107,18 +101,12 @@ class WithdrawalRequestController {
       const subject = await authorizedSubject(callerOf(request, body.token));
       const fields = requestFieldsOf(body);
       if (subject.group && body.scope === "series") {
-        logger.info(
-          `${tenant} -- withdrawal request of group ${subject.group.id}`,
-        );
         await groupBookingLifecycle.requestWithdrawal(
           tenant,
           subject.group.id,
           fields,
         );
       } else {
-        logger.info(
-          `${tenant} -- withdrawal request of booking ${subject.booking.id}`,
-        );
         await bookingLifecycle.requestWithdrawal(
           tenant,
           subject.booking.id,
@@ -139,11 +127,9 @@ class WithdrawalRequestController {
   static async acceptGroupWithdrawal(request, response) {
     try {
       const { tenant, id } = request.params;
-      logger.info(
-        `${tenant} -- accepting the withdrawal requests of group ${id} by user ${request.user?.id}`,
-      );
       await groupBookingLifecycle.acceptWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: request.user?.id,
         cancelledByUserId: request.user?.id ?? null,
       });
       return response.sendStatus(200);
@@ -159,11 +145,9 @@ class WithdrawalRequestController {
   static async rejectWithdrawal(request, response) {
     try {
       const { tenant, id } = request.params;
-      logger.info(
-        `${tenant} -- rejecting the withdrawal request of booking ${id} by user ${request.user?.id}`,
-      );
       await bookingLifecycle.rejectWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: request.user?.id,
         reason: request.body?.reason,
       });
       return response.sendStatus(200);
@@ -176,11 +160,9 @@ class WithdrawalRequestController {
   static async rejectGroupWithdrawal(request, response) {
     try {
       const { tenant, id } = request.params;
-      logger.info(
-        `${tenant} -- rejecting the withdrawal request of group ${id} by user ${request.user?.id}`,
-      );
       await groupBookingLifecycle.rejectWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: request.user?.id,
         reason: request.body?.reason,
       });
       return response.sendStatus(200);

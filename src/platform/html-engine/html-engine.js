@@ -676,8 +676,12 @@ function getBookablePrice(bookable) {
           currency: "EUR",
         }).format(price);
       // A flat rate is the price of the booking, not of a unit: shown as
-      // „Pauschalpreis“, as the storefront does.
-      const isFlatRate = !priceCategory.external && !!priceCategory.fixedPrice;
+      // „Pauschalpreis“, as the storefront does. A day price with a fixed
+      // price counts started days and keeps its unit (ECCdigital/tickets#811).
+      const isFlatRate =
+        !priceCategory.external &&
+        !!priceCategory.fixedPrice &&
+        bookable.priceType !== "per-day";
       if (priceCategory.external) {
         htmlOutput += HtmlEngine.translateExternalUnit(priceCategory.unit);
       } else if (!isFlatRate) {

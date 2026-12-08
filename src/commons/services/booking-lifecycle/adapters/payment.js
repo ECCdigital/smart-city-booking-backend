@@ -5,18 +5,19 @@
  * provider answers the form of the request as a value - `{ form: "link" |
  * "invoice" | "pending", paymentUrl?, files? }` - and the lifecycle sends
  * the notice of that form; the issuing of an invoice stays with the
- * provider. A tenant without a payment service, or a booking without a
- * payment provider, answers the step as skipped.
+ * provider. A booking without a payment provider answers the step as
+ * skipped with `no_payment_provider`, a tenant without a payment service
+ * for it with `no_payment_service`.
  */
 
 const PaymentUtils = require("../../../utilities/payment-utils");
-const { SKIPPED } = require("../pipeline");
+const { skip } = require("../pipeline");
 
 const payment = {
   /**
    * @param {{ tenantId: string, bookingIds: string[], paymentProvider: string, groupBookingId?: string|null }} params
    * @returns {Promise<{ form: string, paymentUrl?: string, files?: Object[] }|symbol>}
-   *   The provider's answer, or `SKIPPED`
+   *   The provider's answer, or `skip(reason)`
    */
   async requestPayment({
     tenantId,
@@ -25,7 +26,7 @@ const payment = {
     groupBookingId = null,
   }) {
     if (!paymentProvider) {
-      return SKIPPED;
+      return skip("no_payment_provider");
     }
     const aggregated = Boolean(groupBookingId);
     const paymentService = await PaymentUtils.getPaymentService(
@@ -35,7 +36,7 @@ const payment = {
       { aggregated, groupBookingId },
     );
     if (!paymentService) {
-      return SKIPPED;
+      return skip("no_payment_service");
     }
     return await paymentService.paymentRequest();
   },

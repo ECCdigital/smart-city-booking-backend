@@ -4,13 +4,10 @@ const {
   COUPON_REASONS,
 } = require("../../../../commons/services/coupon/coupon-reasons");
 const { CouponError } = require("../../../../errors/CouponError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { scopeOf } = require("../../../../commons/services/authorization");
 
-const logger = bunyan.createLogger({
-  name: "coupon.controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("coupon-controller-v2");
 
 class CouponControllerV2 {
   /**
@@ -73,7 +70,29 @@ class CouponControllerV2 {
     const tenantId = req.params.tenant;
     const couponId = req.params.id;
 
-    const fail = (couponError) => res.status(200).json(couponError.toJSON());
+    /**
+     * The refusal as `coupon.validate`, the one line of a validation: a
+     * coupon that cannot be loaded is `failed` on error, every other
+     * refusal `rejected` with its reason. A valid coupon writes nothing.
+     */
+    const logRefusal = (couponError, err) => {
+      const failed = couponError.reason === COUPON_REASONS.INTERNAL_ERROR;
+      logger[failed ? "error" : "info"](
+        {
+          logEvent: "coupon.validate",
+          tenantId,
+          couponCode: couponId,
+          result: failed ? "failed" : "rejected",
+          reason: failed ? undefined : couponError.reason,
+          err,
+        },
+        `Coupon check: ${failed ? "failed" : "rejected"}`,
+      );
+    };
+    const fail = (couponError, err) => {
+      logRefusal(couponError, err);
+      return res.status(200).json(couponError.toJSON());
+    };
 
     if (!couponId) {
       return fail(
@@ -91,23 +110,23 @@ class CouponControllerV2 {
       // without a public projection has no coupons (ADR 0003) - the
       // public's 404, naming no reason.
       if (!(await TenantManager.getTenant(tenantId, scopeOf(req)))) {
-        return res.status(404).json(
-          new CouponError({
-            reason: COUPON_REASONS.NOT_FOUND,
-            statusCode: 404,
-            params: { couponId },
-          }).toJSON(),
-        );
+        const notFound = new CouponError({
+          reason: COUPON_REASONS.NOT_FOUND,
+          statusCode: 404,
+          params: { couponId },
+        });
+        logRefusal(notFound);
+        return res.status(404).json(notFound.toJSON());
       }
       coupon = await CouponManager.getCoupon(couponId, tenantId, scopeOf(req));
     } catch (err) {
-      logger.error({ err, tenantId, couponId }, "validateCoupon: load failed");
       return fail(
         new CouponError({
           reason: COUPON_REASONS.INTERNAL_ERROR,
           statusCode: 500,
           params: {},
         }),
+        err,
       );
     }
 
@@ -124,10 +143,6 @@ class CouponControllerV2 {
     if (!coupon.isValid()) {
       const { reason, params } =
         CouponControllerV2._resolveInvalidReason(coupon);
-      logger.info(
-        { tenantId, couponId, reason },
-        "validateCoupon: coupon not valid",
-      );
       return fail(
         new CouponError({
           reason,
@@ -136,8 +151,6 @@ class CouponControllerV2 {
         }),
       );
     }
-
-    logger.info({ tenantId, couponId }, "validateCoupon: ok");
 
     return res.status(200).json({
       success: true,

@@ -23,12 +23,12 @@
 const {
   STATUS,
   TRANSITION,
-  TRIGGER,
   nextState,
   groupStateOf,
 } = require("./booking-state");
 const {
   PHASE,
+  all,
   step,
   noticeStep,
   noticesOf,
@@ -37,10 +37,16 @@ const {
 const {
   WORKFLOW_EVENT,
   REFUND_ORIGIN,
+  SKIP_REASON,
   assertTrigger,
+  guardedNextState,
+  notByWorkflow,
+  notSelfBooking,
   isPriced,
   hasTicketPosition,
   paymentRequestSteps,
+  sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
   WITHDRAWAL_REQUEST_TRANSITION,
   isPaidBooking,
@@ -55,6 +61,11 @@ const {
 } = require("../booking/withdrawal-request");
 const { withdrawableOf } = require("../booking/booking-withdrawal");
 const { isPrivateBooking } = require("../checkout/business-booking");
+const {
+  TRANSITION_RESULT,
+  FAILURE_REASON,
+  logTransition,
+} = require("./booking-log");
 const {
   CancellationRefundService,
   refundBankDetails,
@@ -71,38 +82,84 @@ function isPricedGroup(bookings) {
   return bookings.some((booking) => isPriced(booking));
 }
 
+/** The condition that the group as a whole has a price. */
+function pricedGroup(bookings) {
+  return () => isPricedGroup(bookings) || SKIP_REASON.FREE_BOOKING;
+}
+
+/** The condition that the group as a whole is free. */
+function freeGroup(bookings) {
+  return () => !isPricedGroup(bookings) || SKIP_REASON.PRICED_BOOKING;
+}
+
+/** The condition that the members came from `status`. */
+function cameFrom(from, status) {
+  return () => from === status || `state_${from}`;
+}
+
+/** The condition that a member is in `status` when the step runs. */
+function memberIn(...statuses) {
+  return (booking) =>
+    statuses.includes(booking.status) || `state_${booking.status}`;
+}
+
 /**
  * The guard of the group (spec part 1, section 7): all members in the same
  * state, else `ConflictError invalid_transition` naming the members that
- * deviate from the state of most members (`groupStateOf`). A shared state the transition does not allow is
- * the same error over every member (`nextStateOf`).
+ * deviate from the state of most members (`groupStateOf`), logged for every
+ * member with the state it is in (`group_state_mismatch`). A shared state
+ * the transition does not allow is the same error over every member
+ * (`nextStateOf`).
  */
-function sharedStatusOf(transition, groupBookingId, bookings) {
+function sharedStatusOf(run, bookings) {
   const { status, deviating } = groupStateOf(bookings);
   if (deviating.length > 0) {
+    logTransition(
+      run,
+      bookings.map((booking) => ({
+        bookingId: booking.id,
+        stateFrom: booking.status,
+      })),
+      {
+        result: TRANSITION_RESULT.FAILED,
+        reason: FAILURE_REASON.GROUP_STATE_MISMATCH,
+      },
+    );
     throw new ConflictError("invalid_transition", {
-      groupBookingId,
+      groupBookingId: run.groupBookingId,
       status,
-      transition,
+      transition: run.transition,
       bookingIds: deviating,
     });
   }
   return status;
 }
 
+/** Logs the refusal of the transition table for every member named. */
+function logInvalidTransition(run, members) {
+  logTransition(run, members, {
+    result: TRANSITION_RESULT.FAILED,
+    reason: FAILURE_REASON.INVALID_TRANSITION,
+  });
+}
+
 /**
  * The state a member lands on, or the guard's error in the group's form:
  * the transition table refuses the shared state for every member alike.
  */
-function nextStateOf(group, from, transition, booking) {
+function nextStateOf(run, group, from, booking) {
   try {
-    return nextState(from, transition, booking);
+    return nextState(from, run.transition, booking);
   } catch (err) {
     if (err instanceof ConflictError) {
+      logInvalidTransition(
+        run,
+        group.bookingIds.map((bookingId) => ({ bookingId, stateFrom: from })),
+      );
       throw new ConflictError("invalid_transition", {
         groupBookingId: group.id,
         status: from,
-        transition,
+        transition: run.transition,
         bookingIds: group.bookingIds,
       });
     }
@@ -135,9 +192,12 @@ function createGroupBookingLifecycle(adapters) {
    * The group and its members in the group's order, the members in one
    * shared state.
    */
-  async function load(tenantId, groupBookingId, transition) {
-    const { group, bookings } = await loadMembers(tenantId, groupBookingId);
-    const from = sharedStatusOf(transition, groupBookingId, bookings);
+  async function load(run) {
+    const { group, bookings } = await loadMembers(
+      run.tenantId,
+      run.groupBookingId,
+    );
+    const from = sharedStatusOf(run, bookings);
     return { group, bookings, from };
   }
 
@@ -197,7 +257,10 @@ function createGroupBookingLifecycle(adapters) {
     );
   }
 
-  /** One access operation per member, under a condition read per member. */
+  /**
+   * One access operation per member, under a condition read per member:
+   * `true`, or the code why the member's step is skipped.
+   */
   function accessEach(bookings, op, when = () => true) {
     return bookings.map((booking) =>
       step(
@@ -221,7 +284,10 @@ function createGroupBookingLifecycle(adapters) {
           bookingIds: [booking.id],
           groupBookingId: null,
         },
-        { bookingId: booking.id, when: () => hasTicketPosition(booking) },
+        {
+          bookingId: booking.id,
+          when: () => hasTicketPosition(booking) || SKIP_REASON.NO_TICKET,
+        },
       ),
     );
   }
@@ -246,19 +312,41 @@ function createGroupBookingLifecycle(adapters) {
         "workflow",
         "emit",
         () => workflow.emit(booking.tenantId, booking.id, event),
-        { bookingId: booking.id, when: () => trigger !== TRIGGER.WORKFLOW },
+        { bookingId: booking.id, when: notByWorkflow(trigger) },
       ),
     );
   }
 
-  function ctxOf(transition, tenantId, group, bookings) {
+  /**
+   * The context of a run over the members: the transition with its
+   * trigger and actor, the group, the members and the state they came from.
+   */
+  function ctxOf(run, group, bookings, stateFrom) {
     return {
-      transition,
-      tenantId,
+      ...run,
       bookingIds: group.bookingIds,
       bookings,
       store,
+      stateFrom,
     };
+  }
+
+  /** What every line of a transition of the group names. */
+  function runOf(transition, tenantId, groupBookingId, trigger, actorId) {
+    return { transition, tenantId, groupBookingId, trigger, actorId };
+  }
+
+  /**
+   * The group narrowed to the members a run works on: a withdrawal names
+   * some dates of the series only.
+   */
+  function narrowed(group, members) {
+    return { ...group, bookingIds: members.map((booking) => booking.id) };
+  }
+
+  /** The state each member is in, for a run that keeps it. */
+  function statesOf(members) {
+    return new Map(members.map((booking) => [booking.id, booking.status]));
   }
 
   /**
@@ -282,27 +370,28 @@ function createGroupBookingLifecycle(adapters) {
    * @param {{ trigger: string }} options
    * @returns {Promise<Object>} The outcome
    */
-  async function admit(tenantId, groupBookingId, { trigger } = {}) {
+  async function admit(
+    tenantId,
+    groupBookingId,
+    { trigger, actorId = null } = {},
+  ) {
     const transition = TRANSITION.ADMIT;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
-    const { group, bookings, from } = await load(
-      tenantId,
-      groupBookingId,
-      transition,
-    );
+    const { group, bookings, from } = await load(run);
     for (const booking of bookings) {
-      nextStateOf(group, from, transition, booking);
+      nextStateOf(run, group, from, booking);
     }
-    const requested = () => from === STATUS.REQUESTED;
-    const paymentDue = () => from === STATUS.PAYMENT_DUE;
-    const confirmed = () => from === STATUS.CONFIRMED;
-    const priced = () => isPricedGroup(bookings);
+    const requested = cameFrom(from, STATUS.REQUESTED);
+    const paymentDue = cameFrom(from, STATUS.PAYMENT_DUE);
+    const confirmed = cameFrom(from, STATUS.CONFIRMED);
+    const priced = pricedGroup(bookings);
     const files = [];
 
     const notice = noticeOf(tenantId, group);
 
-    return runPipeline(ctxOf(transition, tenantId, group, bookings), [
+    return runPipeline(ctxOf(run, group, bookings, from), [
       ...accessEach(bookings, "hold"),
       ...accessEach(bookings, "provision", confirmed),
       step(
@@ -320,7 +409,7 @@ function createGroupBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => confirmed() && priced() },
+        { when: all(confirmed, priced) },
       ),
       ...emitEach(bookings, WORKFLOW_EVENT.CREATE, trigger),
       notice("BOOKING_REQUEST_CONFIRMATION", {}, { when: requested }),
@@ -333,17 +422,18 @@ function createGroupBookingLifecycle(adapters) {
           paymentProvider: bookings[0].paymentProvider,
           groupBookingId: group.id,
         },
-        () => paymentDue() && trigger !== TRIGGER.CUSTOMER,
+        all(paymentDue, notSelfBooking(trigger)),
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       notice(
         "BOOKING_CONFIRMATION",
         { attachments: files },
-        { when: () => confirmed() && priced() },
+        { when: all(confirmed, priced) },
       ),
       notice(
         "FREE_BOOKING_CONFIRMATION",
         {},
-        { when: () => confirmed() && !priced() },
+        { when: all(confirmed, freeGroup(bookings)) },
       ),
       notice("INCOMING_BOOKING"),
       notice("SUPERVISOR_BOOKING_NOTIFICATION"),
@@ -365,26 +455,31 @@ function createGroupBookingLifecycle(adapters) {
    * @param {{ trigger: string }} options
    * @returns {Promise<Object>} The outcome
    */
-  async function confirm(tenantId, groupBookingId, { trigger } = {}) {
+  async function confirm(
+    tenantId,
+    groupBookingId,
+    { trigger, actorId = null } = {},
+  ) {
     const transition = TRANSITION.CONFIRM;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
-    const { group, bookings, from } = await load(
-      tenantId,
-      groupBookingId,
-      transition,
-    );
+    const { group, bookings, from } = await load(run);
     for (const booking of bookings) {
-      booking.status = nextStateOf(group, from, transition, booking);
+      booking.status = nextStateOf(run, group, from, booking);
     }
-    const confirmed = (booking) => booking.status === STATUS.CONFIRMED;
-    const allConfirmed = () => bookings.every(confirmed);
+    const confirmed = memberIn(STATUS.CONFIRMED);
+    // Where one member awaits payment, the group does.
+    const allConfirmed = () =>
+      bookings.every((booking) => confirmed(booking) === true) ||
+      `state_${STATUS.PAYMENT_DUE}`;
     const paymentDue = () =>
-      bookings.some((booking) => booking.status === STATUS.PAYMENT_DUE);
+      bookings.some((booking) => booking.status === STATUS.PAYMENT_DUE) ||
+      `state_${STATUS.CONFIRMED}`;
 
     const notice = noticeOf(tenantId, group);
 
-    return runPipeline(ctxOf(transition, tenantId, group, bookings), [
+    return runPipeline(ctxOf(run, group, bookings, from), [
       ...saveEach(bookings, from, transition),
       ...accessEach(bookings, "provision", confirmed),
       ...emitEach(bookings, WORKFLOW_EVENT.COMMIT, trigger),
@@ -399,6 +494,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         paymentDue,
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       ...organizerEach(bookings),
       provisionFailureNotice(notice),
@@ -420,20 +516,17 @@ function createGroupBookingLifecycle(adapters) {
   async function pay(
     tenantId,
     groupBookingId,
-    { trigger, paymentMethod, timePaid } = {},
+    { trigger, actorId = null, paymentMethod, timePaid } = {},
   ) {
     const transition = TRANSITION.PAY;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
-    const { group, bookings, from } = await load(
-      tenantId,
-      groupBookingId,
-      transition,
-    );
+    const { group, bookings, from } = await load(run);
     const paidAt =
       typeof timePaid === "number" && timePaid > 0 ? timePaid : clock();
     for (const booking of bookings) {
-      booking.status = nextStateOf(group, from, transition, booking);
+      booking.status = nextStateOf(run, group, from, booking);
       booking.timePaid = paidAt;
       if (paymentMethod) {
         booking.paymentMethod = paymentMethod;
@@ -443,7 +536,7 @@ function createGroupBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, group);
 
-    return runPipeline(ctxOf(transition, tenantId, group, bookings), [
+    return runPipeline(ctxOf(run, group, bookings, from), [
       ...saveEach(bookings, from, transition),
       ...accessEach(bookings, "provision"),
       step(
@@ -461,7 +554,7 @@ function createGroupBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => isPricedGroup(bookings) },
+        { when: pricedGroup(bookings) },
       ),
       ...emitEach(bookings, WORKFLOW_EVENT.PAY, trigger),
       notice("BOOKING_CONFIRMATION", { attachments: files }),
@@ -492,6 +585,7 @@ function createGroupBookingLifecycle(adapters) {
     groupBookingId,
     {
       trigger,
+      actorId = null,
       reason = "",
       bankDetails = null,
       refundPercentage,
@@ -502,15 +596,16 @@ function createGroupBookingLifecycle(adapters) {
   ) {
     const transition = TRANSITION.CANCEL;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
     const [{ group, bookings, from }, tenant] = await Promise.all([
-      load(tenantId, groupBookingId, transition),
+      load(run),
       loadTenant(tenantId),
     ]);
     const at = cancelledAt ?? clock();
     const rejection = from === STATUS.REQUESTED;
     const refunds = bookings.map((booking) => {
-      booking.status = nextStateOf(group, from, transition, booking);
+      booking.status = nextStateOf(run, group, from, booking);
       booking.rejectionReason = reason;
       // A cancellation ends an open withdrawal request, its bank details too.
       booking.hooks = withoutWithdrawalRequest(booking.hooks);
@@ -532,8 +627,11 @@ function createGroupBookingLifecycle(adapters) {
     const files = [];
 
     const notice = noticeOf(tenantId, group);
+    const isRejection = () => rejection || SKIP_REASON.CANCELLATION;
+    const isCancellation = () => !rejection || SKIP_REASON.REJECTION;
+    const wanted = () => withDocument || SKIP_REASON.WITHOUT_DOCUMENT;
 
-    return runPipeline(ctxOf(transition, tenantId, group, bookings), [
+    return runPipeline(ctxOf(run, group, bookings, from), [
       ...saveEach(bookings, from, transition),
       ...accessEach(bookings, "revoke"),
       step(
@@ -557,18 +655,18 @@ function createGroupBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => withDocument && !rejection && isPricedGroup(bookings) },
+        { when: all(wanted, isCancellation, pricedGroup(bookings)) },
       ),
       ...emitEach(bookings, WORKFLOW_EVENT.REJECT, trigger),
       notice(
         "BOOKING_REJECTION",
         { attachments: files, reason },
-        { when: () => rejection },
+        { when: isRejection },
       ),
       notice(
         "BOOKING_CANCEL",
         { attachments: files, reason },
-        { when: () => !rejection },
+        { when: isCancellation },
       ),
     ]);
   }
@@ -596,10 +694,11 @@ function createGroupBookingLifecycle(adapters) {
   async function reinstate(
     tenantId,
     groupBookingId,
-    { trigger, bookingIds } = {},
+    { trigger, actorId = null, bookingIds } = {},
   ) {
     const transition = TRANSITION.REINSTATE;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
     const { group, bookings } = await loadMembers(tenantId, groupBookingId);
     const named = (booking) => !bookingIds || bookingIds.includes(booking.id);
@@ -609,6 +708,13 @@ function createGroupBookingLifecycle(adapters) {
         [STATUS.REJECTED, STATUS.CANCELLED].includes(booking.status),
     );
     if (members.length === 0) {
+      logInvalidTransition(
+        run,
+        bookings.filter(named).map((booking) => ({
+          bookingId: booking.id,
+          stateFrom: booking.status,
+        })),
+      );
       throw new ConflictError("invalid_transition", {
         groupBookingId,
         transition,
@@ -619,7 +725,7 @@ function createGroupBookingLifecycle(adapters) {
     const from = new Map();
     for (const booking of members) {
       from.set(booking.id, booking.status);
-      booking.status = nextState(booking.status, transition, booking);
+      booking.status = guardedNextState(run, booking);
       booking.rejectionReason = "";
       delete booking.cancellationRefund;
       // An open cancellation request from before the cancellation goes: its
@@ -628,14 +734,15 @@ function createGroupBookingLifecycle(adapters) {
         (hook) => hook.type !== BOOKING_HOOK_TYPES.REJECT,
       );
     }
-    const confirmed = (booking) => booking.status === STATUS.CONFIRMED;
+    const confirmed = memberIn(STATUS.CONFIRMED);
+    const unpaid = memberIn(STATUS.REQUESTED, STATUS.PAYMENT_DUE);
 
     // A reinstatement tells the booker nothing; the failed grant is the
     // one notice it can send.
     const notice = noticeOf(tenantId, group);
     const reinstated = { ...group, bookingIds: members.map((b) => b.id) };
 
-    return runPipeline(ctxOf(transition, tenantId, reinstated, members), [
+    return runPipeline(ctxOf(run, reinstated, members, from), [
       ...members.map((booking) =>
         step(
           PHASE.PERSIST,
@@ -650,7 +757,7 @@ function createGroupBookingLifecycle(adapters) {
           { bookingId: booking.id },
         ),
       ),
-      ...accessEach(members, "hold", (booking) => !confirmed(booking)),
+      ...accessEach(members, "hold", unpaid),
       ...accessEach(members, "provision", confirmed),
       provisionFailureNotice(notice),
     ]);
@@ -675,10 +782,18 @@ function createGroupBookingLifecycle(adapters) {
   async function requestWithdrawal(
     tenantId,
     groupBookingId,
-    { trigger, refundMethod, bankDetails, consent, message } = {},
+    {
+      trigger,
+      actorId = null,
+      refundMethod,
+      bankDetails,
+      consent,
+      message,
+    } = {},
   ) {
     const transition = WITHDRAWAL_REQUEST_TRANSITION.REQUEST;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
     const [{ group, bookings }, tenant] = await Promise.all([
       loadMembers(tenantId, groupBookingId),
@@ -700,8 +815,14 @@ function createGroupBookingLifecycle(adapters) {
     }
 
     const notice = noticeOf(tenantId, group, members);
+    const ctx = ctxOf(
+      run,
+      narrowed(group, members),
+      members,
+      statesOf(members),
+    );
 
-    return runPipeline(ctxOf(transition, tenantId, group, members), [
+    return runPipeline(ctx, [
       ...saveHooksEach(members, transition),
       notice("WITHDRAWAL_REQUEST_RECEIVED", request),
       notice("WITHDRAWAL_REQUEST_NOTICE", { ...request, groupId: group.id }),
@@ -727,10 +848,11 @@ function createGroupBookingLifecycle(adapters) {
   async function acceptWithdrawal(
     tenantId,
     groupBookingId,
-    { trigger, cancelledByUserId = null } = {},
+    { trigger, actorId = null, cancelledByUserId = null } = {},
   ) {
     const transition = TRANSITION.ACCEPT_WITHDRAWAL;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
     const [{ group, bookings }, tenant] = await Promise.all([
       loadMembers(tenantId, groupBookingId),
@@ -750,10 +872,14 @@ function createGroupBookingLifecycle(adapters) {
         bookingId: business.id,
       });
     }
-    const from = sharedStatusOf(transition, groupBookingId, members);
+    const from = sharedStatusOf(run, members);
+    const withdrawn = narrowed(group, members);
     // The first request with bank details hands them on to the receipt.
     const bankDetails = requestBankDetailsOf(members);
     const cancelledAt = clock();
+    for (const booking of members) {
+      booking.status = nextStateOf(run, withdrawn, from, booking);
+    }
     const refunds = members.map((booking) => ({
       bookingId: booking.id,
       ...withdrawnRefundOf(booking, {
@@ -769,7 +895,7 @@ function createGroupBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, group, members);
 
-    return runPipeline(ctxOf(transition, tenantId, group, members), [
+    return runPipeline(ctxOf(run, withdrawn, members, from), [
       ...saveEach(members, from, transition),
       ...accessEach(members, "revoke"),
       step(
@@ -794,7 +920,7 @@ function createGroupBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => isPricedGroup(members) },
+        { when: pricedGroup(members) },
       ),
       ...emitEach(members, WORKFLOW_EVENT.REJECT, trigger),
       notice("BOOKING_WITHDRAWAL", { attachments: files }),
@@ -816,10 +942,11 @@ function createGroupBookingLifecycle(adapters) {
   async function rejectWithdrawal(
     tenantId,
     groupBookingId,
-    { trigger, reason = "" } = {},
+    { trigger, actorId = null, reason = "" } = {},
   ) {
     const transition = WITHDRAWAL_REQUEST_TRANSITION.REJECT;
     assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
     const trimmed = requiredReasonOf(reason);
 
     const { group, bookings } = await loadMembers(tenantId, groupBookingId);
@@ -836,11 +963,45 @@ function createGroupBookingLifecycle(adapters) {
     }
 
     const notice = noticeOf(tenantId, group);
+    const ctx = ctxOf(
+      run,
+      narrowed(group, members),
+      members,
+      statesOf(members),
+    );
 
-    return runPipeline(ctxOf(transition, tenantId, group, members), [
+    return runPipeline(ctx, [
       ...saveHooksEach(members, transition),
       notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),
     ]);
+  }
+
+  /**
+   * „Geänderten Link versenden“ for a series: the aggregated payment link
+   * of a group whose members all await payment goes to the booker again,
+   * for the total the members have now, as the group's approval sends it.
+   * Then `paymentLinkSentAt` is stamped on every member. No state changes.
+   * A mail that fails is the error of the call, nothing stamped; a stamp
+   * that fails after the mail is logged, the call succeeds.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `group_booking_not_found`, `booking_not_found`
+   * @throws {ConflictError} `not_payment_due`, `no_payment_link`,
+   *   `payment_link_not_sent` (see `sendLinkAgain`)
+   */
+  async function sendPaymentLink(tenantId, groupBookingId) {
+    const { group, bookings } = await loadMembers(tenantId, groupBookingId);
+    await sendLinkAgain(payment, mail, {
+      tenantId,
+      bookings,
+      groupBookingId: group.id,
+      refs: { groupBookingId },
+    });
+    await stampLinkSentQuietly(() =>
+      store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
+    );
   }
 
   return {
@@ -849,6 +1010,7 @@ function createGroupBookingLifecycle(adapters) {
     pay,
     cancel,
     reinstate,
+    sendPaymentLink,
     requestWithdrawal,
     acceptWithdrawal,
     rejectWithdrawal,

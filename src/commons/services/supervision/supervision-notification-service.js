@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const SupervisionNotificationManager = require("../../data-managers/supervision-notification-manager");
 const InstanceManager = require("../../data-managers/instance-manager");
 const { compose, send } = require("../../mail-service");
@@ -8,10 +8,7 @@ const {
   NOTIFICATION_STATUS,
 } = require("./supervision-constants");
 
-const logger = bunyan.createLogger({
-  name: "supervision-notification-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("supervision-notification-service");
 
 /**
  * How long a dispatch holds its row. The transport gives up after three

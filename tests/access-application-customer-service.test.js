@@ -109,7 +109,7 @@ describe("AccessApplication.customerService", function () {
     const exported = new Tenant(tenant).exportPublic();
 
     expect(exported.accessApps).to.deep.equal([
-      { id: "nuki", customerService: CUSTOMER_SERVICE },
+      { id: "nuki", title: null, customerService: CUSTOMER_SERVICE },
     ]);
   });
 });

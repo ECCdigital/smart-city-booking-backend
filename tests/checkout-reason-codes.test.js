@@ -1,6 +1,7 @@
 const assert = require("assert");
 const {
   runBookingDurationCheck,
+  runEventDateCheck,
   runPermissionCheck,
 } = require("../src/commons/availability/checkout-availability-checks");
 const {
@@ -88,6 +89,35 @@ describe("checkout reason codes come from the checks, not from their prose", fun
     assert.strictEqual(
       normalizeCheckError(err).reason,
       CHECKOUT_REASONS.BOOKABLE_NOT_BOOKABLE,
+    );
+  });
+
+  it("a ticket whose event does not exist carries EVENT_NOT_FOUND, not EVENT_IN_PAST", async function () {
+    const err = await thrown(() =>
+      runEventDateCheck({
+        provider: { getEvent: async () => null },
+        originBookable: scheduleBookable({
+          type: "ticket",
+          eventId: "E-gone",
+          isScheduleRelated: false,
+        }),
+      }),
+    );
+
+    assert.strictEqual(err.checkType, CHECK_TYPES.EVENT_DATE);
+    assert.strictEqual(
+      normalizeCheckError(err).reason,
+      CHECKOUT_REASONS.EVENT_NOT_FOUND,
+    );
+  });
+
+  it("a begin within the lead time carries INSUFFICIENT_LEAD_TIME", function () {
+    assert.strictEqual(
+      resolveReason({
+        checkType: CHECK_TYPES.INSUFFICIENT_LEAD_TIME,
+        message: "Vorbereitungszeit",
+      }),
+      CHECKOUT_REASONS.INSUFFICIENT_LEAD_TIME,
     );
   });
 

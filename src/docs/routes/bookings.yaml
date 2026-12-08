@@ -172,7 +172,21 @@
               items:
                 $ref: "#/components/schemas/CustomerBooking"
       "401":
-        description: Not authenticated
+        description: |
+          Not authenticated. With a Keycloak token without an account,
+          `code: NO_LOCAL_ACCOUNT`.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
+      "403":
+        description: |
+          A Keycloak token whose `email` belongs to an account Keycloak does
+          not confirm (`code: EMAIL_NOT_VERIFIED`), or a suspended account.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
 
 /api/{tenant}/bookings/assigned:
   get:
@@ -197,7 +211,21 @@
               items:
                 $ref: "#/components/schemas/CustomerBooking"
       "401":
-        description: Not authenticated
+        description: |
+          Not authenticated. With a Keycloak token without an account,
+          `code: NO_LOCAL_ACCOUNT`.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
+      "403":
+        description: |
+          A Keycloak token whose `email` belongs to an account Keycloak does
+          not confirm (`code: EMAIL_NOT_VERIFIED`), or a suspended account.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/SsoAccountRefusal"
 
 /api/{tenant}/bookings/{ids}/status:
   get:
@@ -563,6 +591,10 @@ components:
             properties:
               id:
                 type: string
+              title:
+                type: string
+                nullable: true
+                description: The name of the provider, `null` when the application has no title
               customerService:
                 type: object
                 properties:

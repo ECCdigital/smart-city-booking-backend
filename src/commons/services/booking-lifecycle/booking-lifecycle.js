@@ -30,7 +30,9 @@ const {
 } = require("./booking-state");
 const {
   PHASE,
-  SKIPPED,
+  all,
+  isSkipped,
+  skipReasonOf,
   step,
   noticesOf,
   recordedFailures,
@@ -61,6 +63,14 @@ const {
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
 const { withdrawalOffered } = require("../booking/booking-withdrawal");
+const {
+  TRANSITION_RESULT,
+  FAILURE_REASON,
+  logTransition,
+} = require("./booking-log");
+const createComponentLogger = require("../../../middleware/logger");
+
+const logger = createComponentLogger("booking-lifecycle");
 
 /**
  * The two steps of a withdrawal request besides
@@ -137,6 +147,17 @@ const REFUND_ORIGIN = Object.freeze({
   [TRIGGER.SYSTEM]: CANCELLATION_ORIGINS.SYSTEM,
 });
 
+/** The fields of a booking whose change makes its invoice outdated. */
+const INVOICE_RELEVANT_FIELDS = Object.freeze([
+  "timeBegin",
+  "timeEnd",
+  "priceEur",
+]);
+
+/** Whether two stored numbers are the same, none counting as one value. */
+const sameValue = (a, b) =>
+  a == null || b == null ? a == null && b == null : Number(a) === Number(b);
+
 /** A withdrawal costs nothing: what was paid is refunded in full. */
 const FULL_REFUND_PERCENTAGE = 100;
 
@@ -153,15 +174,15 @@ function requestBankDetailsOf(bookings) {
 }
 
 /**
- * A booking withdrawn (glossary "Widerruf"): the state the transition
- * leads to from `from`, an open request gone, the full refund calculated
- * and kept as its audit. Answers the refund calculation.
+ * A booking withdrawn (glossary "Widerruf"), already in the state the
+ * transition leads to from `from` (`guardedNextState`): an open request
+ * gone, the full refund calculated and kept as its audit. Answers the
+ * refund calculation.
  */
 function withdrawnRefundOf(
   booking,
   { tenant, from, cancelledAt, trigger, cancelledByUserId },
 ) {
-  booking.status = nextState(from, TRANSITION.ACCEPT_WITHDRAWAL, booking);
   booking.hooks = withoutWithdrawalRequest(booking.hooks);
   const refund = CancellationRefundService.calculate({
     tenant,
@@ -189,11 +210,194 @@ function hasTicketPosition(booking) {
   );
 }
 
+/**
+ * The conditions of the steps (glossary "Effekt"): each answers `true`
+ * where the step runs, else the code why it is skipped, for the line
+ * `booking.effect`.
+ */
+const SKIP_REASON = Object.freeze({
+  TRIGGER_WORKFLOW: "trigger_workflow",
+  SELF_BOOKING: "self_booking",
+  FREE_BOOKING: "free_booking",
+  PRICED_BOOKING: "priced_booking",
+  NO_TICKET: "no_ticket",
+  NO_PROVISION_FAILURE: "no_provision_failure",
+  REJECTION: "rejection",
+  CANCELLATION: "cancellation",
+  WITHOUT_DOCUMENT: "without_document",
+  PAYMENT_REQUEST_FAILED: "payment_request_failed",
+  NO_PAYMENT_FORM: "no_payment_form",
+});
+
+/** The condition that a booking - read when the step runs - is in one of `statuses`. */
+function inState(booking, ...statuses) {
+  return () => statuses.includes(booking.status) || `state_${booking.status}`;
+}
+
+/** The condition that a workflow action did not set the transition off. */
+function notByWorkflow(trigger) {
+  return () => trigger !== TRIGGER.WORKFLOW || SKIP_REASON.TRIGGER_WORKFLOW;
+}
+
+/** The condition that the customer did not book it themselves. */
+function notSelfBooking(trigger) {
+  return () => trigger !== TRIGGER.CUSTOMER || SKIP_REASON.SELF_BOOKING;
+}
+
+/** The condition that a booking has a price. */
+function priced(booking) {
+  return () => isPriced(booking) || SKIP_REASON.FREE_BOOKING;
+}
+
+/** The condition that a booking is free. */
+function free(booking) {
+  return () => !isPriced(booking) || SKIP_REASON.PRICED_BOOKING;
+}
+
+/** The condition that a booking books a ticket of an event. */
+function withTicket(booking) {
+  return () => hasTicketPosition(booking) || SKIP_REASON.NO_TICKET;
+}
+
+/**
+ * The state `booking` lands on by the transition table (`nextState`). A
+ * transition the table refuses is logged - `booking.transition` `failed`
+ * with `invalid_transition` - and its `ConflictError` thrown.
+ *
+ * @param {{ transition: string, tenantId: string, trigger: string, actorId?: string|null }} run
+ * @param {Object} booking
+ * @param {string} [from] The state it comes from, its own by default
+ * @returns {string}
+ */
+function guardedNextState(run, booking, from = booking.status) {
+  try {
+    return nextState(from, run.transition, booking);
+  } catch (err) {
+    if (err instanceof ConflictError) {
+      logTransition(run, [{ bookingId: booking.id, stateFrom: from }], {
+        result: TRANSITION_RESULT.FAILED,
+        reason: FAILURE_REASON.INVALID_TRANSITION,
+      });
+    }
+    throw err;
+  }
+}
+
 function assertTrigger(transition, trigger) {
   if (!TRIGGERS.includes(trigger)) {
     throw new Error(
       `booking-lifecycle: ${transition} needs a trigger, one of ${TRIGGERS.join(", ")}; got ${trigger}`,
     );
+  }
+}
+
+/**
+ * Stamps that the payment link went out. The stamp is no effect of its
+ * own: a stamp that fails is logged, the mail stands - the call that sent
+ * it does not fail, so nobody sends it again for the stamp.
+ *
+ * @param {function(): Promise<void>} stamp
+ * @returns {Promise<void>}
+ */
+async function stampLinkSentQuietly(stamp) {
+  try {
+    await stamp();
+  } catch (err) {
+    logger.error({ err }, "Payment link sent, not stamped");
+  }
+}
+
+/**
+ * The notice step of the payment link, followed by `onLinkSent` once the
+ * mail went out - not where it was skipped or failed (see
+ * `stampLinkSentQuietly`).
+ *
+ * @param {Object} linkNotice The step of `PAYMENT_LINK_AFTER_APPROVAL`
+ * @param {function(): Promise<void>} [onLinkSent]
+ * @returns {Object} The step
+ */
+function stampingLinkSent(linkNotice, onLinkSent) {
+  if (!onLinkSent) {
+    return linkNotice;
+  }
+  return {
+    ...linkNotice,
+    run: async (...args) => {
+      const result = await linkNotice.run(...args);
+      if (!isSkipped(result)) {
+        await stampLinkSentQuietly(onLinkSent);
+      }
+      return result;
+    },
+  };
+}
+
+/**
+ * „Geänderten Link versenden“ for a booking or a group: every booking awaits payment by a link provider,
+ * the provider is asked for one link for them - aggregated for a group -
+ * and the approval's `PAYMENT_LINK_AFTER_APPROVAL` goes to the booker with
+ * it. The caller stamps `paymentLinkSentAt` afterwards.
+ *
+ * @param {Object} payment The payment adapter
+ * @param {Object} mail The mail adapter
+ * @param {Object} options
+ * @param {string} options.tenantId
+ * @param {Object[]} options.bookings The booking, or the members in order
+ * @param {string|null} options.groupBookingId The group, for its link
+ * @param {Object} options.refs What the errors name (`bookingId` or
+ *   `groupBookingId`)
+ * @returns {Promise<void>}
+ * @throws {ConflictError} `not_payment_due` where a booking does not await
+ *   payment; `no_payment_link` where a provider is none or `invoice`, or
+ *   the tenant's provider answers no link; `payment_link_not_sent` where
+ *   the notice has nobody to go to
+ */
+async function sendLinkAgain(
+  payment,
+  mail,
+  { tenantId, bookings, groupBookingId, refs },
+) {
+  const notDue = bookings.find(
+    (booking) => booking.status !== STATUS.PAYMENT_DUE,
+  );
+  if (notDue) {
+    throw new ConflictError("not_payment_due", {
+      ...refs,
+      status: notDue.status,
+    });
+  }
+  const { paymentProvider } = bookings[0];
+  const noLink = (provider = paymentProvider) =>
+    new ConflictError("no_payment_link", {
+      ...refs,
+      paymentProvider: provider,
+    });
+  const withoutLink = bookings.find(
+    (booking) =>
+      !booking.paymentProvider ||
+      booking.paymentProvider.toLowerCase() === "invoice",
+  );
+  if (withoutLink) {
+    throw noLink(withoutLink.paymentProvider);
+  }
+  const bookingIds = bookings.map((booking) => booking.id);
+  const answer = await payment.requestPayment({
+    tenantId,
+    bookingIds,
+    paymentProvider,
+    groupBookingId,
+  });
+  if (answer?.form !== "link" || !answer.paymentUrl) {
+    throw noLink();
+  }
+  const sent = await mail.send("PAYMENT_LINK_AFTER_APPROVAL", {
+    tenantId,
+    bookingIds,
+    groupBookingId,
+    paymentUrl: answer.paymentUrl,
+  });
+  if (isSkipped(sent)) {
+    throw new ConflictError("payment_link_not_sent", refs);
   }
 }
 
@@ -205,44 +409,62 @@ function assertTrigger(transition, trigger) {
  * over the mail adapter: the payment link, the invoice the provider
  * issued, or the announcement of an invoice to follow. A request that is
  * skipped (no provider), fails (recorded) or answers no form leaves all
- * three notices skipped.
+ * three notices skipped, with the reason the request was skipped for
+ * (`self_booking`, `no_payment_service`), `payment_request_failed` or
+ * `no_payment_form`; a notice of another form is skipped as
+ * `payment_form_<form>`.
  *
  * @param {Object} payment The payment adapter
  * @param {function} notice The `noticeOf` of the transition
  * @param {Object} params What `payment.requestPayment` takes
- * @param {function(): boolean} when The condition of the request
+ * @param {function(Object, Object): (true|string)} when The condition of the request
+ * @param {function(): Promise<void>} [onLinkSent] Runs once the payment
+ *   link went out (the stamp `paymentLinkSentAt`)
  * @returns {Object[]} The request and the three notices, as steps
  */
-function paymentRequestSteps(payment, notice, params, when) {
+function paymentRequestSteps(payment, notice, params, when, onLinkSent) {
   let answer = {};
+  let noForm = SKIP_REASON.NO_PAYMENT_FORM;
+  const formIs = (form) => () =>
+    answer.form === form ||
+    (answer.form ? `payment_form_${answer.form}` : noForm);
   return [
     step(
       PHASE.NOTIFY,
       "payment",
       "requestPayment",
       async () => {
+        noForm = SKIP_REASON.PAYMENT_REQUEST_FAILED;
         const result = await payment.requestPayment(params);
-        answer = result && result !== SKIPPED ? result : {};
+        noForm = skipReasonOf(result) ?? SKIP_REASON.NO_PAYMENT_FORM;
+        answer = result && !isSkipped(result) ? result : {};
         return result;
       },
-      { when },
+      {
+        when: (ctx, outcome) => {
+          const condition = when(ctx, outcome);
+          if (condition !== true) noForm = condition;
+          return condition;
+        },
+      },
     ),
-    notice(
-      "PAYMENT_LINK_AFTER_APPROVAL",
-      () => ({ paymentUrl: answer.paymentUrl }),
-      { when: () => answer.form === "link" },
+    stampingLinkSent(
+      notice(
+        "PAYMENT_LINK_AFTER_APPROVAL",
+        () => ({ paymentUrl: answer.paymentUrl }),
+        { when: formIs("link") },
+      ),
+      onLinkSent,
     ),
     notice(
       "INVOICE_AFTER_APPROVAL",
       () => ({ attachments: answer.files || [] }),
-      { when: () => answer.form === "invoice" },
+      { when: formIs("invoice") },
     ),
     notice(
       "BOOKING_CONFIRMED_INVOICE_PENDING",
       {},
-      {
-        when: () => answer.form === "pending",
-      },
+      { when: formIs("pending") },
     ),
   ];
 }
@@ -279,7 +501,10 @@ function provisionFailureNotice(notice) {
         reason: recorded[0].error.message,
       };
     },
-    { when: (_ctx, outcome) => failuresOf(outcome).length > 0 },
+    {
+      when: (_ctx, outcome) =>
+        failuresOf(outcome).length > 0 || SKIP_REASON.NO_PROVISION_FAILURE,
+    },
   );
 }
 
@@ -321,6 +546,40 @@ function createBookingLifecycle(adapters) {
     return booking;
   }
 
+  /**
+   * The moments of the notices of an amended booking: the
+   * stored ones, whatever the form says, and the change stamps anew - of
+   * the invoice when the amendment changes the period or the total price,
+   * of the payment link when it changes the total price. Changes the
+   * booking in place.
+   */
+  function keepNoticeMoments(current, booking) {
+    const changed = (fields) =>
+      fields.some((field) => !sameValue(current[field], booking[field]));
+    const now = clock();
+    const moments = {
+      invoiceRelevantChangedAt: changed(INVOICE_RELEVANT_FIELDS)
+        ? now
+        : current.invoiceRelevantChangedAt,
+      invoiceNoticeDismissedAt: current.invoiceNoticeDismissedAt,
+      priceChangedAt: changed(["priceEur"]) ? now : current.priceChangedAt,
+      paymentLinkSentAt: current.paymentLinkSentAt,
+      paymentLinkNoticeDismissedAt: current.paymentLinkNoticeDismissedAt,
+    };
+    for (const [field, value] of Object.entries(moments)) {
+      if (value == null) {
+        delete booking[field];
+      } else {
+        booking[field] = value;
+      }
+    }
+  }
+
+  /** Stamps `paymentLinkSentAt` on the bookings the link went to. */
+  async function stampLinkSent(tenantId, bookingIds) {
+    await store.stampPaymentLinkSent(tenantId, bookingIds, clock());
+  }
+
   async function loadTenant(tenantId) {
     const tenant = await store.getTenant(tenantId);
     if (!tenant) {
@@ -353,20 +612,22 @@ function createBookingLifecycle(adapters) {
    * @param {{ trigger: string }} options
    * @returns {Promise<Object>} The outcome
    */
-  async function admit(tenantId, bookingId, { trigger } = {}) {
+  async function admit(tenantId, bookingId, { trigger, actorId = null } = {}) {
     const transition = TRANSITION.ADMIT;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const booking = await load(tenantId, bookingId);
-    const status = nextState(booking.status, transition, booking);
-    const requested = () => status === STATUS.REQUESTED;
-    const paymentDue = () => status === STATUS.PAYMENT_DUE;
-    const confirmed = () => status === STATUS.CONFIRMED;
+    const status = guardedNextState(run, booking);
+    const requested = inState(booking, STATUS.REQUESTED);
+    const paymentDue = inState(booking, STATUS.PAYMENT_DUE);
+    const confirmed = inState(booking, STATUS.CONFIRMED);
     const files = [];
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
       step(PHASE.PROVISION, "access", "hold", () =>
         access.hold(tenantId, bookingId),
       ),
@@ -391,14 +652,14 @@ function createBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => confirmed() && isPriced(booking) },
+        { when: all(confirmed, priced(booking)) },
       ),
       step(
         PHASE.NOTIFY,
         "workflow",
         "emit",
         () => workflow.emit(tenantId, bookingId, WORKFLOW_EVENT.CREATE),
-        { when: () => trigger !== TRIGGER.WORKFLOW },
+        { when: notByWorkflow(trigger) },
       ),
       notice("BOOKING_REQUEST_CONFIRMATION", {}, { when: requested }),
       ...paymentRequestSteps(
@@ -410,21 +671,22 @@ function createBookingLifecycle(adapters) {
           paymentProvider: booking.paymentProvider,
           groupBookingId: null,
         },
-        () => paymentDue() && trigger !== TRIGGER.CUSTOMER,
+        all(paymentDue, notSelfBooking(trigger)),
+        () => stampLinkSent(tenantId, [bookingId]),
       ),
       notice(
         "BOOKING_CONFIRMATION",
         { attachments: files },
-        { when: () => confirmed() && isPriced(booking) },
+        { when: all(confirmed, priced(booking)) },
       ),
       notice(
         "FREE_BOOKING_CONFIRMATION",
         {},
-        { when: () => confirmed() && !isPriced(booking) },
+        { when: all(confirmed, free(booking)) },
       ),
       notice("INCOMING_BOOKING"),
       notice("SUPERVISOR_BOOKING_NOTIFICATION"),
-      notice("NEW_BOOKING", {}, { when: () => hasTicketPosition(booking) }),
+      notice("NEW_BOOKING", {}, { when: withTicket(booking) }),
       provisionFailureNotice(notice),
     ]);
   }
@@ -442,19 +704,25 @@ function createBookingLifecycle(adapters) {
    * @param {{ trigger: string }} options
    * @returns {Promise<Object>} The outcome
    */
-  async function confirm(tenantId, bookingId, { trigger } = {}) {
+  async function confirm(
+    tenantId,
+    bookingId,
+    { trigger, actorId = null } = {},
+  ) {
     const transition = TRANSITION.CONFIRM;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const booking = await load(tenantId, bookingId);
     const from = booking.status;
-    booking.status = nextState(from, transition, booking);
-    const confirmed = () => booking.status === STATUS.CONFIRMED;
-    const paymentDue = () => booking.status === STATUS.PAYMENT_DUE;
+    booking.status = guardedNextState(run, booking, from);
+    const confirmed = inState(booking, STATUS.CONFIRMED);
+    const paymentDue = inState(booking, STATUS.PAYMENT_DUE);
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: from };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: from, transition }),
       ),
@@ -470,7 +738,7 @@ function createBookingLifecycle(adapters) {
         "workflow",
         "emit",
         () => workflow.emit(tenantId, bookingId, WORKFLOW_EVENT.COMMIT),
-        { when: () => trigger !== TRIGGER.WORKFLOW },
+        { when: notByWorkflow(trigger) },
       ),
       notice("FREE_BOOKING_CONFIRMATION", {}, { when: confirmed }),
       ...paymentRequestSteps(
@@ -483,8 +751,9 @@ function createBookingLifecycle(adapters) {
           groupBookingId: null,
         },
         paymentDue,
+        () => stampLinkSent(tenantId, [bookingId]),
       ),
-      notice("NEW_BOOKING", {}, { when: () => hasTicketPosition(booking) }),
+      notice("NEW_BOOKING", {}, { when: withTicket(booking) }),
       provisionFailureNotice(notice),
     ]);
   }
@@ -500,14 +769,15 @@ function createBookingLifecycle(adapters) {
   async function pay(
     tenantId,
     bookingId,
-    { trigger, paymentMethod, timePaid } = {},
+    { trigger, actorId = null, paymentMethod, timePaid } = {},
   ) {
     const transition = TRANSITION.PAY;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const booking = await load(tenantId, bookingId);
     const from = booking.status;
-    booking.status = nextState(from, transition, booking);
+    booking.status = guardedNextState(run, booking, from);
     booking.timePaid =
       typeof timePaid === "number" && timePaid > 0 ? timePaid : clock();
     if (paymentMethod) {
@@ -518,7 +788,8 @@ function createBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: from };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: from, transition }),
       ),
@@ -539,17 +810,17 @@ function createBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => isPriced(booking) },
+        { when: priced(booking) },
       ),
       step(
         PHASE.NOTIFY,
         "workflow",
         "emit",
         () => workflow.emit(tenantId, bookingId, WORKFLOW_EVENT.PAY),
-        { when: () => trigger !== TRIGGER.WORKFLOW },
+        { when: notByWorkflow(trigger) },
       ),
       notice("BOOKING_CONFIRMATION", { attachments: files }),
-      notice("NEW_BOOKING", {}, { when: () => hasTicketPosition(booking) }),
+      notice("NEW_BOOKING", {}, { when: withTicket(booking) }),
       provisionFailureNotice(notice),
     ]);
   }
@@ -580,6 +851,7 @@ function createBookingLifecycle(adapters) {
     bookingId,
     {
       trigger,
+      actorId = null,
       reason = "",
       hookId = null,
       bankDetails = null,
@@ -591,13 +863,14 @@ function createBookingLifecycle(adapters) {
   ) {
     const transition = TRANSITION.CANCEL;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const [booking, tenant] = await Promise.all([
       load(tenantId, bookingId),
       loadTenant(tenantId),
     ]);
     const from = booking.status;
-    booking.status = nextState(from, transition, booking);
+    booking.status = guardedNextState(run, booking, from);
     booking.rejectionReason = reason;
     if (hookId) {
       booking.removeHook(hookId);
@@ -626,8 +899,12 @@ function createBookingLifecycle(adapters) {
     const files = [];
 
     const notice = noticeOf(tenantId, bookingId);
+    const isRejection = () => rejection || SKIP_REASON.CANCELLATION;
+    const isCancellation = () => !rejection || SKIP_REASON.REJECTION;
+    const wanted = () => withDocument || SKIP_REASON.WITHOUT_DOCUMENT;
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: from };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: from, transition }),
       ),
@@ -654,24 +931,24 @@ function createBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => withDocument && !rejection && isPriced(booking) },
+        { when: all(wanted, isCancellation, priced(booking)) },
       ),
       step(
         PHASE.NOTIFY,
         "workflow",
         "emit",
         () => workflow.emit(tenantId, bookingId, WORKFLOW_EVENT.REJECT),
-        { when: () => trigger !== TRIGGER.WORKFLOW },
+        { when: notByWorkflow(trigger) },
       ),
       notice(
         "BOOKING_REJECTION",
         { attachments: files, reason },
-        { when: () => rejection },
+        { when: isRejection },
       ),
       notice(
         "BOOKING_CANCEL",
         { attachments: files, reason },
-        { when: () => !rejection },
+        { when: isCancellation },
       ),
     ]);
   }
@@ -693,10 +970,11 @@ function createBookingLifecycle(adapters) {
   async function requestCancel(
     tenantId,
     bookingId,
-    { trigger, reason = "", bankDetails = null } = {},
+    { trigger, actorId = null, reason = "", bankDetails = null } = {},
   ) {
     const transition = TRANSITION.REQUEST_CANCEL;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const booking = await load(tenantId, bookingId);
     if (booking.cancellationPolicy?.userCancellable !== true) {
@@ -705,7 +983,7 @@ function createBookingLifecycle(adapters) {
       });
     }
     const status = booking.status;
-    nextState(status, transition, booking);
+    guardedNextState(run, booking, status);
 
     const payload = { reason };
     const sanitizedBankDetails = refundBankDetails(bankDetails, status);
@@ -729,7 +1007,8 @@ function createBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: status, transition }),
       ),
@@ -756,13 +1035,18 @@ function createBookingLifecycle(adapters) {
    * @param {{ trigger: string }} options
    * @returns {Promise<Object>} The outcome
    */
-  async function reinstate(tenantId, bookingId, { trigger } = {}) {
+  async function reinstate(
+    tenantId,
+    bookingId,
+    { trigger, actorId = null } = {},
+  ) {
     const transition = TRANSITION.REINSTATE;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const booking = await load(tenantId, bookingId);
     const from = booking.status;
-    booking.status = nextState(from, transition, booking);
+    booking.status = guardedNextState(run, booking, from);
     booking.rejectionReason = "";
     delete booking.cancellationRefund;
     // An open cancellation request from before the cancellation goes: its
@@ -770,13 +1054,15 @@ function createBookingLifecycle(adapters) {
     booking.hooks = booking.hooks.filter(
       (hook) => hook.type !== BOOKING_HOOK_TYPES.REJECT,
     );
-    const confirmed = () => booking.status === STATUS.CONFIRMED;
+    const confirmed = inState(booking, STATUS.CONFIRMED);
+    const unpaid = inState(booking, STATUS.REQUESTED, STATUS.PAYMENT_DUE);
 
     // A reinstatement tells the booker nothing; the failed grant is the
     // one notice it can send.
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: from };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, {
           expectStatus: from,
@@ -789,7 +1075,7 @@ function createBookingLifecycle(adapters) {
         "access",
         "hold",
         () => access.hold(tenantId, bookingId),
-        { when: () => !confirmed() },
+        { when: unpaid },
       ),
       step(
         PHASE.PROVISION,
@@ -803,15 +1089,45 @@ function createBookingLifecycle(adapters) {
   }
 
   /**
+   * „Geänderten Link versenden“: the payment link of a
+   * booking awaiting payment goes to the booker again, for the amount the
+   * booking has now - the provider is asked for this booking alone, the
+   * notice is the approval's `PAYMENT_LINK_AFTER_APPROVAL`. Then
+   * `paymentLinkSentAt` is stamped. No state changes, no document, no
+   * workflow event. A mail that fails is the error of the call, nothing
+   * stamped; a stamp that fails after the mail is logged, the call
+   * succeeds.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `booking_not_found`
+   * @throws {ConflictError} `not_payment_due` for a booking not awaiting
+   *   payment; `no_payment_link` where its provider is none or `invoice`,
+   *   or the tenant's provider answers no link; `payment_link_not_sent`
+   *   where the notice has nobody to go to
+   */
+  async function sendPaymentLink(tenantId, bookingId) {
+    const booking = await load(tenantId, bookingId);
+    await sendLinkAgain(payment, mail, {
+      tenantId,
+      bookings: [booking],
+      groupBookingId: null,
+      refs: { bookingId },
+    });
+    await stampLinkSentQuietly(() => stampLinkSent(tenantId, [bookingId]));
+  }
+
+  /**
    * The amendment (spec part 1, section 6; part 2, section 8, `amend`;
    * glossary "Änderung"): the content of a booking changes, its state
    * does not. The new booking carries the state the caller knows the
    * booking to be in, and is written on the condition that the stored one
    * still is (spec part 2, section 5): a booking that moved in between - a
    * payment webhook, say - is the guard's `ConflictError`, and the plan
-   * the caller made no longer applies. The refund audit and the hooks - an
-   * open cancellation request (glossary "Stornoanfrage") - are the stored
-   * booking's, whatever the form says; they belong to the lifecycle. Then the
+   * the caller made no longer applies. The refund audit, the hooks - an
+   * open cancellation request (glossary "Stornoanfrage") - and the customer
+   * uploads are the stored booking's, whatever the form says; they belong to the lifecycle. Then the
    * access follows the content: moved along at `confirmed`, the
    * compartments held anew at `requested | payment_due` (`holdForBooking`
    * never holds one twice and drops the held ones beyond what is booked
@@ -828,26 +1144,37 @@ function createBookingLifecycle(adapters) {
    * @param {{ trigger: string }} options
    * @returns {Promise<Object>} The outcome
    */
-  async function amend(tenantId, booking, { trigger } = {}) {
+  async function amend(tenantId, booking, { trigger, actorId = null } = {}) {
     const transition = TRANSITION.AMEND;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const current = await load(tenantId, booking.id);
     const from = booking.status;
-    booking.status = nextState(from, transition, booking);
+    booking.status = guardedNextState(run, booking, from);
     if (current.cancellationRefund) {
       booking.cancellationRefund = current.cancellationRefund;
     } else {
       delete booking.cancellationRefund;
     }
     booking.hooks = current.hooks || [];
+    // The customer uploads are the customer's and their service's, never
+    // the form's.
+    booking.customerUploads = current.customerUploads || [];
+    booking.customerUploadRequests = current.customerUploadRequests || [];
+    // What the job of customer uploads remembers is the job's.
+    booking.customerUploadNotices = current.customerUploadNotices || [];
+    booking.customerUploadEndedAt = current.customerUploadEndedAt ?? null;
+    // The moments of the notices are the lifecycle's too: the change
+    // stamps move when the edit changes what invoice or payment link
+    // state, the rest is the routes'.
+    keepNoticeMoments(current, booking);
     const bookingId = booking.id;
-    const confirmed = () => booking.status === STATUS.CONFIRMED;
-    const unpaid = () =>
-      booking.status === STATUS.REQUESTED ||
-      booking.status === STATUS.PAYMENT_DUE;
+    const confirmed = inState(booking, STATUS.CONFIRMED);
+    const unpaid = inState(booking, STATUS.REQUESTED, STATUS.PAYMENT_DUE);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: from };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: from, transition }),
       ),
@@ -899,10 +1226,11 @@ function createBookingLifecycle(adapters) {
   async function acceptWithdrawal(
     tenantId,
     bookingId,
-    { trigger, cancelledByUserId = null } = {},
+    { trigger, actorId = null, cancelledByUserId = null } = {},
   ) {
     const transition = TRANSITION.ACCEPT_WITHDRAWAL;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const [booking, tenant] = await Promise.all([
       load(tenantId, bookingId),
@@ -917,6 +1245,7 @@ function createBookingLifecycle(adapters) {
     // An open withdrawal request hands its bank details on to the receipt
     // and goes; without one the acceptance runs as before.
     const bankDetails = requestBankDetailsOf([booking]);
+    booking.status = guardedNextState(run, booking, from);
     const refund = withdrawnRefundOf(booking, {
       tenant,
       from,
@@ -928,7 +1257,8 @@ function createBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: from };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: from, transition }),
       ),
@@ -954,14 +1284,14 @@ function createBookingLifecycle(adapters) {
           files.push(issued.file);
           return issued;
         },
-        { when: () => isPriced(booking) },
+        { when: priced(booking) },
       ),
       step(
         PHASE.NOTIFY,
         "workflow",
         "emit",
         () => workflow.emit(tenantId, bookingId, WORKFLOW_EVENT.REJECT),
-        { when: () => trigger !== TRIGGER.WORKFLOW },
+        { when: notByWorkflow(trigger) },
       ),
       notice("BOOKING_WITHDRAWAL", { attachments: files }),
     ]);
@@ -991,10 +1321,18 @@ function createBookingLifecycle(adapters) {
   async function requestWithdrawal(
     tenantId,
     bookingId,
-    { trigger, refundMethod, bankDetails, consent, message } = {},
+    {
+      trigger,
+      actorId = null,
+      refundMethod,
+      bankDetails,
+      consent,
+      message,
+    } = {},
   ) {
     const transition = WITHDRAWAL_REQUEST_TRANSITION.REQUEST;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
 
     const [booking, tenant] = await Promise.all([
       load(tenantId, bookingId),
@@ -1016,7 +1354,8 @@ function createBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: status, transition }),
       ),
@@ -1041,10 +1380,11 @@ function createBookingLifecycle(adapters) {
   async function rejectWithdrawal(
     tenantId,
     bookingId,
-    { trigger, reason = "" } = {},
+    { trigger, actorId = null, reason = "" } = {},
   ) {
     const transition = WITHDRAWAL_REQUEST_TRANSITION.REJECT;
     assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
     const trimmed = requiredReasonOf(reason);
 
     const booking = await load(tenantId, bookingId);
@@ -1057,7 +1397,8 @@ function createBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, bookingId);
 
-    return runPipeline({ transition, tenantId, bookingId, booking, store }, [
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
         store.save(booking, { expectStatus: status, transition }),
       ),
@@ -1076,6 +1417,7 @@ function createBookingLifecycle(adapters) {
     acceptWithdrawal,
     requestWithdrawal,
     rejectWithdrawal,
+    sendPaymentLink,
   };
 }
 
@@ -1088,10 +1430,17 @@ module.exports = {
   // The building blocks the group lifecycle shares (spec part 1, section 7).
   WORKFLOW_EVENT,
   REFUND_ORIGIN,
+  SKIP_REASON,
   assertTrigger,
+  guardedNextState,
+  inState,
+  notByWorkflow,
+  notSelfBooking,
   isPriced,
   hasTicketPosition,
   paymentRequestSteps,
+  sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
   WITHDRAWAL_REQUEST_TRANSITION,
   isPaidBooking,

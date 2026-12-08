@@ -2,6 +2,11 @@ const { Double } = require("mongodb");
 const { Schema } = require("mongoose");
 const { mediaReferenceSchema } = require("./mediaSchema");
 const {
+  customerUploadReferenceSchema,
+  customerUploadRequestSchema,
+  customerUploadNoticeSchema,
+} = require("./customerUploadReferenceSchema");
+const {
   STATUSES,
   CANCELLED_FROM_STATUSES,
   WITHDRAWN_FROM_STATUSES,
@@ -215,6 +220,33 @@ const bookingSchemaDefinition = {
     default: { userCancellable: true, contactHint: "" },
   },
   cancellationRefund: { type: cancellationRefundSchema, default: undefined },
+  // The customer uploads handed in for the upload fields of the booked
+  // offers. Written by the customer upload service
+  // alone; the state of each field is derived, never stored.
+  customerUploads: { type: [customerUploadReferenceSchema], default: [] },
+  // „Erneut anfordern“ of checked upload fields.
+  customerUploadRequests: { type: [customerUploadRequestSchema], default: [] },
+  // What the job of customer uploads sent for the booking, so a second run
+  // sends nothing twice.
+  customerUploadNotices: { type: [customerUploadNoticeSchema], default: [] },
+  // When the job first found the booking cancelled, withdrawn or rejected:
+  // its end for the deletion deadline of its customer uploads. Taken off
+  // again when the booking is live once more.
+  customerUploadEndedAt: { type: Double, default: null },
+  // When an admin edit last changed `timeBegin`, `timeEnd` or `priceEur`,
+  // and when an admin last answered „Keine neue Rechnung“ to the notice
+  // that the invoice no longer fits. Written by the
+  // amendment and the dismiss routes alone, never by a form. No default:
+  // a booking never edited or never dismissed has none.
+  invoiceRelevantChangedAt: { type: Double },
+  invoiceNoticeDismissedAt: { type: Double },
+  // The same for the payment link of a booking awaiting payment: when an
+  // admin edit last changed `priceEur`, when the payment link last went to
+  // the booker (the approval's notice or „Geänderten Link versenden“), and
+  // when an admin last answered „Nicht versenden“.
+  priceChangedAt: { type: Double },
+  paymentLinkSentAt: { type: Double },
+  paymentLinkNoticeDismissedAt: { type: Double },
 };
 
 module.exports = {

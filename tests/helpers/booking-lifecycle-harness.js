@@ -71,6 +71,9 @@ const WorkflowManager = require("../../src/commons/data-managers/workflow-manage
 const OpeningHoursManager = require("../../src/commons/utilities/opening-hours-manager");
 const PaymentUtils = require("../../src/commons/utilities/payment-utils");
 const InstanceManager = require("../../src/commons/data-managers/instance-manager");
+const {
+  normalizeInstanceCustomerUploads,
+} = require("../../src/commons/services/customer-upload/customer-upload-rules");
 const InstanceModel = require("../../src/commons/data-managers/models/instanceModel");
 const { RoleManager } = require("../../src/commons/data-managers/role-manager");
 const CouponService = require("../../src/commons/services/coupon-service");
@@ -433,12 +436,16 @@ function membershipsOf(userId) {
     : [membershipOf(userId, TENANT)];
 }
 
-/** The stored instance: the admin owns it, nobody else may open a tenant. */
+/**
+ * The stored instance: the admin owns it, nobody else may open a tenant,
+ * customer uploads are cleared for the tenants.
+ */
 function instanceRecord(overrides = {}) {
   return {
     id: "instance",
     ownerUserIds: [ADMIN],
     allowAllUsersToCreateTenant: false,
+    customerUploads: { enabled: true },
     allowedUsersToCreateTenant: [],
     mailEnabled: true,
     applications: [],
@@ -655,6 +662,40 @@ async function installHarness({
       doc.cancellationRefund = refund;
       return entityFor(doc, scope);
     });
+  // The atomic write of the dismissed invoice notice, a `$set` per member.
+  sinon
+    .stub(BookingManager, "setInvoiceNoticeDismissedAt")
+    .callsFake(async (tenantId, ids, dismissedAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.invoiceNoticeDismissedAt = dismissedAt;
+          record("store.dismissInvoiceNotice", label(id));
+        }
+      }
+    });
+  // The stamp of a payment link sent, unrecorded: the mail row says it.
+  sinon
+    .stub(BookingManager, "setPaymentLinkSentAt")
+    .callsFake(async (tenantId, ids, sentAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.paymentLinkSentAt = sentAt;
+        }
+      }
+    });
+  sinon
+    .stub(BookingManager, "setPaymentLinkNoticeDismissedAt")
+    .callsFake(async (tenantId, ids, dismissedAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.paymentLinkNoticeDismissedAt = dismissedAt;
+          record("store.dismissPaymentLinkNotice", label(id));
+        }
+      }
+    });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {
     store.set(document.id, clone(document));
     record("store.restore", `${label(document.id)} ${stateOf(document)}`);
@@ -842,6 +883,13 @@ async function installHarness({
   sinon
     .stub(InstanceManager, "getInstance")
     .callsFake(async () => instanceOf(storedInstance));
+  // The settings of customer uploads as the manager reads them, past its
+  // cache: the stored ones over the defaults.
+  sinon
+    .stub(InstanceManager, "getCustomerUploads")
+    .callsFake(async () =>
+      normalizeInstanceCustomerUploads(storedInstance.customerUploads),
+    );
   // `InstanceManager.getPortalConfig` reads the stored record itself, lean:
   // as stored, without the schema's defaults (an absent Portal-URL falls
   // back to the legacy `catalogUrl`, an emptied one does not). Every other
@@ -1074,7 +1122,7 @@ async function installHarness({
         tenantId: this.tenantId,
         paymentMethod: "CREDIT_CARD",
       });
-      return true;
+      return { result: "ok", providerStatus: "paid" };
     }
   }
   sinon

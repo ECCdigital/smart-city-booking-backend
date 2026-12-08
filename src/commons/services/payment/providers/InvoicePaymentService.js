@@ -3,13 +3,11 @@ const BookingManager = require("../../../data-managers/booking-manager");
 const TenantManager = require("../../../data-managers/tenant-manager");
 const issuance = require("../../documents/document-issuance");
 const mailService = require("../../../mail-service");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
+const { PAYMENT_RESULT } = require("../payment-log");
 const { DOMAIN } = require("../../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "invoice-payment-service",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("invoice-payment-service");
 
 /**
  * Payment by invoice. The payment request (glossary "Zahlungsaufforderung")
@@ -99,9 +97,10 @@ class InvoicePaymentService extends PaymentService {
    * notification to process.
    */
   async paymentNotification() {
-    logger.debug(
-      `${this.tenantId} -- paymentNotification is a no-op for invoice payments`,
-    );
+    return {
+      result: PAYMENT_RESULT.SKIPPED,
+      reason: "no_provider_notification",
+    };
   }
 
   /** The group of an aggregated payment, looked up where it was not named. */

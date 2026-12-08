@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const BaseCheckoutProvider = require("./base-checkout-provider");
 
-const logger = bunyan.createLogger({
-  name: "pareva-checkout-provider.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("pareva-checkout-provider");
 
 const PROVIDER_ID = "pareva";
 

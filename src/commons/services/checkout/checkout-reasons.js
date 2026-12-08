@@ -12,6 +12,11 @@ const CHECKOUT_REASONS = {
   PERMISSION_DENIED: "checkout.permission_denied",
   BAD_REQUEST: "checkout.bad_request",
   CUSTOM_FIELDS_INVALID: "checkout.custom_fields_invalid",
+  // The customer uploads of the checkout: a
+  // required upload field without a file, and a file refused, whose own
+  // code (`customer_upload_*`) and field stand in `params`.
+  CUSTOMER_UPLOAD_REQUIRED: "checkout.customer_upload_required",
+  CUSTOMER_UPLOAD_REFUSED: "checkout.customer_upload_refused",
   // An address of `mail` on the blacklist; the
   // answer carries the instance's `mailAddress` to write to with questions.
   ADDRESS_BLACKLISTED: "checkout.address_blacklisted",
@@ -38,6 +43,8 @@ const CHECKOUT_REASONS = {
   TIME_REQUIRED: "checkout.time_required",
   MAX_BOOKING_DATE_EXCEEDED: "checkout.max_booking_date_exceeded",
   TIME_IN_PAST: "checkout.time_in_past",
+  // A begin within the bookable's preparation lead time (`Vorlauf`).
+  INSUFFICIENT_LEAD_TIME: "checkout.insufficient_lead_time",
 
   // event
   EVENT_IN_PAST: "checkout.event_in_past",
@@ -45,6 +52,8 @@ const CHECKOUT_REASONS = {
   EVENT_NOT_FOUND: "checkout.event_not_found",
 
   // pricing / amount
+  // A manual price of the administration that is no number of 0 or more.
+  INVALID_MANUAL_PRICE: "checkout.invalid_manual_price",
   NO_PRICE_CATEGORY: "checkout.no_price_category",
   MAX_AMOUNT_EXCEEDED: "checkout.max_amount_exceeded",
   MAX_AMOUNT_PER_BOOKING_EXCEEDED: "checkout.max_amount_per_booking_exceeded",
@@ -54,6 +63,14 @@ const CHECKOUT_REASONS = {
   INVALID_BOOKABLE_ITEMS: "checkout.invalid_bookable_items",
   GROUP_BOOKING_DISABLED: "checkout.group_booking_disabled",
   GROUP_BOOKING_ROLE_REQUIRED: "checkout.group_booking_role_required",
+
+  // payment and state
+  // Paying by invoice without the invoice permission.
+  INVOICE_PAYMENT_NOT_PERMITTED: "checkout.invoice_payment_not_permitted",
+  // A manual booking in a state it cannot be born in, or `confirmed` with
+  // a price and no payment named.
+  INVALID_STATUS: "checkout.invalid_status",
+  MISSING_PAYMENT_DETAILS: "checkout.missing_payment_details",
 
   // payment (triggered as part of v2 checkout)
   LOCKER_UNAVAILABLE: "checkout.locker_unavailable",
@@ -81,9 +98,29 @@ const REASON_BY_CHECK_TYPE = {
   [CHECK_TYPES.EVENT_SEATS]: CHECKOUT_REASONS.EVENT_FULL,
   [CHECK_TYPES.MAX_BOOKING_DATE]: CHECKOUT_REASONS.MAX_BOOKING_DATE_EXCEEDED,
   [CHECK_TYPES.TIME_IN_PAST]: CHECKOUT_REASONS.TIME_IN_PAST,
+  [CHECK_TYPES.INSUFFICIENT_LEAD_TIME]: CHECKOUT_REASONS.INSUFFICIENT_LEAD_TIME,
   [CHECK_TYPES.TIME_RELATION]: CHECKOUT_REASONS.TIME_REQUIRED,
   [CHECK_TYPES.PRICE_CATEGORY]: CHECKOUT_REASONS.NO_PRICE_CATEGORY,
   [CHECK_TYPES.MAX_AMOUNT]: CHECKOUT_REASONS.MAX_AMOUNT_EXCEEDED,
 };
 
-module.exports = { CHECKOUT_REASONS, REASON_BY_CHECK_TYPE };
+/**
+ * The reason of a refusal the checkout raises as a plain `BaseError`, by
+ * its `code`: the API answers these codes where it always did (the
+ * administration's manual booking, the legacy checkout), and the v2
+ * checkout and the log name them with the prefix of the checkout.
+ */
+const REASON_BY_ERROR_CODE = {
+  invoice_payment_not_permitted: CHECKOUT_REASONS.INVOICE_PAYMENT_NOT_PERMITTED,
+  invalid_manual_price: CHECKOUT_REASONS.INVALID_MANUAL_PRICE,
+  invalid_status: CHECKOUT_REASONS.INVALID_STATUS,
+  missing_payment_details: CHECKOUT_REASONS.MISSING_PAYMENT_DETAILS,
+  missing_booking_attempts: CHECKOUT_REASONS.BOOKING_ATTEMPTS_MISSING,
+  compartments_unavailable: CHECKOUT_REASONS.COMPARTMENTS_UNAVAILABLE,
+};
+
+module.exports = {
+  CHECKOUT_REASONS,
+  REASON_BY_CHECK_TYPE,
+  REASON_BY_ERROR_CODE,
+};

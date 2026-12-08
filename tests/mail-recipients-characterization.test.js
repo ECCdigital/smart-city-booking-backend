@@ -18,7 +18,8 @@ const sinon = require("sinon");
 const MailerService = require("../src/commons/mail-service/mail-service");
 const mail = require("../src/commons/services/booking-lifecycle/adapters/mail");
 const {
-  SKIPPED,
+  isSkipped,
+  skipReasonOf,
 } = require("../src/commons/services/booking-lifecycle/pipeline");
 const { BadRequestError } = require("../src/errors/BaseError");
 const {
@@ -182,7 +183,7 @@ describe("mail recipients today: who gets which notice", function () {
 
       const answer = await mail.send("INCOMING_BOOKING", single("B-1"));
 
-      expect(answer).to.not.equal(SKIPPED);
+      expect(isSkipped(answer)).to.equal(false);
       expect(recipients()).to.deep.equal([TENANT_MAIL]);
     });
 
@@ -191,7 +192,7 @@ describe("mail recipients today: who gets which notice", function () {
 
       const answer = await mail.send("INCOMING_BOOKING", single("B-1"));
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
     });
   });
@@ -244,7 +245,7 @@ describe("mail recipients today: who gets which notice", function () {
         single("B-1"),
       );
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
     });
 
@@ -256,7 +257,7 @@ describe("mail recipients today: who gets which notice", function () {
         single("B-1"),
       );
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
     });
 
@@ -268,7 +269,7 @@ describe("mail recipients today: who gets which notice", function () {
         single("B-1"),
       );
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
     });
   });
@@ -300,7 +301,7 @@ describe("mail recipients today: who gets which notice", function () {
 
       const answer = await mail.send("NEW_BOOKING", single("T-1"));
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
     });
 
@@ -313,7 +314,7 @@ describe("mail recipients today: who gets which notice", function () {
 
       const answer = await mail.send("NEW_BOOKING", single("T-1"));
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
     });
   });
@@ -339,12 +340,12 @@ describe("mail recipients today: who gets which notice", function () {
   });
 
   describe("the exits of the transport", function () {
-    it("sends nothing where the instance has mail disabled; the mail adapter answers skipped, so the effect row shows it (spec 5.4)", async function () {
+    it("sends nothing where the instance has mail disabled; the mail adapter answers skipped with mail_disabled, so the effect row shows it (spec 5.4)", async function () {
       given({ instance: instance({ mailEnabled: false }) });
 
       const answer = await mail.send("BOOKING_CONFIRMATION", single("B-1"));
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("mail_disabled");
       expect(sent).to.have.length(0);
     });
 
