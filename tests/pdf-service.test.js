@@ -673,7 +673,7 @@ describe("PdfService.generatePreview", () => {
       const result = await PdfService.generatePreview("tenant-1", type, null);
       const html = result.buffer.toString();
       const content =
-        type === "cancellation"
+        type === "cancellation" || type === "withdrawal"
           ? "Ursprünglicher Rechnungsbetrag"
           : "Position 30";
       assert.ok(html.includes(content), `${type} preview has its table`);

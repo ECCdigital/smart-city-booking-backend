@@ -1,0 +1,22 @@
+<p>
+  Ihren Widerruf der nachfolgenden Buchung haben wir am {{currentDate}}
+  erhalten. Wir prüfen ihn und melden uns bei Ihnen. Bis zur Entscheidung
+  bleibt Ihre Buchung gültig.
+</p>
+
+{{#if refundOriginal}}
+  <p>
+    <strong>Rückzahlung</strong>: auf dem ursprünglichen Zahlungsweg.
+  </p>
+{{/if}}
+{{#if refundTransfer}}
+  <p>
+    <strong>Rückzahlung</strong>: per Überweisung auf das Konto mit der IBAN
+    {{ibanMasked}}.
+  </p>
+{{/if}}
+
+<p>
+  Bitte bewahren Sie diese E-Mail als Nachweis über den Eingang Ihres
+  Widerrufs auf.
+</p>

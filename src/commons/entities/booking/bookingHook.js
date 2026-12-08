@@ -5,6 +5,9 @@ const { maskBankDetails } = require("../../utilities/bank-details");
 
 const BOOKING_HOOK_TYPES = Object.freeze({
   REJECT: "REJECT",
+  // The withdrawal request of the storefront's form:
+  // the refund chosen and the bank details, encrypted, until the staff decide.
+  WITHDRAWAL_REQUEST: "WITHDRAWAL_REQUEST",
 });
 
 class BookingHook {
@@ -30,7 +33,7 @@ class BookingHook {
 
   /**
    * The hook as the API answers it: the bank details of a cancellation
-   * request only masked (ECCdigital/tickets#16). Mongoose stores the
+   * or withdrawal request only masked. Mongoose stores the
    * hook's own fields and never calls this.
    */
   toJSON() {

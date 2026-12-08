@@ -12,6 +12,7 @@ const { COUPON_TYPE } = require("../entities/coupon/coupon");
 const { buildSampleData } = require("./pdf-sample-data");
 const {
   buildCancellationSettlement,
+  buildWithdrawalSettlement,
   retainedLabelOf,
 } = require("./cancellation-settlement");
 const { resolveBookingLayout } = require("./pdf-booking-layout");
@@ -687,9 +688,10 @@ class PdfService {
   /**
    * The withdrawal receipt (glossary "Widerrufbeleg"): the confirmation of a
    * private customer's withdrawal the staff accepted. A withdrawal costs
-   * nothing, so the positions are credited in full - refunded where the
+   * nothing, so the original invoice is reversed in full - refunded where the
    * booking was paid, the invoiced amount lapsing otherwise - with no fee
-   * and no tier calculation. Rendered from the tenant's withdrawal template
+   * and no tier calculation. Its table is settled like the cancellation
+   * receipt's (`buildWithdrawalSettlement`). Rendered from the tenant's withdrawal template
    * where it has one, the default otherwise; its cancellation template does
    * not apply.
    *
@@ -698,7 +700,7 @@ class PdfService {
    * @param {string} withdrawalNumber The full document number
    * @param {string|null} originalInvoiceNumber The invoice or receipt the
    *   withdrawal annuls, `null` where the booking had none
-   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculation?: Object }} [options]
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculation?: Object, bankDetails?: Object }} [options]
    * @returns {Promise<{ buffer: Buffer, name: string }>}
    */
   static async generateWithdrawalReceipt(
@@ -712,6 +714,7 @@ class PdfService {
       alreadyPaid = false,
       originalInvoiceDate,
       refundCalculation,
+      bankDetails,
     } = options;
 
     const [tenant, booking, allBookables] = await Promise.all([
@@ -742,11 +745,13 @@ class PdfService {
       { includePayment: false },
     );
 
-    const mainContent = PdfService._renderBookingItemsTable(tenant, {
-      tableClass: "booked-items",
-      items,
-      coupon,
-      totals,
+    const settlement = buildWithdrawalSettlement({
+      originalBruttoEur: booking.priceEur,
+      originalVatEur: booking.vatIncludedEur,
+      alreadyPaid,
+    });
+    const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
+      settlement,
       booking: bookingContext,
     });
 
@@ -760,6 +765,9 @@ class PdfService {
         : formatters.formatDate(new Date(booking.timeCreated)),
       withdrawalDate: formatters.formatDateTime(withdrawnAt),
       alreadyPaid,
+      // The account of the customer's withdrawal request.
+      customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
+      originalAmount: formatters.formatCurrency(booking.priceEur),
       refundAmount: formatters.formatCurrency(amountEur),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
@@ -769,6 +777,95 @@ class PdfService {
       items,
       coupon,
       totals,
+      settlement,
+    };
+
+    const template = PdfService._loadTemplate(
+      tenant.withdrawalTemplate,
+      DEFAULT_TEMPLATES.withdrawal,
+    );
+
+    return await PdfService.convertToPdf(
+      template(data),
+      `Widerrufbeleg-${withdrawalNumber}.pdf`,
+    );
+  }
+
+  /**
+   * The withdrawal receipt of several dates of a series accepted together:
+   * one document over them all, as the aggregated cancellation receipt,
+   * on the withdrawal template - the full amount annulled, refunded where
+   * it was paid.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds The dates withdrawn
+   * @param {string} withdrawalNumber The full document number
+   * @param {string|null} originalInvoiceNumber
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculations?: Object[], bankDetails?: Object, groupBookingId: string }} [options]
+   * @returns {Promise<{ buffer: Buffer, name: string }>}
+   */
+  static async generateAggregatedWithdrawalReceipt(
+    tenantId,
+    bookingIds,
+    withdrawalNumber,
+    originalInvoiceNumber,
+    options = {},
+  ) {
+    const {
+      alreadyPaid = false,
+      originalInvoiceDate,
+      refundCalculations = [],
+      bankDetails,
+      groupBookingId,
+    } = options;
+
+    const [tenant, bookings] = await Promise.all([
+      TenantManager.getTenant(tenantId, DOMAIN),
+      BookingManager.getBookings(tenantId, bookingIds, DOMAIN),
+    ]);
+
+    const sum = (values) =>
+      values.reduce((total, value) => total + Math.round(value * 100), 0) / 100;
+    const originalBruttoEur = sum(
+      bookings.map((booking) => booking.priceEur || 0),
+    );
+    const amountEur = refundCalculations.length
+      ? sum(
+          refundCalculations.map((calculation) => calculation.refundAmountEur),
+        )
+      : originalBruttoEur;
+    const withdrawnAt = refundCalculations[0]?.cancelledAt ?? Date.now();
+
+    const settlement = buildWithdrawalSettlement({
+      originalBruttoEur,
+      originalVatEur: sum(
+        bookings.map((booking) => booking.vatIncludedEur || 0),
+      ),
+      alreadyPaid,
+    });
+    const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
+      settlement,
+    });
+
+    const data = {
+      title: "Sammel-Widerrufbeleg",
+      withdrawalNumber,
+      hasOriginalDocument: Boolean(originalInvoiceNumber),
+      originalInvoiceNumber,
+      originalInvoiceDate: originalInvoiceDate
+        ? formatters.formatDate(originalInvoiceDate)
+        : formatters.formatDate(new Date(bookings[0].timeCreated)),
+      withdrawalDate: formatters.formatDateTime(withdrawnAt),
+      alreadyPaid,
+      customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
+      originalAmount: formatters.formatCurrency(originalBruttoEur),
+      refundAmount: formatters.formatCurrency(amountEur),
+      invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
+      mainContent,
+      location: tenant.location,
+      totalAmount: formatters.formatNegativeCurrency(amountEur),
+      bookingId: groupBookingId,
+      settlement,
     };
 
     const template = PdfService._loadTemplate(

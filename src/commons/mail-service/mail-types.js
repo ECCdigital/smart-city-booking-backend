@@ -52,13 +52,37 @@ const {
 } = require("../services/payment/cancellation-refund-service");
 
 const { SupervisionMailType } = require("./supervision-mail-types");
-const { adminTenantMembersUrl } = require("./mail-links");
+const {
+  adminBookingUrl,
+  adminGroupBookingUrl,
+  adminTenantMembersUrl,
+} = require("./mail-links");
 const Formatters = require("../utilities/formatters");
 const { STATUS } = require("../services/booking-lifecycle/booking-state");
+const { REFUND_METHOD } = require("../services/booking/withdrawal-request");
 
 /** Whether the bookings still wait for the tenant's decision. */
 function isRequest(bookings) {
   return bookings.some((booking) => booking.status === STATUS.REQUESTED);
+}
+
+/**
+ * The refund a withdrawal request names, for the mails of the request
+ *: the way it was paid, or the transfer to the
+ * IBAN given, of which only the masked form travels.
+ */
+function withdrawalRefundData({
+  refundMethod = null,
+  ibanMasked = "",
+  message = "",
+} = {}) {
+  return {
+    refundOriginal: refundMethod === REFUND_METHOD.ORIGINAL,
+    refundTransfer: refundMethod === REFUND_METHOD.BANK,
+    ibanMasked,
+    // The customer's optional message to the tenant.
+    withdrawalMessage: message,
+  };
 }
 
 /** A storefront route with the hook's token and the address it is for. */
@@ -149,13 +173,80 @@ const MailType = Object.freeze({
     sendBCC: true,
     addRejectionLink: false,
     // `refundDue`: the booking was paid, the amount goes back in full.
-    templateData: (ctx, { bookings }) => ({
-      ...CancellationRefundService.toMailTemplateData(
+    // Dates of a series accepted together add up their amounts.
+    templateData: (ctx, { bookings }) => {
+      const sum = (field) =>
+        bookings.reduce(
+          (total, booking) =>
+            total +
+            Math.round(
+              (Number(booking.cancellationRefund?.[field]) || 0) * 100,
+            ),
+          0,
+        ) / 100;
+      const data = CancellationRefundService.toMailTemplateData(
         bookings[0].cancellationRefund,
-      ),
-      refundDue:
-        bookings[0].cancellationRefund?.refundState === REFUND_STATE.OPEN,
+      );
+      return {
+        ...data,
+        ...(bookings.length > 1
+          ? {
+              originalAmountEur: sum("originalAmountEur"),
+              refundAmountEur: sum("refundAmountEur"),
+            }
+          : {}),
+        refundDue:
+          bookings[0].cancellationRefund?.refundState === REFUND_STATE.OPEN,
+      };
+    },
+  },
+
+  // The three notices of a withdrawal request,
+  // fixed texts the tenant cannot override: the customer's confirmation of
+  // receipt, the tenant's notice with the link to the booking or group in
+  // the Admin UI, and the rejection with its reason. The acceptance sends
+  // BOOKING_WITHDRAWAL as before.
+  WITHDRAWAL_REQUEST_RECEIVED: {
+    family: "booking",
+    templateName: "withdrawal-request-received",
+    audience: "booker",
+    subject: (ctx) =>
+      `Eingangsbestätigung: Ihr Widerruf der Buchung im ${ctx.tenant.name}`,
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: false,
+    templateData: (specific) => withdrawalRefundData(specific),
+  },
+
+  WITHDRAWAL_REQUEST_NOTICE: {
+    family: "booking",
+    templateName: "withdrawal-request-notice",
+    audience: "tenant",
+    subject: () => "Ein Widerruf einer Buchung ist eingegangen",
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: false,
+    // No gate: the withdrawal has a deadline, the tenant must decide.
+    // `groupId` names the group of a group's request; the context's own
+    // `groupBookingId` does not reach here.
+    templateData: (specific, loaded) => ({
+      ...withdrawalRefundData(specific),
+      adminUrl: specific.groupId
+        ? adminGroupBookingUrl(specific.groupId)
+        : adminBookingUrl(loaded.bookings[0].id),
     }),
+  },
+
+  WITHDRAWAL_REQUEST_REJECTED: {
+    family: "booking",
+    templateName: "withdrawal-request-rejected",
+    audience: "booker",
+    subject: (ctx) =>
+      `Ihr Widerruf der Buchung im ${ctx.tenant.name} wurde abgelehnt`,
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: false,
+    templateData: ({ reason = "" }) => ({ withdrawalRejectionReason: reason }),
   },
 
   BOOKING_REQUEST_CONFIRMATION: {
