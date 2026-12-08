@@ -76,6 +76,32 @@ const {
   NotFoundError,
 } = require("../../../errors/BaseError");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
+const { decryptBankDetails } = require("../../utilities/bank-details");
+
+/**
+ * The refund a member's open withdrawal request asks for, in a form two
+ * requests compare by: the way and, for a transfer, the account. `null`
+ * where the request asks for no refund (an unpaid date).
+ */
+function refundInstructionOf(booking) {
+  const payload = openWithdrawalRequestOf(booking)?.payload;
+  if (!payload?.refundMethod) return null;
+  const bank = payload.bankDetails
+    ? decryptBankDetails(payload.bankDetails)
+    : {};
+  const plain = (value) =>
+    String(value ?? "")
+      .replace(/\s+/g, "")
+      .toUpperCase();
+  return JSON.stringify([
+    payload.refundMethod,
+    plain(bank.iban),
+    plain(bank.bic),
+    String(bank.accountHolder ?? "")
+      .trim()
+      .toLowerCase(),
+  ]);
+}
 
 /** Whether the group as a whole has a price. */
 function isPricedGroup(bookings) {
@@ -850,8 +876,10 @@ function createGroupBookingLifecycle(adapters) {
    * untouched. One withdrawal receipt for them all, aggregated over the
    * group where there are several, and one mail. They must share one
    * state, so that the receipt reads one way (`ConflictError
-   * invalid_transition`; accept them one by one then); none open:
-   * `NotFoundError withdrawal_request_not_found`.
+   * invalid_transition`; accept them one by one then), and ask for the
+   * same refund - way and account - so that it goes where each asked
+   * (`ConflictError withdrawal_requests_differ`; accept them one by one
+   * then); none open: `NotFoundError withdrawal_request_not_found`.
    *
    * @param {string} tenantId
    * @param {string} groupBookingId
@@ -883,6 +911,15 @@ function createGroupBookingLifecycle(adapters) {
     if (business) {
       throw new ForbiddenError("booking_withdrawal_not_private", {
         bookingId: business.id,
+      });
+    }
+    const instructions = new Set(
+      members.map((booking) => refundInstructionOf(booking)).filter(Boolean),
+    );
+    if (instructions.size > 1) {
+      throw new ConflictError("withdrawal_requests_differ", {
+        groupBookingId,
+        bookingIds: members.map((booking) => booking.id),
       });
     }
     const from = sharedStatusOf(run, members);

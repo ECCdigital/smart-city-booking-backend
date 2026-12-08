@@ -724,6 +724,59 @@ describe("withdrawal request", function () {
       expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
     });
 
+    it("refuses to settle requests for different accounts on one receipt", async function () {
+      const { adapters, single, group } = lifecycleOver(members(), [groupRow]);
+      await single.requestWithdrawal(TENANT, "B-1", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+        bankDetails: {
+          accountHolder: "Max Muster",
+          iban: "GB33BUKB20201555555555",
+        },
+      });
+      const err = await failing(
+        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+      );
+      expect(err).to.be.instanceOf(ConflictError);
+      expect(err.code).to.equal("withdrawal_requests_differ");
+      for (const id of ["B-1", "B-2"]) {
+        expect(adapters.store.rows.get(id).status).to.equal("confirmed");
+      }
+
+      // One by one, each date keeps its own account.
+      await single.acceptWithdrawal(TENANT, "B-2", { trigger: TRIGGER.ADMIN });
+      const [{ args }] = adapters.documents.calls.filter(
+        (call) => call.op === "issue",
+      );
+      expect(args[0].options.bankDetails).to.include({
+        iban: "GB33BUKB20201555555555",
+      });
+    });
+
+    it("settles requests for the same account together, however it was typed", async function () {
+      const { adapters, single, group } = lifecycleOver(members(), [groupRow]);
+      await single.requestWithdrawal(TENANT, "B-1", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+        bankDetails: {
+          accountHolder: "erika muster",
+          iban: IBAN.replace(/\s/g, ""),
+        },
+      });
+      await group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN });
+      for (const id of ["B-1", "B-2"]) {
+        expect(adapters.store.rows.get(id).status).to.equal("withdrawn");
+      }
+    });
+
     it("refuses an acceptance without an open request", async function () {
       const { group } = lifecycleOver(members(), [groupRow]);
       const err = await failing(
