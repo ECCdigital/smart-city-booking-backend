@@ -59,6 +59,8 @@ const {
   checkWithdrawalRequest,
   openWithdrawalRequestOf,
   requiredReasonOf,
+  seenWithdrawalRequestCondition,
+  seenWithdrawalRequestIdOf,
   withdrawalMessageOf,
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
@@ -1219,17 +1221,25 @@ function createBookingLifecycle(adapters) {
    * cancellation and the customer sent the confirmation of the withdrawal.
    * Only a private booking has a withdrawal (glossary "Geschäftliche
    * Buchung"): a business one is `ForbiddenError
-   * booking_withdrawal_not_private`, in front of the state guard.
+   * booking_withdrawal_not_private`, in front of the state guard. Behind
+   * it, the staff name the request they saw, `null` for none
+   * (`seenWithdrawalRequestIdOf`), and the booking is written only while
+   * it still carries that one.
    *
    * @param {string} tenantId
    * @param {string} bookingId
-   * @param {{ trigger: string, cancelledByUserId?: string|null }} options
+   * @param {{ trigger: string, withdrawalRequestId: string|null, cancelledByUserId?: string|null }} options
    * @returns {Promise<Object>} The outcome
    */
   async function acceptWithdrawal(
     tenantId,
     bookingId,
-    { trigger, actorId = null, cancelledByUserId = null } = {},
+    {
+      trigger,
+      actorId = null,
+      withdrawalRequestId,
+      cancelledByUserId = null,
+    } = {},
   ) {
     const transition = TRANSITION.ACCEPT_WITHDRAWAL;
     assertTrigger(transition, trigger);
@@ -1245,10 +1255,12 @@ function createBookingLifecycle(adapters) {
       });
     }
     const from = booking.status;
+    const to = guardedNextState(run, booking, from);
+    const seen = seenWithdrawalRequestIdOf(booking, withdrawalRequestId);
     // An open withdrawal request hands its bank details on to the receipt
     // and goes; without one the acceptance runs as before.
     const bankDetails = requestBankDetailsOf([booking]);
-    booking.status = guardedNextState(run, booking, from);
+    booking.status = to;
     const refund = withdrawnRefundOf(booking, {
       tenant,
       from,
@@ -1263,7 +1275,11 @@ function createBookingLifecycle(adapters) {
     const ctx = { ...run, bookingId, booking, store, stateFrom: from };
     return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
-        store.save(booking, { expectStatus: from, transition }),
+        store.save(booking, {
+          expectStatus: from,
+          transition,
+          expectHook: seenWithdrawalRequestCondition(seen),
+        }),
       ),
       step(PHASE.PROVISION, "access", "revoke", () =>
         access.revoke(tenantId, bookingId),

@@ -98,4 +98,75 @@ describe("the write of one hook", function () {
         err instanceof ConflictError && err.code === "invalid_transition",
     );
   });
+
+  describe("the acceptance under the request seen", function () {
+    // A booking as the lifecycle writes it whole: one that validates.
+    const whole = {
+      ...booking,
+      mail: "erika@example.test",
+      paymentProvider: "giroCockpit",
+      bookableItems: [{ bookableId: "room", amount: 1 }],
+    };
+
+    it("writes the booking only while it carries the request by its id", async function () {
+      const update = sinon
+        .stub(BookingModel, "findOneAndUpdate")
+        .returns(lean({ ...booking, hooks: [hook] }));
+
+      await BookingManager.storeBookingIfStatus(
+        { ...whole, status: "withdrawn", hooks: [hook] },
+        "confirmed",
+        { expectHook: { type: "WITHDRAWAL_REQUEST", id: "h-1" } },
+      );
+
+      const [filter, change] = update.firstCall.args;
+      assert.deepStrictEqual(filter, {
+        id: "B-1",
+        tenantId: "t1",
+        status: "confirmed",
+        hooks: { $elemMatch: { type: "WITHDRAWAL_REQUEST", id: "h-1" } },
+      });
+      assert.strictEqual(change.$set.status, "withdrawn");
+    });
+
+    it("writes the booking only while it carries no request where none was seen", async function () {
+      const update = sinon
+        .stub(BookingModel, "findOneAndUpdate")
+        .returns(lean({ ...booking, hooks: [] }));
+
+      await BookingManager.storeBookingIfStatus(
+        { ...whole, status: "withdrawn" },
+        "confirmed",
+        { expectHook: { type: "WITHDRAWAL_REQUEST", id: null } },
+      );
+
+      const [filter] = update.firstCall.args;
+      assert.deepStrictEqual(filter["hooks.type"], {
+        $ne: "WITHDRAWAL_REQUEST",
+      });
+    });
+
+    it("answers the conflict of the request where the booking is in its state but carries another one", async function () {
+      sinon.stub(BookingManager, "storeBookingIfStatus").resolves(null);
+      sinon.stub(BookingManager, "getBooking").resolves({ ...booking });
+
+      await assert.rejects(
+        store.save(
+          { ...booking, status: "withdrawn" },
+          {
+            expectStatus: "confirmed",
+            transition: "acceptWithdrawal",
+            expectHook: {
+              type: "WITHDRAWAL_REQUEST",
+              id: "h-1",
+              conflict: "withdrawal_request_changed",
+            },
+          },
+        ),
+        (err) =>
+          err instanceof ConflictError &&
+          err.code === "withdrawal_request_changed",
+      );
+    });
+  });
 });

@@ -56,8 +56,10 @@ const {
   withdrawalRequestPayloadOf,
 } = require("./booking-lifecycle");
 const {
+  REQUEST_CHANGED,
   openWithdrawalRequestOf,
   requiredReasonOf,
+  seenWithdrawalRequestCondition,
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
 const { withdrawableOf } = require("../booking/booking-withdrawal");
@@ -72,6 +74,7 @@ const {
   refundBankDetails,
 } = require("../payment/cancellation-refund-service");
 const {
+  BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
@@ -881,17 +884,26 @@ function createGroupBookingLifecycle(adapters) {
    * invalid_transition`; accept them one by one then), and ask for the
    * same refund - way and account - so that it goes where each asked
    * (`ConflictError withdrawal_requests_differ`; accept them one by one
-   * then); none open: `NotFoundError withdrawal_request_not_found`.
+   * then); none open: `NotFoundError withdrawal_request_not_found`. The
+   * staff name the requests they saw (`withdrawalRequestIds`, else
+   * `BadRequestError withdrawal_request_ids_required`); where the requests
+   * open are other ones, `ConflictError withdrawal_request_changed`, and
+   * each date is written only while it still carries its request.
    *
    * @param {string} tenantId
    * @param {string} groupBookingId
-   * @param {{ trigger: string, cancelledByUserId?: string|null }} options
+   * @param {{ trigger: string, withdrawalRequestIds: string[], cancelledByUserId?: string|null }} options
    * @returns {Promise<Object>} The outcome
    */
   async function acceptWithdrawal(
     tenantId,
     groupBookingId,
-    { trigger, actorId = null, cancelledByUserId = null } = {},
+    {
+      trigger,
+      actorId = null,
+      withdrawalRequestIds,
+      cancelledByUserId = null,
+    } = {},
   ) {
     const transition = TRANSITION.ACCEPT_WITHDRAWAL;
     assertTrigger(transition, trigger);
@@ -901,9 +913,28 @@ function createGroupBookingLifecycle(adapters) {
       loadMembers(tenantId, groupBookingId),
       loadTenant(tenantId),
     ]);
+    if (!Array.isArray(withdrawalRequestIds)) {
+      throw new BadRequestError("withdrawal_request_ids_required", {
+        groupBookingId,
+      });
+    }
     const members = bookings.filter((booking) =>
       openWithdrawalRequestOf(booking),
     );
+    // The requests open now are the ones the staff saw, no more, no less.
+    const requests = new Map(
+      members.map((booking) => [
+        booking.id,
+        openWithdrawalRequestOf(booking).id,
+      ]),
+    );
+    const seen = new Set(withdrawalRequestIds);
+    if (
+      seen.size !== requests.size ||
+      [...requests.values()].some((id) => !seen.has(id))
+    ) {
+      throw new ConflictError(REQUEST_CHANGED, { groupBookingId });
+    }
     if (members.length === 0) {
       throw new NotFoundError("withdrawal_request_not_found", {
         groupBookingId,
@@ -948,7 +979,22 @@ function createGroupBookingLifecycle(adapters) {
     const notice = noticeOf(tenantId, group, members);
 
     return runPipeline(ctxOf(run, withdrawn, members, from), [
-      ...saveEach(members, from, transition),
+      ...members.map((booking) =>
+        step(
+          PHASE.PERSIST,
+          "store",
+          "save",
+          () =>
+            store.save(booking, {
+              expectStatus: from,
+              transition,
+              expectHook: seenWithdrawalRequestCondition(
+                requests.get(booking.id),
+              ),
+            }),
+          { bookingId: booking.id },
+        ),
+      ),
       ...accessEach(members, "revoke"),
       step(
         PHASE.DOCUMENT,

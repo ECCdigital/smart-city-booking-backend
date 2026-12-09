@@ -93,6 +93,18 @@ const unsetOf = (unsetFields) =>
 /**
  * Data Manager for Booking objects.
  */
+/**
+ * The filter of `storeBookingIfStatus` with `expectHook`: the hook of the
+ * type by its id, or none of the type where the id is `null`; nothing
+ * without a condition.
+ */
+function hookConditionOf(expectHook) {
+  if (!expectHook) return {};
+  return expectHook.id === null
+    ? { "hooks.type": { $ne: expectHook.type } }
+    : { hooks: { $elemMatch: { type: expectHook.type, id: expectHook.id } } };
+}
+
 class BookingManager {
   /**
    * The public's view of a tenant's bookings (ADR 0003): the bookings of
@@ -462,11 +474,17 @@ class BookingManager {
    * meanwhile. So a step that changes only a hook - a withdrawal request,
    * its rejection - never writes back fields another write changed.
    *
+   * With `expectHook` the whole booking is written, but only where the
+   * stored one still carries the hook of that type by its id - or, with
+   * the id `null`, none of that type: the acceptance of a withdrawal takes
+   * over the request the staff saw, not one that replaced it.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object } }} [options]
+   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object }, expectHook?: { type: string, id: string|null } }} [options]
    *   Fields to remove from the document with the write (`reinstate` drops
-   *   the refund audit), or the one hook to add or to remove
+   *   the refund audit), or the one hook to add or to remove, or the hook
+   *   the stored booking must carry
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
@@ -499,6 +517,7 @@ class BookingManager {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
         status: expectStatus,
+        ...hookConditionOf(options.expectHook),
       },
       update,
       { upsert: false, new: false },

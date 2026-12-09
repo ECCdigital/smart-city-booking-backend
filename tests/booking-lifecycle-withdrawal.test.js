@@ -62,6 +62,8 @@ async function accept(stored) {
   const { adapters, lifecycle } = lifecycleOver({ bookings: [stored] });
   const outcome = await lifecycle.acceptWithdrawal(TENANT, "B-1", {
     trigger: TRIGGER.ADMIN,
+    // Withdrawn by mail: the staff saw no request.
+    withdrawalRequestId: null,
     cancelledByUserId: "admin-1",
   });
   return { adapters, outcome, stored: adapters.store.rows.get("B-1") };
@@ -166,7 +168,10 @@ describe("booking lifecycle: acceptWithdrawal", function () {
       });
 
       const err = await failing(
-        lifecycle.acceptWithdrawal(TENANT, "B-1", { trigger: TRIGGER.ADMIN }),
+        lifecycle.acceptWithdrawal(TENANT, "B-1", {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestId: null,
+        }),
       );
 
       expect(err).to.be.instanceOf(ConflictError);
@@ -186,7 +191,10 @@ describe("booking lifecycle: acceptWithdrawal", function () {
       });
 
       const err = await failing(
-        lifecycle.acceptWithdrawal(TENANT, "B-1", { trigger: TRIGGER.ADMIN }),
+        lifecycle.acceptWithdrawal(TENANT, "B-1", {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestId: null,
+        }),
       );
 
       expect(err).to.be.instanceOf(ForbiddenError);
@@ -206,7 +214,10 @@ describe("booking lifecycle: acceptWithdrawal", function () {
 
   it("cannot be taken back: reinstate refuses a withdrawn booking", async function () {
     const { adapters, lifecycle } = lifecycleOver({ bookings: [booking()] });
-    await lifecycle.acceptWithdrawal(TENANT, "B-1", { trigger: TRIGGER.ADMIN });
+    await lifecycle.acceptWithdrawal(TENANT, "B-1", {
+      trigger: TRIGGER.ADMIN,
+      withdrawalRequestId: null,
+    });
 
     const err = await failing(
       lifecycle.reinstate(TENANT, "B-1", { trigger: TRIGGER.ADMIN }),

@@ -11,7 +11,7 @@
  */
 
 const crypto = require("crypto");
-const { BadRequestError } = require("../../../errors/BaseError");
+const { BadRequestError, ConflictError } = require("../../../errors/BaseError");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
 const { decryptBankDetails } = require("../../utilities/bank-details");
@@ -123,6 +123,50 @@ function openWithdrawalRequestOf(booking) {
       (hook) => hook?.type === BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
     ) || null
   );
+}
+
+/** The conflict of an acceptance whose request is no longer the one seen. */
+const REQUEST_CHANGED = "withdrawal_request_changed";
+
+/**
+ * The id of the request the staff saw when they accepted (ticket 1559): a
+ * hook id, or `null` where they saw none - a withdrawal by mail. It must be
+ * named (`BadRequestError withdrawal_request_id_required`), and it must be
+ * the request open now (`ConflictError withdrawal_request_changed`): one
+ * rejected and sent again meanwhile is another request, with other bank
+ * details.
+ *
+ * @param {Object} booking The booking as read
+ * @param {string|null|undefined} requestId The id the staff saw
+ * @returns {string|null} The id
+ */
+function seenWithdrawalRequestIdOf(booking, requestId) {
+  if (requestId === undefined) {
+    throw new BadRequestError("withdrawal_request_id_required", {
+      bookingId: booking.id,
+    });
+  }
+  if ((openWithdrawalRequestOf(booking)?.id ?? null) !== requestId) {
+    throw new ConflictError(REQUEST_CHANGED, { bookingId: booking.id });
+  }
+  return requestId;
+}
+
+/**
+ * The condition the acceptance writes under (`store.save` with
+ * `expectHook`): the booking still carries the request seen - its hook by
+ * id - or, where none was seen, none at all. So a request that replaced it
+ * between the read and the write is not taken over as accepted.
+ *
+ * @param {string|null} requestId The id the staff saw
+ * @returns {{ type: string, id: string|null, conflict: string }}
+ */
+function seenWithdrawalRequestCondition(requestId) {
+  return {
+    type: BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+    id: requestId,
+    conflict: REQUEST_CHANGED,
+  };
 }
 
 /**
@@ -239,6 +283,9 @@ module.exports = {
   checkWithdrawalRequest,
   requiredReasonOf,
   openWithdrawalRequestOf,
+  REQUEST_CHANGED,
+  seenWithdrawalRequestIdOf,
+  seenWithdrawalRequestCondition,
   withdrawalRequestBankDetailsOf,
   withoutWithdrawalRequest,
   signWithdrawalToken,

@@ -411,14 +411,35 @@
       attachment type `withdrawal`, number `WB-<year>-<counter>-<revision>`,
       downloaded at `GET /api/{tenant}/bookings/{id}/withdrawal-receipt/{name}`),
       and the customer the mail confirming the withdrawal with it.
+
+      The body names the withdrawal request the staff saw (ECCdigital/tickets#1559):
+      the acceptance takes over that request alone, with its bank details,
+      and writes the booking only while it still carries it.
     security:
       - bearerAuth: []
     parameters:
       - $ref: "#/components/parameters/BookingTenantParam"
       - $ref: "#/components/parameters/BookingIdParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - withdrawalRequestId
+            properties:
+              withdrawalRequestId:
+                type: string
+                nullable: true
+                description: >-
+                  The hook id of the open withdrawal request the staff saw,
+                  `null` where they saw none - a withdrawal by mail
     responses:
       "200":
         description: "Withdrawal accepted (`success: true`, `data: null`, `errors: []`)"
+      "400":
+        description: "`withdrawal_request_id_required` - the body names no `withdrawalRequestId`"
       "401":
         description: Not authenticated
       "403":
@@ -431,7 +452,9 @@
       "409":
         description: >-
           `invalid_transition` - the booking is already rejected, cancelled
-          or withdrawn (params carry `bookingId`, `status`, `transition`)
+          or withdrawn (params carry `bookingId`, `status`, `transition`); or
+          `withdrawal_request_changed` - the request open now is not the one
+          named, nothing written
       "500":
         description: >-
           The acceptance aborted and the booking stays as it was; the body is

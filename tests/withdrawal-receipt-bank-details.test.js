@@ -58,9 +58,13 @@ describe("the withdrawal receipt issued again", function () {
         consent: true,
       });
     expect(request.status).to.equal(201);
+    const seen = h
+      .stored(id)
+      .hooks.find((hook) => hook.type === "WITHDRAWAL_REQUEST");
     const accepted = await api()
       .post(`/api/${TENANT}/bookings/${id}/accept-withdrawal`)
-      .set(h.as(ADMIN));
+      .set(h.as(ADMIN))
+      .send({ withdrawalRequestId: seen.id });
     expect(accepted.status).to.equal(200);
 
     const reprint = await api()
