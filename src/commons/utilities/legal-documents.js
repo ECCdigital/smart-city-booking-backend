@@ -1,4 +1,8 @@
-const { validateMediaReference } = require("../schemas/mediaSchema");
+const {
+  MEDIA_REFERENCE_SOURCE,
+  isAddressableUrl,
+  validateMediaReference,
+} = require("../schemas/mediaSchema");
 
 /**
  * The legal document types a tenant can file (spec §2.2). The label of the four
@@ -23,7 +27,8 @@ const LEGAL_DOCUMENT_TYPES = Object.values(LEGAL_DOCUMENT_TYPE);
  * two `other` documents may not share a title.
  *
  * A present `reference` is checked with the same rule the media reference
- * schema enforces (§2.1). The schema hook only guards the Mongoose path, and
+ * schema enforces (§2.1), an external one besides for an address that can
+ * be followed (`isAddressableUrl`). The schema hook only guards the Mongoose path, and
  * `SchemaUtils.validate` does not descend into subdocuments — without this the
  * entity would accept a reference the model rejects.
  *
@@ -57,6 +62,13 @@ function getLegalDocumentsError(documents) {
       !validateMediaReference(legalDocument.reference)
     ) {
       return "reference must carry exactly one of mediaId (source: media) or url (source: external)";
+    }
+
+    if (
+      legalDocument.reference?.source === MEDIA_REFERENCE_SOURCE.EXTERNAL &&
+      !isAddressableUrl(legalDocument.reference.url)
+    ) {
+      return "reference url must start with http://, https:// or /";
     }
 
     if (legalDocument.type === LEGAL_DOCUMENT_TYPE.OTHER) {

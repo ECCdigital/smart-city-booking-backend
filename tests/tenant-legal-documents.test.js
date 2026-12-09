@@ -137,6 +137,42 @@ describe("getLegalDocumentsError", function () {
     );
   });
 
+  it("rejects an external address without a scheme", function () {
+    for (const url of [
+      "stadt.de/widerruf.pdf",
+      "www.stadt.de",
+      "widerruf.pdf",
+    ]) {
+      assert.ok(
+        getLegalDocumentsError([
+          legalDocument(LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL, {
+            reference: { source: "external", mediaId: null, url },
+          }),
+        ]),
+        url,
+      );
+    }
+  });
+
+  it("accepts an external address with http(s), scheme-relative or as a path", function () {
+    for (const url of [
+      "https://stadt.de/widerruf.pdf",
+      "HTTP://stadt.de/widerruf.pdf",
+      "//stadt.de/widerruf.pdf",
+      "/media/widerruf.pdf",
+    ]) {
+      assert.strictEqual(
+        getLegalDocumentsError([
+          legalDocument(LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL, {
+            reference: { source: "external", mediaId: null, url },
+          }),
+        ]),
+        null,
+        url,
+      );
+    }
+  });
+
   it("accepts an external reference", function () {
     assert.strictEqual(
       getLegalDocumentsError([
