@@ -229,6 +229,11 @@ router.get(
   authorize("event", "bookings"),
   BookingController.getEventBookings,
 );
+router.get(
+  "/events/:id/tickets",
+  authorize("event", "tickets"),
+  BookingController.getEventTickets,
+);
 
 // BOOKINGS
 // ========

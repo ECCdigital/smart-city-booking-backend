@@ -1031,6 +1031,35 @@ class BookingController {
     }
   }
 
+  /**
+   * GET /api/:tenant/events/:id/tickets
+   *
+   * The tickets of an event, at the levels of its bookings (`event.tickets`,
+   * ECCdigital/tickets#1312): the reach applies to the event, its tickets
+   * the domain reads whole - a ticket another user owns too. Each in its
+   * public form plus its owner, so the admin interface can tell which
+   * ticket the caller may change.
+   */
+  static async getEventTickets(request, response) {
+    const {
+      params: { tenant: tenantId, id: eventId },
+    } = request;
+    try {
+      const tickets = await BookingService.getEventTickets(
+        tenantId,
+        eventId,
+        scopeOf(request),
+      );
+      response.status(200).send(tickets);
+    } catch (err) {
+      if (err instanceof BaseError) {
+        return ApiResponse.fail(response, err);
+      }
+      failRequestWith(response, err);
+      response.status(500).send("Could not get event tickets");
+    }
+  }
+
   static async getReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, receiptId },

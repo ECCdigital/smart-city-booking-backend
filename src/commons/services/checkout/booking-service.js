@@ -9,6 +9,7 @@
  */
 
 const createComponentLogger = require("../../../middleware/logger");
+const { BookableManager } = require("../../data-managers/bookable-manager");
 const BookingManager = require("../../data-managers/booking-manager");
 const EventManager = require("../../data-managers/event-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
@@ -385,6 +386,35 @@ class BookingService {
       throw new NotFoundError("event_not_found", { eventId });
     }
     return event;
+  }
+
+  /**
+   * The tickets of an event within the reach of the route (`event.tickets`,
+   * ECCdigital/tickets#1312): the event has to be within reach, its tickets
+   * are then the domain's to read - a ticket another user owns too. Only
+   * bookables of the type `ticket`, each in its public form plus its owner;
+   * the permitted persons, the discounts and the providers' configuration
+   * stay behind.
+   *
+   * @param {string} tenantId
+   * @param {string} eventId
+   * @param {{reach: string, userId?: string|null}} scope
+   * @returns {Promise<Object[]>}
+   * @throws {NotFoundError} `event_not_found` for an event out of reach
+   */
+  static async getEventTickets(tenantId, eventId, scope) {
+    await BookingService._eventWithinReach(tenantId, eventId, scope);
+    const bookables = await BookableManager.getEventBookables(
+      tenantId,
+      eventId,
+      DOMAIN,
+    );
+    return bookables
+      .filter((bookable) => bookable.type === "ticket")
+      .map((ticket) => ({
+        ...ticket.exportPublic(),
+        ownerUserId: ticket.ownerUserId,
+      }));
   }
 
   /**

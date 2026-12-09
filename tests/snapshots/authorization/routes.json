@@ -1535,6 +1535,14 @@
     "instanceOwner": 200,
     "expiredToken": 401
   },
+  "GET /api/:tenant/events/:id/tickets": {
+    "anonymous": 401,
+    "signedIn": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
+    "roleHolder": 200,
+    "tenantOwner": 200,
+    "instanceOwner": 200,
+    "expiredToken": 401
+  },
   "GET /api/:tenant/bookings": {
     "anonymous": "403 {\"error\":\"ForbiddenError\",\"code\":\"forbidden\",\"statusCode\":403,\"params\":{}}",
     "signedIn": 200,
