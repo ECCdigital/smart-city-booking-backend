@@ -3,8 +3,6 @@ require("dotenv").config();
 const express = require("express");
 const cookieParser = require("cookie-parser");
 const helmet = require("helmet");
-const fileUpload = require("express-fileupload");
-const bunyan = require("bunyan");
 const swaggerUi = require("swagger-ui-express");
 
 const DatabaseManager = require("./commons/utilities/database-manager.js");
@@ -15,13 +13,17 @@ const {
 } = require("./commons/utilities/migration-state");
 const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
-const { requestLogger } = require("./middleware/logger.js");
+const {
+  createComponentLogger,
+  fatalListener,
+  requestContext,
+  requestLogger,
+  startHeartbeat,
+} = require("./middleware/logger.js");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
 const { assertStorageConfig } = require("./commons/services/storage");
-const {
-  uploadBackstopBytes,
-} = require("./commons/services/media/media-config");
+const { rejectMultipart } = require("./middleware/file-upload");
 const {
   applySharpConcurrency,
 } = require("./commons/services/media/image-variants");
@@ -30,6 +32,10 @@ const {
 } = require("./commons/services/media/media-import-status");
 const { applyTrustedProxies } = require("./commons/utilities/trusted-proxies");
 const { warnIfContactMissing } = require("./commons/services/geo/user-agent");
+const { reportIfHashSecretMissing } = require("./middleware/log-hash");
+const {
+  CustomerUploadJobs,
+} = require("./commons/services/customer-upload/customer-upload-jobs");
 
 // Fail fast when the explicitly chosen storage provider is misconfigured.
 assertStorageConfig();
@@ -37,17 +43,21 @@ assertStorageConfig();
 // The geo services work without a contact mail, but say so once.
 warnIfContactMissing();
 
+// Without its key the API logs no person (no user_hash, no actor_hash), but
+// says so once with an error line.
+reportIfHashSecretMissing();
+
 // Size the libvips thread pool to the container, not to the detected cores.
 applySharpConcurrency();
 
 const dbm = DatabaseManager.getInstance();
 
-const logger = bunyan.createLogger({
-  name: "server.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("server");
 
 const app = express();
+
+// First: every line written while a request is handled carries its id.
+app.use(requestContext);
 
 const swaggerSpec = require("./docs/swagger-config");
 
@@ -62,16 +72,9 @@ if (process.env.NODE_ENV !== "production") {
   );
 }
 
-// Global backstop for every upload route. It sits above the largest media
-// limit on purpose: media uploads answer with their own 400, this only stops
-// requests no route would ever accept.
-app.use(
-  fileUpload({
-    limits: { fileSize: uploadBackstopBytes() },
-    abortOnLimit: true,
-    responseOnLimit: "File too large.",
-  }),
-);
+// Files are only parsed on the upload routes, after the authorization there
+// (see `acceptSingleFile`); every other route turns multipart bodies away.
+app.use(rejectMultipart);
 
 app.use(helmet({ crossOriginResourcePolicy: false }));
 
@@ -81,7 +84,9 @@ app.use(function (req, res, next) {
   res.header("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS");
   res.header(
     "Access-Control-Allow-Headers",
-    "X-Requested-With, X-HTTP-Method-Override, Content-Type, Accept, Authorization",
+    // `X-Customer-Upload-Link`: the signed link of a booking, which the
+    // Admin UI's page „Nachweise einreichen“ sends from the browser.
+    "X-Requested-With, X-HTTP-Method-Override, Content-Type, Accept, Authorization, X-Customer-Upload-Link",
   );
   if ("OPTIONS" === req.method) {
     res.sendStatus(200);
@@ -169,6 +174,7 @@ dbm.connect().then(() => {
   const port = process.env.PORT;
   server = app.listen(port, async () => {
     logger.info(`App listening at ${port}`);
+    startHeartbeat();
     app.emit("app_started");
     try {
       await seed(dbm.dbClient.connection);
@@ -176,6 +182,9 @@ dbm.connect().then(() => {
       // Not migrating is not an error: the legacy resolver route keeps serving
       // the old tree until the media CLI has run (§4.10).
       await warnIfImportPending();
+      // Reminders, overdue notices and the deletion deadline of customer
+      // uploads, every hour; idempotent, so every instance may run it.
+      CustomerUploadJobs.schedule();
       if (process.env.RULE_ENGINE_ENABLED === "true") {
         await RuleEngine.initEngine();
       }
@@ -233,14 +242,13 @@ async function gracefulShutdown(signal) {
 process.on("SIGTERM", () => gracefulShutdown("SIGTERM"));
 process.on("SIGINT", () => gracefulShutdown("SIGINT"));
 
-process.on("uncaughtException", (err) => {
-  logger.error("Uncaught Exception", err);
-  gracefulShutdown("uncaughtException");
-});
-
-process.on("unhandledRejection", (reason, promise) => {
-  logger.error("Unhandled Rejection at:", promise, "reason:", reason);
-  gracefulShutdown("unhandledRejection");
-});
+process.on(
+  "uncaughtException",
+  fatalListener("uncaughtException", gracefulShutdown),
+);
+process.on(
+  "unhandledRejection",
+  fatalListener("unhandledRejection", gracefulShutdown),
+);
 
 module.exports = app;

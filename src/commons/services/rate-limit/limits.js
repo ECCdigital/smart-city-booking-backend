@@ -24,8 +24,14 @@ function positiveInt(name, fallback) {
   return Number.isInteger(value) && value > 0 ? value : fallback;
 }
 
+/**
+ * A limit read from `envName`, named for the log by it: `RATE_LIMIT_SIGNUP_PER_IP`
+ * is `signup_per_ip` (`rate_limit.check`, ECCdigital/tickets#1425). The name
+ * never holds the subject, which the key does (an IP, an address).
+ */
 function limitFrom(envName, defaultLimit, defaultWindowSeconds) {
   return {
+    name: envName.replace(/^RATE_LIMIT_/, "").toLowerCase(),
     limit: positiveInt(envName, defaultLimit),
     windowMs:
       positiveInt(`${envName}_WINDOW_SECONDS`, defaultWindowSeconds) * 1000,
@@ -133,6 +139,30 @@ function geoTilesOutbound() {
 }
 
 /**
+ * Uploads and deletions of customer uploads,
+ * so nobody makes load by uploading and deleting in a loop: per booking 30,
+ * per person 60 and per IP 60 an hour, all at once. A checkout with
+ * customer uploads has no booking yet, a guest no
+ * person: those limits are left out.
+ */
+function customerUploadLimits({ bookingId = null, userId = null, ip }) {
+  return [
+    bookingId && {
+      key: `customer-upload:booking:${bookingId}`,
+      ...limitFrom("RATE_LIMIT_CUSTOMER_UPLOAD_PER_BOOKING", 30, 3600),
+    },
+    userId && {
+      key: `customer-upload:user:${normalizeSubject(userId)}`,
+      ...limitFrom("RATE_LIMIT_CUSTOMER_UPLOAD_PER_USER", 60, 3600),
+    },
+    {
+      key: `customer-upload:ip:${ip}`,
+      ...limitFrom("RATE_LIMIT_CUSTOMER_UPLOAD_PER_IP", 60, 3600),
+    },
+  ].filter(Boolean);
+}
+
+/**
  * Bookables per IP asked by `POST /bookables/occupancy`: 2000 in 5 minutes.
  * Each bookable of a request is one attempt, as it runs one checkout
  * (ECCdigital/tickets#1254).
@@ -145,6 +175,7 @@ function periodOccupancyPerIp(ip) {
 }
 
 module.exports = {
+  customerUploadLimits,
   signupPerIp,
   verificationMailPerAccount,
   verificationMailPerIp,

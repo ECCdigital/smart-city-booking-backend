@@ -118,6 +118,32 @@ const store = {
   },
 
   /**
+   * Takes a booking out of the series it belongs to, and removes the series
+   * once it has no member left (`booking-deletion.js`).
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @returns {Promise<void>}
+   */
+  async leaveGroup(tenantId, bookingId) {
+    const group = await GroupBookingManager.getGroupBookingByBookingId(
+      tenantId,
+      bookingId,
+      false,
+      DOMAIN,
+    );
+    if (!group) return;
+    await GroupBookingManager.removeBookingFromGroup(
+      tenantId,
+      group.id,
+      bookingId,
+    );
+    if (group.bookingIds.every((id) => id === bookingId)) {
+      await GroupBookingManager.deleteGroupBooking(tenantId, group.id);
+    }
+  },
+
+  /**
    * Puts a previous document back as a whole.
    *
    * @param {Object} previous What `save` answered

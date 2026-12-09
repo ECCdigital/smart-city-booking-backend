@@ -25,7 +25,7 @@
  * instance, without attachments.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const TenantManager = require("../data-managers/tenant-manager");
 const InstanceManager = require("../data-managers/instance-manager");
 const UserManager = require("../data-managers/user-manager");
@@ -44,10 +44,7 @@ const { prepareMailAttachments } = require("./mail-attachments");
 const { render, renderShellNotice } = require("./render");
 const { DOMAIN } = require("../services/authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "mail-compose.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("mail-compose");
 
 function unique(values) {
   return [...new Set(values.filter((value) => value != null))];
@@ -100,7 +97,15 @@ async function load({ tenantId, bookingIds }) {
     ),
   );
 
-  return { tenantId, tenant, bookings, bookables, events };
+  // The instance's settings of customer uploads: whether the missing proofs
+  // show at all, and the limits they name. Read only for a tenant that has
+  // them on.
+  const customerUploads =
+    tenant.customerUploads?.enabled === true
+      ? await InstanceManager.getCustomerUploads()
+      : null;
+
+  return { tenantId, tenant, bookings, bookables, events, customerUploads };
 }
 
 /**
@@ -239,7 +244,7 @@ async function composeBookingNotice(type, mailType, ctx) {
     recipients,
     attachments,
     templateData: mailType.templateData
-      ? mailType.templateData(specific, loaded)
+      ? mailType.templateData(specific, { ...loaded, groupBookingId })
       : {},
   });
 

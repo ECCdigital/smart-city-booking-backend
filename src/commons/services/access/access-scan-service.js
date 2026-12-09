@@ -1,12 +1,9 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const AccessPointManager = require("../../data-managers/access-point-manager");
 const AccessLogService = require("./access-log-service");
 const { projectAccessPoint } = require("./access-point-projection");
 
-const logger = bunyan.createLogger({
-  name: "access-scan-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-scan-service");
 
 const SCAN_FAILURE_REASONS = Object.freeze({
   STALE_SCAN_CODE: "stale_scan_code",
@@ -85,7 +82,7 @@ class AccessScanService {
    */
   static async _fail(reason, { tenantId, scanCode, userId, accessPoint }) {
     logger.info(
-      `${tenantId} -- scan code presented by user ${userId} did not resolve: ${reason}`,
+      `${tenantId} -- scan code presented did not resolve: ${reason}`,
     );
 
     try {

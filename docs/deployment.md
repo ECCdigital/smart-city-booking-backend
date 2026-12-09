@@ -41,6 +41,8 @@ Outside the tab, the backend needs to reach the Keycloak-URL entered there: it i
 ```bash
 NODE_ENV=production
 LOG_LEVEL=info
+# Key of user_hash and actor_hash in the log, each instance its own
+LOG_HASH_SECRET=<openssl rand -hex 32>
 DISABLE_EMAIL_CHECK=false
 PORT=8081
 # The reverse proxy and the Storefront server, as the backend sees them
@@ -48,6 +50,8 @@ TRUSTED_PROXIES=10.0.1.5, 10.0.2.0/24
 ```
 
 `TRUSTED_PROXIES` names the proxies whose `X-Forwarded-For` the backend believes; without it the per-IP rate limits count the proxy's address. See [docs/migrations/v4.3.1-upgrade.md](migrations/v4.3.1-upgrade.md).
+
+`LOG_HASH_SECRET` is the key with which the log names a person as `user_hash` or `actor_hash` instead of the mail address; without it the log names no person and the backend writes an error line at boot. See [docs/migrations/v4.6-upgrade.md](migrations/v4.6-upgrade.md#persons-in-the-log-as-a-hash-log_hash_secret).
 
 See `.env-example` for the full list of configuration options.
 
@@ -144,6 +148,26 @@ Earlier versions of the example ran MongoDB without a login. The `MONGO_INITDB_R
 
 A database that was emptied already is better started fresh: `docker compose down -v`, then `docker compose up -d`.
 
+## Customer uploads: virus scan and storage
+
+Proofs that bookers hand in (customer uploads) are scanned by clamd before they are stored. `CUSTOMER_UPLOAD_VIRUS_SCAN` sets how:
+
+- `required` (the default, also for an unset or misspelt value): every file goes to clamd over TCP (INSTREAM). A virus refuses the file; no answer refuses it with `503 customer_upload_scanner_unavailable`, logged as „Virus scanner unavailable“.
+- `off`: no file is scanned. Each is stored marked `notScanned`, the Admin UI says „Nicht auf Viren geprüft“ at the file and names the mode under „Instanz verwalten“.
+
+`CLAMD_HOST` and `CLAMD_PORT` (default `3310`) name clamd, `CLAMD_TIMEOUT_MS` (default `30000`) how long clamd may stay silent during a scan - a timeout of inactivity, not a limit on the whole scan. Two setups work alike for the backend:
+
+- **One clamd for several instances**, reached over a private network: `CLAMD_HOST` is its private address. INSTREAM has no login and no encryption, and the files are proofs of bookers, some of them sensitive: let clamd listen on the private interface only (`TCPAddr` in `clamd.conf`), let the firewall admit only the instances, and never publish the port. Raise `MaxThreads` for several instances scanning at once, and `CLAMD_TIMEOUT_MS` if the network is slow.
+- **A clamd container beside the instance** where no private network reaches the shared one: `CLAMD_HOST` is the container's name in the stack's network, and again the port stays unpublished.
+
+In either setup:
+
+- `StreamMaxLength` in `clamd.conf` (clamd's default is 25 MB) must be above `CUSTOMER_UPLOAD_MAX_FILE_SIZE_MB`. clamd answers a larger stream with an error, and the backend refuses the file as unscanned (`503`), not as too large.
+- Memory: clamd holds its signatures in memory, about 1 GB whatever the load. While it reloads them after an update it briefly needs about twice that (`ConcurrentDatabaseReload yes`, the default). With `ConcurrentDatabaseReload no` it stays at about 1 GB, but answers no scan during the reload; an upload in that minute is refused with `503`.
+- freshclam keeps the signatures current; the official images run it beside clamd.
+
+The files are stored encrypted (AES-256-GCM) with a key derived from `CRYPTO_SECRET`. Keep that secret off the server as well: without it a restored database and storage hold no readable proof, and `media-cli relocate` cannot verify them. A sensitive proof is deleted after its check and by the deletion deadline; on S3, keep versioning and object lock off for the bucket, or the deleted files stay as older versions.
+
 ## Database migrations
 
 Database migration scripts live in `migrations/scripts/`. Run them according to your deployment process when upgrading between versions. See [CHANGELOG.md](CHANGELOG.md) and [migrations/](migrations/) for breaking changes.
@@ -163,3 +187,4 @@ Pending migrations run at start-up under a MongoDB lock, so parallel processes r
 - Change default admin credentials after first login (`INIT_ADMIN`, `INIT_ADMIN_SECRET`)
 - Back up the database before major version upgrades
 - Enable the rule engine (`RULE_ENGINE_ENABLED`) on exactly one process
+- With customer uploads on: clamd reachable only from the instances (`CLAMD_HOST`), its `StreamMaxLength` above `CUSTOMER_UPLOAD_MAX_FILE_SIZE_MB`, or `CUSTOMER_UPLOAD_VIRUS_SCAN=off` on purpose; `CRYPTO_SECRET` kept off the server

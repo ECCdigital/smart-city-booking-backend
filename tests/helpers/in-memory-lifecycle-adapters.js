@@ -16,7 +16,7 @@ const {
   GroupBooking,
 } = require("../../src/commons/entities/groupBooking/groupBooking");
 const {
-  SKIPPED,
+  skip,
 } = require("../../src/commons/services/booking-lifecycle/pipeline");
 
 const DOCUMENT_ID_FIELD = {
@@ -43,17 +43,17 @@ function toDocument(booking) {
 
 /**
  * An adapter of async methods that records every call, throws for the
- * operations named in `failOn` and answers `SKIPPED` for those named in
- * `skipOn` (a tenant without a payment service, say).
+ * operations named in `failOn` and answers `skip(skipReason)` for those
+ * named in `skipOn` (a tenant without a payment service, say).
  *
  * @param {string} name The adapter's name, for the error message
  * @param {string[]} ops The method names to expose
- * @param {{ failOn?: string[], skipOn?: string[], returns?: Object<string, Function> }} [options]
+ * @param {{ failOn?: string[], skipOn?: string[], skipReason?: string, returns?: Object<string, Function> }} [options]
  */
 function recordingAdapter(
   name,
   ops,
-  { failOn = [], skipOn = [], returns = {} } = {},
+  { failOn = [], skipOn = [], skipReason = "skipped", returns = {} } = {},
 ) {
   const adapter = {
     name,
@@ -68,7 +68,7 @@ function recordingAdapter(
         throw new Error(`${name}.${op} failed (simulated)`);
       }
       if (adapter.skipOn.has(op)) {
-        return SKIPPED;
+        return skip(skipReason);
       }
       return returns[op] ? returns[op](...args) : undefined;
     };
@@ -224,7 +224,11 @@ function inMemoryDocuments(store, options = {}) {
     for (const booking of bookings) {
       booking.attachments = [...(booking.attachments || []), { ...attachment }];
     }
-    return { attachment, file: { name, buffer: Buffer.from(`%PDF-${name}`) } };
+    return {
+      attachment,
+      number: `${number}-${revision}`,
+      file: { name, buffer: Buffer.from(`%PDF-${name}`) },
+    };
   };
   return adapter;
 }
@@ -232,9 +236,10 @@ function inMemoryDocuments(store, options = {}) {
 /**
  * The mail adapter at the seam: `send(type, ctx)` records
  * `{ op: "send", args: [type, ctx] }`; `failOn` and `skipOn` name notice
- * types (`BOOKING_CONFIRMATION`), a skipped one being a notice nobody gets.
+ * types (`BOOKING_CONFIRMATION`), a skipped one being a notice nobody gets
+ * (`no_recipient`), or one the instance does not send with `mailDisabled`.
  */
-function inMemoryMail({ failOn = [], skipOn = [] } = {}) {
+function inMemoryMail({ failOn = [], skipOn = [], mailDisabled = false } = {}) {
   const adapter = {
     name: "mail",
     calls: [],
@@ -246,7 +251,10 @@ function inMemoryMail({ failOn = [], skipOn = [] } = {}) {
         throw new Error(`mail.${type} failed (simulated)`);
       }
       if (adapter.skipOn.has(type)) {
-        return SKIPPED;
+        return skip("no_recipient");
+      }
+      if (mailDisabled) {
+        return skip("mail_disabled");
       }
       return [];
     },
@@ -268,6 +276,7 @@ function inMemoryPayment({ failOn, skipOn, paymentRequest } = {}) {
   return recordingAdapter("payment", ["requestPayment"], {
     failOn,
     skipOn,
+    skipReason: "no_payment_service",
     returns:
       paymentRequest === undefined
         ? {}
@@ -278,7 +287,7 @@ function inMemoryPayment({ failOn, skipOn, paymentRequest } = {}) {
 /**
  * Every adapter at once, the way a test injects them at the one seam.
  *
- * @param {{ bookings?: Object[], groups?: Object[], tenant?: Object, failOn?: Object<string, string[]>, skipOn?: Object<string, string[]>, paymentRequest?: Object, clock?: () => number }} [options]
+ * @param {{ bookings?: Object[], groups?: Object[], tenant?: Object, failOn?: Object<string, string[]>, skipOn?: Object<string, string[]>, mailDisabled?: boolean, paymentRequest?: Object, clock?: () => number }} [options]
  */
 function inMemoryAdapters({
   bookings = [],
@@ -286,6 +295,7 @@ function inMemoryAdapters({
   tenant = DEFAULT_TENANT,
   failOn = {},
   skipOn = {},
+  mailDisabled = false,
   paymentRequest,
   clock,
 } = {}) {
@@ -302,7 +312,11 @@ function inMemoryAdapters({
       skipOn: skipOn.payment,
       paymentRequest,
     }),
-    mail: inMemoryMail({ failOn: failOn.mail, skipOn: skipOn.mail }),
+    mail: inMemoryMail({
+      failOn: failOn.mail,
+      skipOn: skipOn.mail,
+      mailDisabled,
+    }),
     workflow: inMemoryWorkflow({ failOn: failOn.workflow }),
     clock: clock || (() => 1_756_800_000_000),
   };

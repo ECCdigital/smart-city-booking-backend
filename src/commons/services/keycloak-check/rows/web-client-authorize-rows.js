@@ -148,4 +148,5 @@ async function evaluate(context, results) {
 module.exports = {
   rowIds: () => [WEB_CLIENT_ROW, PKCE_ROW],
   evaluate,
+  REASONS,
 };

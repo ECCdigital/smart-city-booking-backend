@@ -7,11 +7,15 @@
  * (`POST /api/instances/keycloak/check`).
  */
 
-/** The four statuses of a row or part. */
+/**
+ * The statuses of a row or part. `warn`: something is set up wrong, but
+ * the sign-in still works (row 11, ECCdigital/tickets#1481).
+ */
 const STATUS = Object.freeze({
   OK: "ok",
   FAIL: "fail",
   NA: "na",
+  WARN: "warn",
   INFO: "info",
 });
 
@@ -19,6 +23,7 @@ const STATUS = Object.freeze({
 const STATUS_ORDER = Object.freeze([
   STATUS.FAIL,
   STATUS.NA,
+  STATUS.WARN,
   STATUS.INFO,
   STATUS.OK,
 ]);
@@ -69,7 +74,7 @@ function partOf(label, found) {
 
 /**
  * A row made of parts: the worst status of its parts (`fail` > `na` >
- * `info` > `ok`) and the reason of the first part with that status.
+ * `warn` > `info` > `ok`) and the reason of the first part with that status.
  *
  * @param {number} id The row id of the contract
  * @param {Object[]} parts The parts, at least one
@@ -114,6 +119,19 @@ function locationOf(result) {
 }
 
 /**
+ * Where a redirect points, resolved against the probed address; `null`
+ * for an answer that is no redirect (3xx) or carries no readable
+ * `Location`.
+ *
+ * @param {Object} result The probe result of an answer
+ * @returns {?URL} The target
+ */
+function redirectTargetOf(result) {
+  if (result.status < 300 || result.status >= 400) return null;
+  return locationOf(result);
+}
+
+/**
  * The `na` finding for a probe whose result matches no known case of its
  * row: no answer in time, no connection, or an answer the row does not
  * know. Of an answer it names the status, the `error` code (JSON body or
@@ -153,5 +171,6 @@ module.exports = {
   partOf,
   rowOfParts,
   originAndPath,
+  redirectTargetOf,
   notCheckable,
 };

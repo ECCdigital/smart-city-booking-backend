@@ -31,12 +31,9 @@ const {
   generateLeadTimeBlockedPeriods,
 } = require("../availability/lead-time-calculator");
 const { NotFoundError } = require("../../errors/BaseError");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "calendar-service-v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("calendar-service-v2");
 
 class CalendarServiceV2 {
   /**

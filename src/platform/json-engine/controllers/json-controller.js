@@ -13,6 +13,7 @@ const {
   GroupBookingPermissions,
 } = require("../../../commons/utilities/group-booking-permissions");
 const { NotFoundError } = require("../../../errors/BaseError");
+const { failRequestWith } = require("../../../middleware/logger");
 
 /**
  * The JSON embed engine: every page reads through the managers with the
@@ -28,6 +29,7 @@ class JSONController {
   // (`tenant_not_found`, `authentication_required`,
   // `tenant_membership_required`); the embed API keeps its own body shape.
   static _sendCatalogAccessError(res, error) {
+    failRequestWith(res, error);
     return res.status(error.statusCode || 500).json({
       success: false,
       message: error.message || "Internal server error",
@@ -414,6 +416,7 @@ class JSONController {
 
   /** The public's 404 of a tenant without a projection, a 500 for the rest. */
   static _fail(res, error, notFoundMessage) {
+    failRequestWith(res, error);
     if (error instanceof NotFoundError) {
       return res.status(404).json({ success: false, message: notFoundMessage });
     }

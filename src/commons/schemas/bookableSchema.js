@@ -1,6 +1,7 @@
 const { Double } = require("mongodb");
 const { Schema } = require("mongoose");
 const { customFieldDefinitionSchema } = require("./customFieldDefinition");
+const { uploadFieldDefinitionSchema } = require("./uploadFieldDefinition");
 const { mediaReferenceSchema } = require("./mediaSchema");
 const { reviewField } = require("./reviewSchema");
 
@@ -207,6 +208,9 @@ const bookableSchemaDefinition = {
     enum: ["per-hour", "per-day", "per-item", "per-square-meter"],
     default: "per-item",
   },
+  // Hour price only: every started hour costs the full price instead of
+  // reckoning the minutes.
+  priceCountStartedHours: { type: Boolean, default: false },
   priceValueAddedTax: { type: Number, default: 0 },
   enableCoupons: { type: Boolean, default: true },
 
@@ -321,6 +325,13 @@ const bookableSchemaDefinition = {
 
   customFieldValues: {
     type: [customFieldValueSchema],
+    default: [],
+  },
+
+  // Upload fields (glossary "Upload-Feld"), next to the custom fields,
+  // checked against the tenant by `customer-upload-rules.js`.
+  uploadFieldDefinitions: {
+    type: [uploadFieldDefinitionSchema],
     default: [],
   },
 

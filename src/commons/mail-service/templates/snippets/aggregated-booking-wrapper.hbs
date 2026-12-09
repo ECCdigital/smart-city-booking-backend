@@ -1,4 +1,10 @@
-{{{message}}}{{#unless cancelReason}}<br />{{/unless}}
+{{{message}}}{{#unless cancelReason}}{{#unless missingProofs}}<br />{{/unless}}{{/unless}}
+{{#if missingProofs}}
+  {{{missingProofs}}}
+{{/if}}
+{{#if submittedProofs}}
+  {{{submittedProofs}}}
+{{/if}}
 
 {{#if cancelReason}}
   <p>

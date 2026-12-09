@@ -8,7 +8,7 @@
  * `booking-lifecycle/`, the deletion in `booking-lifecycle/booking-deletion.js`.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const BookingManager = require("../../data-managers/booking-manager");
 const EventManager = require("../../data-managers/event-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
@@ -38,10 +38,8 @@ const {
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "booking-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-service");
+const { logIntervention } = require("../booking-lifecycle/booking-log");
 
 class BookingService {
   /**
@@ -464,8 +462,9 @@ class BookingService {
   /**
    * Sets the refund state of a cancelled booking (glossary
    * "Erstattungsstand"): the administration marks the refund as paid out,
-   * with the moment and the person, or takes that back. No lifecycle
-   * transition - the booking's state stays.
+   * with the moment and the person, or takes that back, and writes
+   * `booking.refund_state` with the person. No lifecycle transition - the
+   * booking's state stays.
    *
    * @param {string} tenantId
    * @param {string} bookingId
@@ -488,6 +487,7 @@ class BookingService {
       {
         write: (...args) => BookingManager.setRefundState(...args),
         field: "refundState",
+        logEvent: "booking.refund_state",
         conflict: "refund_state_not_applicable",
       },
       tenantId,
@@ -523,6 +523,7 @@ class BookingService {
       {
         write: (...args) => BookingManager.setPaymentState(...args),
         field: "paymentState",
+        logEvent: "booking.payment_state",
         conflict: "payment_state_not_applicable",
       },
       tenantId,
@@ -538,7 +539,7 @@ class BookingService {
    * that state - the first mark stands - or carries no such state.
    */
   static async _setSettlementState(
-    { write, field, conflict },
+    { write, field, logEvent, conflict },
     tenantId,
     bookingId,
     { userId, ...state },
@@ -551,6 +552,13 @@ class BookingService {
       scope,
     );
     if (booking) {
+      logIntervention(logEvent, {
+        tenantId,
+        bookingIds: [bookingId],
+        actorId: userId,
+        ...state,
+        result: "ok",
+      });
       return booking;
     }
 

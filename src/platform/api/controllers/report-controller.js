@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const ReportService = require("../../../commons/services/report/report-service");
 
-const logger = bunyan.createLogger({
-  name: "report-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("report-controller");
 
 /**
  * Web Controller of the reports (glossary „Meldung“).
@@ -35,7 +32,7 @@ class ReportController {
         endMembership: request.body?.endMembership === true,
       });
       logger.info(
-        `${tenantId} -- ${created ? "reported" : "added to the report about"} user ${report.targetUserId} by user ${request.user.id}`,
+        `${tenantId} -- ${created ? "reported" : "added to the report about"} a user`,
       );
       response.status(created ? 201 : 200).send(report);
     } catch (error) {
@@ -63,7 +60,7 @@ class ReportController {
         ? `of booking ${request.body.bookingId}`
         : "by hand";
       logger.info(
-        `${tenantId} -- reported ${reports.length} addresses ${source} by user ${request.user.id}`,
+        `${tenantId} -- reported ${reports.length} addresses ${source}`,
       );
       response.status(created ? 201 : 200).send({ reports, blacklisted });
     } catch (error) {
@@ -114,9 +111,7 @@ class ReportController {
         by: request.user.id,
         mayReportOwner: request.reaches?.owner === "any",
       });
-      logger.info(
-        `${tenantId} -- added to report ${report.id} by user ${request.user.id}`,
-      );
+      logger.info(`${tenantId} -- added to report ${report.id}`);
       response.status(200).send(report);
     } catch (error) {
       next(error);
@@ -133,9 +128,7 @@ class ReportController {
         by: request.user.id,
         mayReportOwner: request.reaches?.owner === "any",
       });
-      logger.info(
-        `${tenantId} -- withdrew report ${report.id} by user ${request.user.id}`,
-      );
+      logger.info(`${tenantId} -- withdrew report ${report.id}`);
       response.status(200).send(report);
     } catch (error) {
       next(error);
@@ -157,7 +150,7 @@ class ReportController {
         by: request.user.id,
       });
       logger.info(
-        `Instance -- settled ${settled.length} reports about ${request.body?.address ?? `user ${request.body?.userId}`} (${request.body?.decision}) by user ${request.user.id}`,
+        `Instance -- settled ${settled.length} reports (${request.body?.decision})`,
       );
       response.status(200).send(settled);
     } catch (error) {

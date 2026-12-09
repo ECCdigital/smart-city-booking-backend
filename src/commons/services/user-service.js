@@ -1,11 +1,8 @@
 const { User, USER_HOOK_TYPES } = require("../entities/user/user");
 const mongoose = require("mongoose");
 const UserManager = require("../data-managers/user-manager");
-const bunyan = require("bunyan");
-const logger = bunyan.createLogger({
-  name: "user-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const createComponentLogger = require("../../middleware/logger");
+const logger = createComponentLogger("user-service");
 const BookingManager = require("../data-managers/booking-manager");
 const GroupBookingManager = require("../data-managers/group-booking-manager");
 const { BookableManager } = require("../data-managers/bookable-manager");
@@ -32,8 +29,9 @@ class UserService {
     });
     const createdUser = await UserManager.createUser(user);
 
+    let claimedTenantId;
     if (invitation && invitation.token && invitation.tenantId) {
-      await UserService._claimInvitationOnSignup(
+      claimedTenantId = await UserService._claimInvitationOnSignup(
         invitation.tenantId,
         invitation.token,
         createdUser.id,
@@ -47,24 +45,30 @@ class UserService {
       nextUrl: returnTarget,
     });
     await notify("USER_CREATED", { userId: createdUser.id });
+    return { tenantId: claimedTenantId };
   }
 
   /**
    * Persist the invitation context on a pending membership during signup so it
    * can be recovered after email verification / login, independent of any
    * redirect. Best-effort: a failure here must never block account creation.
+   *
+   * @returns {Promise<string|undefined>} The tenant of the claimed
+   *   invitation, `undefined` where it could not be claimed
    */
   static async _claimInvitationOnSignup(tenantId, token, userId) {
     const InvitationService = require("./invitation-service");
     try {
       await InvitationService.claimInvitationForUser(tenantId, token, userId);
-      logger.info(
-        `Invitation ${token} claimed for newly registered user ${userId}`,
-      );
+      return tenantId;
     } catch (error) {
+      // Neither the token nor the tenant the body named: both are the
+      // caller's text until the invitation is claimed.
       logger.warn(
-        `Could not claim invitation ${token} for user ${userId}: ${error.message || error}`,
+        { errMessage: error.message },
+        "Invitation could not be claimed on signup",
       );
+      return undefined;
     }
   }
 
@@ -99,25 +103,30 @@ class UserService {
   static async verifyEmail(token, id) {
     // A wrong token gets one answer, whatever account the id names: an
     // unknown token, the token of another account and a token of another
-    // kind alike, so the answer tells nothing about the account
-    const invalidToken = { message: "Invalid verification token", status: 400 };
+    // kind alike, so the answer tells nothing about the account. Only the
+    // log tells them apart, by `reason`.
+    const invalidToken = (reason) => ({
+      message: "Invalid verification token",
+      status: 400,
+      reason,
+    });
 
     const user = await UserManager.getUserByHookID(token);
 
     if (!user) {
-      throw invalidToken;
+      throw invalidToken("invalid_token");
     }
 
     // The account id as given, compared exactly but trimmed and without
     // regard to case, as every lookup of an account by its id
     if (!userIdsMatch(user.id, id)) {
-      throw invalidToken;
+      throw invalidToken("user_mismatch");
     }
 
     const hook = user.hooks.find((hook) => hook.id === token);
 
     if (!hook || hook.type !== USER_HOOK_TYPES.VERIFY) {
-      throw invalidToken;
+      throw invalidToken("invalid_token");
     }
 
     user.releaseHook(token);
@@ -145,29 +154,43 @@ class UserService {
     const user = await UserManager.getUserByHookID(token);
 
     if (!user) {
-      throw { message: "Invalid or expired token", status: 400 };
+      throw {
+        message: "Invalid or expired token",
+        status: 400,
+        reason: "invalid_token",
+      };
     }
 
     if (user.id.toLowerCase() !== id.toLowerCase()) {
-      throw { message: "User ID does not match token", status: 400 };
+      throw {
+        message: "User ID does not match token",
+        status: 400,
+        reason: "user_mismatch",
+      };
     }
 
     const hook = user.hooks.find((hook) => hook.id === token);
 
     if (!hook || hook.type !== USER_HOOK_TYPES.FORGOT_PASSWORD) {
-      throw { message: "Invalid or expired token", status: 400 };
+      throw {
+        message: "Invalid or expired token",
+        status: 400,
+        reason: "invalid_token",
+      };
     }
 
     if (hook.status !== "active") {
-      throw { message: "Token already used or expired", status: 410 };
+      throw {
+        message: "Token already used or expired",
+        status: 410,
+        reason: "expired_token",
+      };
     }
 
     user.setPassword(password);
     user.releaseHook(token);
 
     await UserManager.updateUser(user);
-
-    logger.info(`Password reset for user ${user.id}`);
 
     return { success: true };
   }

@@ -11,6 +11,10 @@ class AuthApplication extends TenantApplication {
     this.realm = params.realm || "";
     this.publicClient = params.publicClient || "";
     this.privateClient = params.privateClient || "";
+    // The alias of an identity provider in the realm, sent as `kc_idp_hint`
+    // with the silent check only (storefront and BFF). Empty: no hint.
+    this.kcIdpHint =
+      typeof params.kcIdpHint === "string" ? params.kcIdpHint.trim() : "";
     this.privateClientSecret = params.privateClientSecret || null;
     this.roleMapping = params.roleMapping || {};
   }
@@ -54,6 +58,7 @@ class AuthApplication extends TenantApplication {
       realm: { type: String, default: "" },
       publicClient: { type: String, default: "" },
       privateClient: { type: String, default: "" },
+      kcIdpHint: { type: String, default: "" },
       privateClientSecret: { type: Object, default: null },
       roleMapping: { type: Object, default: {} },
     };

@@ -13,6 +13,7 @@ const axios = require("axios");
 const SsoService = require("../src/commons/services/sso/sso-service");
 const InstanceManager = require("../src/commons/data-managers/instance-manager");
 const UserManager = require("../src/commons/data-managers/user-manager");
+const { NoLocalAccountError } = require("../src/errors/SsoAccountError");
 const {
   hasVerificationProof,
 } = require("../src/commons/services/user/verification-proof");
@@ -80,7 +81,7 @@ describe("SSO verification proof", function () {
       installBlacklistCollection();
       sinon
         .stub(UserManager, "resolveKeycloakUser")
-        .rejects({ message: "User not found", status: 404 });
+        .rejects(new NoLocalAccountError());
     });
 
     it("with a confirmed e-mail persists the proof and the provider", async function () {

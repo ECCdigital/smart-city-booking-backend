@@ -1,11 +1,9 @@
 const BaseCheckoutProvider = require("./base-checkout-provider");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../../middleware/logger");
 const { CHECKOUT_REASONS } = require("../checkout-reasons");
+const { asTechnicalFailure } = require("../checkout-log");
 
-const logger = bunyan.createLogger({
-  name: "ifbs-checkout-provider.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("ifbs-checkout-provider");
 
 const IFBS_ERROR_MAP = {
   1001: "API-Schlüssel fehlt.",
@@ -107,11 +105,16 @@ class IfbsCheckoutProvider extends BaseCheckoutProvider {
       logger.error(
         `IFBS availability check failed: ${this.locationId} - ${err.message}`,
       );
-      throw {
-        checkType: "availability",
-        available: false,
-        message: `IFBS-Verfügbarkeitsprüfung fehlgeschlagen: ${err.message}`,
-      };
+      // iFBS could not be asked: the answer is the refusal of before, the
+      // log of a checkout says `failed` with the cause.
+      throw asTechnicalFailure(
+        {
+          checkType: "availability",
+          available: false,
+          message: `IFBS-Verfügbarkeitsprüfung fehlgeschlagen: ${err.message}`,
+        },
+        err,
+      );
     }
   }
 
