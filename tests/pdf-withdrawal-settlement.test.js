@@ -300,6 +300,51 @@ describe("withdrawal receipt: the edge cases", () => {
     );
   });
 
+  it("of a series with a coupon, sums the net of every date as the single one shows it", async () => {
+    stubTenant(
+      "<html><body>{{totals.netto}}|{{totals.vat}}|{{totals.brutto}}</body></html>",
+    );
+    // 100 € net regular, 50 % off: 59,50 € gross, 9,50 € VAT per date.
+    const couponMember = (id) =>
+      member(id, {
+        priceEur: 59.5,
+        vatIncludedEur: 9.5,
+        _couponUsed: { type: "percentage", discount: 50 },
+        bookableItems: [
+          {
+            bookableId: "bookable-1",
+            amount: 1,
+            userPriceEur: 50,
+            regularPriceEur: 100,
+          },
+        ],
+      });
+    const audit = { ...AUDIT, originalAmountEur: 59.5, refundAmountEur: 59.5 };
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([couponMember("booking-1"), couponMember("booking-2")]);
+
+    const result = await PdfService.generateAggregatedWithdrawalReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "WB-2026-0006-1",
+      null,
+      {
+        alreadyPaid: true,
+        groupBookingId: "G-1",
+        refundCalculations: [
+          { bookingId: "booking-1", ...audit },
+          { bookingId: "booking-2", ...audit },
+        ],
+      },
+    );
+
+    assert.strictEqual(
+      text(result),
+      "<html><body>-200,00 €|-38,00 €|-119,00 €</body></html>",
+    );
+  });
+
   it("of a series whose dates have invoices of their own, names every invoice", async () => {
     stubTenant("<html><body>{{originalInvoiceNumber}}</body></html>");
     const invoice = (invoiceId, revision) => ({

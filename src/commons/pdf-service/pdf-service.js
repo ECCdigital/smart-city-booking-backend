@@ -846,11 +846,18 @@ class PdfService {
     const amountEur = sum(
       members.map((m) => m.documentOptions.targetBruttoEur),
     );
-    const totals = PdfService._buildTotals(
-      sum(members.map((m) => m.tableTotals.bruttoEur)),
-      sum(members.map((m) => m.tableTotals.vatEur)),
-      { negative: true },
-    );
+    // The net is summed on its own: with a coupon, a date shows the net
+    // before the discount, which gross minus VAT does not give.
+    const nettoEur = sum(members.map((m) => m.tableTotals.nettoEur));
+    const totals = {
+      ...PdfService._buildTotals(
+        sum(members.map((m) => m.tableTotals.bruttoEur)),
+        sum(members.map((m) => m.tableTotals.vatEur)),
+        { negative: true },
+      ),
+      nettoEur,
+      netto: formatters.formatNegativeCurrency(nettoEur),
+    };
     const withdrawnAt = refundCalculations[0]?.cancelledAt ?? Date.now();
 
     const settlement = buildWithdrawalSettlement({
