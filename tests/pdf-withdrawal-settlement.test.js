@@ -12,6 +12,7 @@ const BookingManager = require("../src/commons/data-managers/booking-manager");
 const {
   BookableManager,
 } = require("../src/commons/data-managers/bookable-manager");
+const WithdrawalService = require("../src/commons/services/payment/withdrawal-service");
 
 /** The rows as "label: netto | vat | brutto", whitespace normalised. */
 function lines(settlement) {
@@ -181,5 +182,181 @@ describe("withdrawal receipt", () => {
     assert.ok(data.mainContent.includes("Ursprünglicher Rechnungsbetrag"));
     assert.ok(data.originalAmount);
     assert.strictEqual(data.settlement.rows[1].label, "Widerruf");
+  });
+});
+
+/**
+ * The withdrawal receipt in the edge cases of ticket 1559: it reads the
+ * amounts the withdrawal recorded (`cancellationRefund`), not a price
+ * changed since; the receipt of a series names the invoice of every date
+ * and hands a template its totals as the single one does.
+ */
+describe("withdrawal receipt: the edge cases", () => {
+  // The audit of a booking of 119 € withdrawn and refunded in full.
+  const AUDIT = Object.freeze({
+    cancelledAt: Date.parse("2026-07-10T10:00:00+02:00"),
+    originalAmountEur: 119,
+    appliedRefundPercentage: 100,
+    refundAmountEur: 119,
+    cancellationFeeEur: 0,
+    origin: "admin",
+    cancelledFrom: "confirmed",
+  });
+
+  function member(id, overrides = {}) {
+    return {
+      id,
+      tenantId: "tenant-1",
+      priceEur: 119,
+      vatIncludedEur: 19,
+      timeBegin: Date.parse("2026-08-01T09:00:00+02:00"),
+      timeEnd: Date.parse("2026-08-01T17:00:00+02:00"),
+      timeCreated: Date.parse("2026-07-01T08:00:00+02:00"),
+      name: "Max Mustermann",
+      bookableItems: [
+        { bookableId: "bookable-1", amount: 1, userPriceEur: 119 },
+      ],
+      attachments: [],
+      ...overrides,
+    };
+  }
+
+  function stubTenant(withdrawalTemplate) {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      location: "Musterstadt",
+      withdrawalTemplate,
+    });
+  }
+
+  const text = (result) => result.buffer.toString().replace(/\s/g, " ");
+
+  beforeEach(() => {
+    sinon
+      .stub(PdfService, "convertToPdf")
+      .callsFake(async (html, name) => ({ buffer: Buffer.from(html), name }));
+    sinon
+      .stub(BookableManager, "getBookables")
+      .resolves([{ id: "bookable-1", title: "Sitzungsraum" }]);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("reprinted after the price changed, names the 119 € of the audit in table and refund", async () => {
+    stubTenant(
+      "<html><body>{{originalAmount}}|{{refundAmount}}|{{totals.brutto}}|{{totals.vat}}|{{#each items}}{{totalPrice}}{{/each}}|{{#each settlement.rows}}{{brutto}};{{/each}}</body></html>",
+    );
+    // The staff changed the price of the withdrawn booking to 238 €.
+    sinon.stub(BookingManager, "getBooking").resolves(
+      member("booking-1", {
+        priceEur: 238,
+        vatIncludedEur: 38,
+        bookableItems: [
+          { bookableId: "bookable-1", amount: 1, userPriceEur: 238 },
+        ],
+      }),
+    );
+
+    const result = await PdfService.generateWithdrawalReceipt(
+      "tenant-1",
+      "booking-1",
+      "WB-2026-0003-2",
+      null,
+      { alreadyPaid: true, refundCalculation: AUDIT },
+    );
+
+    assert.strictEqual(
+      text(result),
+      "<html><body>119,00 €|119,00 €|-119,00 €|-19,00 €|-119,00 €|119,00 €;-119,00 €;-119,00 €;</body></html>",
+    );
+  });
+
+  it("of a series, hands a tenant's template the totals as the single one does", async () => {
+    stubTenant("<html><body>{{totals.brutto}}|{{totals.vat}}</body></html>");
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([member("booking-1"), member("booking-2")]);
+
+    const result = await PdfService.generateAggregatedWithdrawalReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "WB-2026-0004-1",
+      null,
+      {
+        alreadyPaid: true,
+        groupBookingId: "G-1",
+        refundCalculations: [
+          { bookingId: "booking-1", ...AUDIT },
+          { bookingId: "booking-2", ...AUDIT },
+        ],
+      },
+    );
+
+    assert.strictEqual(
+      text(result),
+      "<html><body>-238,00 €|-38,00 €</body></html>",
+    );
+  });
+
+  it("of a series whose dates have invoices of their own, names every invoice", async () => {
+    stubTenant("<html><body>{{originalInvoiceNumber}}</body></html>");
+    const invoice = (invoiceId, revision) => ({
+      type: "invoice",
+      invoiceId,
+      revision,
+      timeCreated: Date.parse("2026-07-02T08:00:00+02:00"),
+    });
+    const bookings = [
+      member("booking-1", { attachments: [invoice("RE-2026-0001", 1)] }),
+      member("booking-2", {
+        attachments: [invoice("RE-2026-0002", 1), invoice("RE-2026-0002", 2)],
+      }),
+    ];
+    sinon.stub(BookingManager, "getBookings").resolves(bookings);
+
+    const rendered = await WithdrawalService.render({
+      tenantId: "tenant-1",
+      bookingIds: ["booking-1", "booking-2"],
+      bookings,
+      number: "WB-2026-0005-1",
+      groupBookingId: "G-1",
+      options: { alreadyPaid: true },
+    });
+
+    assert.strictEqual(
+      rendered.buffer.toString(),
+      "<html><body>RE-2026-0001-1, RE-2026-0002-2</body></html>",
+    );
+  });
+
+  it("of a series paid by one invoice, names it once", async () => {
+    stubTenant("<html><body>{{originalInvoiceNumber}}</body></html>");
+    const shared = {
+      type: "invoice",
+      invoiceId: "RE-2026-0009",
+      revision: 1,
+      timeCreated: Date.parse("2026-07-02T08:00:00+02:00"),
+    };
+    const bookings = [
+      member("booking-1", { attachments: [shared] }),
+      member("booking-2", { attachments: [shared] }),
+    ];
+    sinon.stub(BookingManager, "getBookings").resolves(bookings);
+
+    const rendered = await WithdrawalService.render({
+      tenantId: "tenant-1",
+      bookingIds: ["booking-1", "booking-2"],
+      bookings,
+      number: "WB-2026-0006-1",
+      groupBookingId: "G-1",
+      options: { alreadyPaid: true },
+    });
+
+    assert.strictEqual(
+      rendered.buffer.toString(),
+      "<html><body>RE-2026-0009-1</body></html>",
+    );
   });
 });

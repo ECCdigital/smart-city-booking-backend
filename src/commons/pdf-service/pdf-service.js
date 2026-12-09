@@ -722,13 +722,11 @@ class PdfService {
     ]);
 
     const withdrawnAt = refundCalculation?.cancelledAt ?? Date.now();
-    const amountEur = refundCalculation?.refundAmountEur ?? booking.priceEur;
-    const documentOptions = {
-      negative: true,
-      scale: 1,
-      targetBruttoEur: amountEur,
-      targetVatEur: booking.vatIncludedEur,
-    };
+    const { originalEur, documentOptions } = PdfService._withdrawalAmountsOf(
+      booking,
+      refundCalculation,
+    );
+    const amountEur = documentOptions.targetBruttoEur;
     const items = PdfService._buildItems(
       booking,
       allBookables,
@@ -744,8 +742,8 @@ class PdfService {
     );
 
     const settlement = buildWithdrawalSettlement({
-      originalBruttoEur: booking.priceEur,
-      originalVatEur: booking.vatIncludedEur,
+      originalBruttoEur: originalEur,
+      originalVatEur: documentOptions.targetVatEur,
       alreadyPaid,
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
@@ -765,7 +763,7 @@ class PdfService {
       alreadyPaid,
       // The account of the customer's withdrawal request.
       customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
-      originalAmount: formatters.formatCurrency(booking.priceEur),
+      originalAmount: formatters.formatCurrency(originalEur),
       refundAmount: formatters.formatCurrency(amountEur),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
@@ -824,21 +822,40 @@ class PdfService {
 
     const sum = (values) =>
       values.reduce((total, value) => total + Math.round(value * 100), 0) / 100;
-    const originalBruttoEur = sum(
-      bookings.map((booking) => booking.priceEur || 0),
+    // Each date as its single receipt reads it: the amounts of its audit.
+    const calculationOf = new Map(
+      refundCalculations.map((calculation) => [
+        calculation.bookingId,
+        calculation,
+      ]),
     );
-    const amountEur = refundCalculations.length
-      ? sum(
-          refundCalculations.map((calculation) => calculation.refundAmountEur),
-        )
-      : originalBruttoEur;
+    const members = bookings.map((booking) => {
+      const amounts = PdfService._withdrawalAmountsOf(
+        booking,
+        calculationOf.get(booking.id),
+      );
+      return {
+        ...amounts,
+        tableTotals: PdfService._buildTableTotals(
+          booking,
+          amounts.documentOptions,
+        ),
+      };
+    });
+    const originalBruttoEur = sum(members.map((m) => m.originalEur));
+    const amountEur = sum(
+      members.map((m) => m.documentOptions.targetBruttoEur),
+    );
+    const totals = PdfService._buildTotals(
+      sum(members.map((m) => m.tableTotals.bruttoEur)),
+      sum(members.map((m) => m.tableTotals.vatEur)),
+      { negative: true },
+    );
     const withdrawnAt = refundCalculations[0]?.cancelledAt ?? Date.now();
 
     const settlement = buildWithdrawalSettlement({
       originalBruttoEur,
-      originalVatEur: sum(
-        bookings.map((booking) => booking.vatIncludedEur || 0),
-      ),
+      originalVatEur: sum(members.map((m) => m.documentOptions.targetVatEur)),
       alreadyPaid,
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
@@ -863,6 +880,7 @@ class PdfService {
       location: tenant.location,
       totalAmount: formatters.formatNegativeCurrency(amountEur),
       bookingId: groupBookingId,
+      totals,
       settlement,
     };
 
@@ -1402,6 +1420,32 @@ class PdfService {
 
   static _itemAmountMultiplier(item) {
     return item.ignoreAmount ? 1 : item.amount;
+  }
+
+  /**
+   * The amounts a withdrawal receipt reads for one booking (ticket 1559):
+   * those the withdrawal recorded in its audit, not a price changed since.
+   * The original amount is the audit's, the items and the VAT are scaled
+   * from the booking's current price to it, and the amount credited is the
+   * audit's refund. Without an audit, the booking's price.
+   *
+   * @param {Object} booking
+   * @param {Object} [calculation] The refund audit of the withdrawal
+   * @returns {{ originalEur: number, documentOptions: { negative: true, scale: number, targetBruttoEur: number, targetVatEur: number } }}
+   */
+  static _withdrawalAmountsOf(booking, calculation) {
+    const priceEur = Number(booking.priceEur) || 0;
+    const originalEur = calculation?.originalAmountEur ?? priceEur;
+    const scale = priceEur > 0 ? originalEur / priceEur : 1;
+    return {
+      originalEur,
+      documentOptions: {
+        negative: true,
+        scale,
+        targetBruttoEur: calculation?.refundAmountEur ?? originalEur,
+        targetVatEur: PdfService._scaleCurrency(booking.vatIncludedEur, scale),
+      },
+    };
   }
 
   static _buildTableTotals(booking, options = {}) {

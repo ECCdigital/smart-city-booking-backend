@@ -32,9 +32,10 @@ Custom cancellation templates are not rewritten automatically. Tenants using a c
 - `withdrawalNumber` — the full document number
 - `bookingId` — the withdrawn booking
 - `withdrawalDate` — date and time the withdrawal was accepted
-- `hasOriginalDocument` — whether the booking had an invoice or receipt; then `originalInvoiceNumber` and `originalInvoiceDate`
+- `hasOriginalDocument` — whether the booking had an invoice or receipt; then `originalInvoiceNumber` and `originalInvoiceDate`; for a series the numbers of every date's invoice or receipt, each once, separated by commas, and the date of the first
 - `alreadyPaid` — whether the booking was paid: the amount is refunded in full, otherwise the invoiced amount lapses
-- `originalAmount` — formatted gross amount of the original invoice
+- `originalAmount` — formatted gross amount of the original invoice, as the withdrawal recorded it: a price changed afterwards does not count, and items and totals are scaled to it
 - `refundAmount` / `totalAmount` — formatted amount credited (`totalAmount` negative)
+- `totals` — the totals of the table, negative, for a series the sum of its dates
 - `mainContent` — the settlement table, laid out like the cancellation receipt's (partial `pdfCancellationSettlementTable`): original invoice, its reversal („Widerruf“), the amount paid and the rest, „Verbleibende Erstattung“ where something was paid, „Verbleibender Betrag“ of 0 otherwise; no row for a share kept, a withdrawal costs nothing
 - `settlement` — its rows: `rows[]` and `remaining`, as for the cancellation receipt
