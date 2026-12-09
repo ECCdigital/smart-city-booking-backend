@@ -16,7 +16,7 @@ const {
   GroupBooking,
 } = require("../../src/commons/entities/groupBooking/groupBooking");
 const {
-  SKIPPED,
+  skip,
 } = require("../../src/commons/services/booking-lifecycle/pipeline");
 
 const DOCUMENT_ID_FIELD = {
@@ -43,17 +43,17 @@ function toDocument(booking) {
 
 /**
  * An adapter of async methods that records every call, throws for the
- * operations named in `failOn` and answers `SKIPPED` for those named in
- * `skipOn` (a tenant without a payment service, say).
+ * operations named in `failOn` and answers `skip(skipReason)` for those
+ * named in `skipOn` (a tenant without a payment service, say).
  *
  * @param {string} name The adapter's name, for the error message
  * @param {string[]} ops The method names to expose
- * @param {{ failOn?: string[], skipOn?: string[], returns?: Object<string, Function> }} [options]
+ * @param {{ failOn?: string[], skipOn?: string[], skipReason?: string, returns?: Object<string, Function> }} [options]
  */
 function recordingAdapter(
   name,
   ops,
-  { failOn = [], skipOn = [], returns = {} } = {},
+  { failOn = [], skipOn = [], skipReason = "skipped", returns = {} } = {},
 ) {
   const adapter = {
     name,
@@ -68,7 +68,7 @@ function recordingAdapter(
         throw new Error(`${name}.${op} failed (simulated)`);
       }
       if (adapter.skipOn.has(op)) {
-        return SKIPPED;
+        return skip(skipReason);
       }
       return returns[op] ? returns[op](...args) : undefined;
     };
@@ -83,10 +83,24 @@ const DEFAULT_TENANT = Object.freeze({
 });
 
 /**
+ * Whether a stored row carries the hook `expectHook` names: of its type
+ * by its id, or none of the type where the id is `null`
+ * (`BookingManager.storeBookingIfStatus`).
+ */
+function carriesHook(row, { type, id }) {
+  const hooks = (row.hooks || []).filter((hook) => hook.type === type);
+  return id === null
+    ? hooks.length === 0
+    : hooks.some((hook) => hook.id === id);
+}
+
+/**
  * The booking store: rows keyed by id, handed out as `Booking` entities.
  * `save` is the conditional write of the spec (section 5): it only writes
  * where the stored state is `expectStatus` and answers the previous row;
- * otherwise it throws `ConflictError invalid_transition`. `restore` puts a
+ * otherwise it throws `ConflictError invalid_transition`, and with
+ * `expectHook` the conflict it names where the row carries another hook.
+ * `restore` puts a
  * previous row back, `remove` takes a row out. `failOn` takes `save` or `save <bookingId>`. The
  * recorded `save` call names the fields a write removes where it does.
  * `groups` are the group bookings the seam knows, by id, handed out as
@@ -121,7 +135,10 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         .filter((row) => row && row.tenantId === tenantId)
         .map((row) => new Booking(clone(row)));
     },
-    async save(booking, { expectStatus, transition, unset = [] } = {}) {
+    async save(
+      booking,
+      { expectStatus, transition, unset = [], expectHook } = {},
+    ) {
       store.calls.push({
         op: "save",
         args:
@@ -139,6 +156,9 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
           status: row?.status,
           transition,
         });
+      }
+      if (expectHook && !carriesHook(row, expectHook)) {
+        throw new ConflictError(expectHook.conflict, { bookingId: booking.id });
       }
       const previous = clone(row);
       const next = toDocument(booking);
@@ -161,6 +181,13 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         status: previous.status,
         restored: true,
       });
+    },
+    /** The stamp of a payment link sent, on the rows. */
+    async stampPaymentLinkSent(tenantId, ids, sentAt) {
+      for (const id of ids) {
+        const row = rows.get(id);
+        if (row && row.tenantId === tenantId) row.paymentLinkSentAt = sentAt;
+      }
     },
     /** The `$push` of an issued document, as the issuance does it. */
     attach(id, attachment) {
@@ -224,7 +251,11 @@ function inMemoryDocuments(store, options = {}) {
     for (const booking of bookings) {
       booking.attachments = [...(booking.attachments || []), { ...attachment }];
     }
-    return { attachment, file: { name, buffer: Buffer.from(`%PDF-${name}`) } };
+    return {
+      attachment,
+      number: `${number}-${revision}`,
+      file: { name, buffer: Buffer.from(`%PDF-${name}`) },
+    };
   };
   return adapter;
 }
@@ -232,9 +263,10 @@ function inMemoryDocuments(store, options = {}) {
 /**
  * The mail adapter at the seam: `send(type, ctx)` records
  * `{ op: "send", args: [type, ctx] }`; `failOn` and `skipOn` name notice
- * types (`BOOKING_CONFIRMATION`), a skipped one being a notice nobody gets.
+ * types (`BOOKING_CONFIRMATION`), a skipped one being a notice nobody gets
+ * (`no_recipient`), or one the instance does not send with `mailDisabled`.
  */
-function inMemoryMail({ failOn = [], skipOn = [] } = {}) {
+function inMemoryMail({ failOn = [], skipOn = [], mailDisabled = false } = {}) {
   const adapter = {
     name: "mail",
     calls: [],
@@ -246,7 +278,10 @@ function inMemoryMail({ failOn = [], skipOn = [] } = {}) {
         throw new Error(`mail.${type} failed (simulated)`);
       }
       if (adapter.skipOn.has(type)) {
-        return SKIPPED;
+        return skip("no_recipient");
+      }
+      if (mailDisabled) {
+        return skip("mail_disabled");
       }
       return [];
     },
@@ -268,6 +303,7 @@ function inMemoryPayment({ failOn, skipOn, paymentRequest } = {}) {
   return recordingAdapter("payment", ["requestPayment"], {
     failOn,
     skipOn,
+    skipReason: "no_payment_service",
     returns:
       paymentRequest === undefined
         ? {}
@@ -278,7 +314,7 @@ function inMemoryPayment({ failOn, skipOn, paymentRequest } = {}) {
 /**
  * Every adapter at once, the way a test injects them at the one seam.
  *
- * @param {{ bookings?: Object[], groups?: Object[], tenant?: Object, failOn?: Object<string, string[]>, skipOn?: Object<string, string[]>, paymentRequest?: Object, clock?: () => number }} [options]
+ * @param {{ bookings?: Object[], groups?: Object[], tenant?: Object, failOn?: Object<string, string[]>, skipOn?: Object<string, string[]>, mailDisabled?: boolean, paymentRequest?: Object, clock?: () => number }} [options]
  */
 function inMemoryAdapters({
   bookings = [],
@@ -286,6 +322,7 @@ function inMemoryAdapters({
   tenant = DEFAULT_TENANT,
   failOn = {},
   skipOn = {},
+  mailDisabled = false,
   paymentRequest,
   clock,
 } = {}) {
@@ -302,7 +339,11 @@ function inMemoryAdapters({
       skipOn: skipOn.payment,
       paymentRequest,
     }),
-    mail: inMemoryMail({ failOn: failOn.mail, skipOn: skipOn.mail }),
+    mail: inMemoryMail({
+      failOn: failOn.mail,
+      skipOn: skipOn.mail,
+      mailDisabled,
+    }),
     workflow: inMemoryWorkflow({ failOn: failOn.workflow }),
     clock: clock || (() => 1_756_800_000_000),
   };

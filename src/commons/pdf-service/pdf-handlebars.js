@@ -47,6 +47,7 @@ const PARTIALS = {
   pdfBookingItemsTable: "booking-items-table.temp.html",
   pdfAggregatedReceiptTable: "aggregated-receipt-table.temp.html",
   pdfAggregatedBookingsTable: "aggregated-bookings-table.temp.html",
+  pdfCancellationSettlementTable: "cancellation-settlement-table.temp.html",
   pdfPageNumbers: "page-numbers.temp.html",
 };
 

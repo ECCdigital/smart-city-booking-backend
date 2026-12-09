@@ -3,15 +3,24 @@
 Tenant PDF templates use Handlebars. Cancellation templates receive the existing booking, item, total, address, and document-number values plus the following refund fields:
 
 - `cancellationDate` — exact cancellation date and time
-- `daysBeforeStart` / `daysBeforeStartLabel` — calendar days before the booking starts
+- `timeBeforeStartLabel` — time before the booking starts, such as „2 Tage“ (whole 24-hour spans from one day on) or „13 Stunden“ (below one day); „nicht verfügbar“ without a time span or once the booking has begun
+- `timeBeforeStartText` — the same as the booker reads it, below three days in days and hours („1 Tag und 22 Stunden“); empty without a time span or once the booking has begun
+- `appliedTierLabel` — the tier that applied, such as „bis 36 Stunden vor Beginn“ or „bis zum Beginn“, below the lowest deadline „unter 12 Stunden vor Beginn“ or „nach Beginn“; empty without a tier and where the tier did not set the refund (cancellation by the system, override by the administration)
+- `hoursBeforeStart` — whole hours before the booking starts
+- `daysBeforeStart` / `daysBeforeStartLabel` — whole 24-hour spans before the booking starts; calendar days until 4.4
+- `appliedTierHours` / `appliedTierDays` — deadline of the applied tier in hours, and in whole days of 24 hours
 - `suggestedRefundPercentage` — tenant-policy proposal
 - `refundPercentage` — applied percentage
+- `originalAmount` — formatted gross amount of the original invoice (for a series the sum of its members)
 - `refundAmount` — formatted refund amount
 - `cancellationFee` — formatted retained amount
 - `calculationMode` — policy/admin/system explanation
 - `adminOverride` — whether an administrator changed the proposal
-- `isFullRefund` / `hasCancellationFee` — template conditions
+- `isFullRefund` / `hasNoRefund` / `hasCancellationFee` — template conditions: 100 % refunded, 0 % refunded (for a series: every member), something kept
+- `paidInPart` / `paidAmount` / `remainingAmount` — a series of which only some members were paid (then `alreadyPaid` is false): the amount paid and the rest of the settlement, a refund or a payment as `settlement.remaining.label` says
 - `refundCalculations` — per-booking values for group cancellations
+- `mainContent` — the settlement table (partial `pdfCancellationSettlementTable`): original invoice, its reversal, the share kept with its VAT, the amount paid and the rest, „Verbleibende Erstattung“ where negative, „Verbleibende Zahlung“ where positive
+- `settlement` — its rows: `rows[]` and `remaining`, each with `label`, `netto`, `vat`, `brutto` (formatted) and `nettoEur`, `vatEur`, `bruttoEur`
 
 Custom cancellation templates are not rewritten automatically. Tenants using a custom `cancellationTemplate` must update wording that promises a full refund or complete invoice reversal before enabling partial refunds.
 
@@ -23,7 +32,10 @@ Custom cancellation templates are not rewritten automatically. Tenants using a c
 - `withdrawalNumber` — the full document number
 - `bookingId` — the withdrawn booking
 - `withdrawalDate` — date and time the withdrawal was accepted
-- `hasOriginalDocument` — whether the booking had an invoice or receipt; then `originalInvoiceNumber` and `originalInvoiceDate`
+- `hasOriginalDocument` — whether the booking had an invoice or receipt; then `originalInvoiceNumber` and `originalInvoiceDate`; for a series the numbers of every date's invoice or receipt, each once, separated by commas, and the date of the first
 - `alreadyPaid` — whether the booking was paid: the amount is refunded in full, otherwise the invoiced amount lapses
+- `originalAmount` — formatted gross amount of the original invoice, as the withdrawal recorded it: a price changed afterwards does not count, and items and totals are scaled to it
 - `refundAmount` / `totalAmount` — formatted amount credited (`totalAmount` negative)
-- `mainContent` — the credited positions as a table
+- `totals` — the totals of the table, negative, for a series the sum of its dates
+- `mainContent` — the settlement table, laid out like the cancellation receipt's (partial `pdfCancellationSettlementTable`): original invoice, its reversal („Widerruf“), the amount paid and the rest, „Verbleibende Erstattung“ where something was paid, „Verbleibender Betrag“ of 0 otherwise; no row for a share kept, a withdrawal costs nothing
+- `settlement` — its rows: `rows[]` and `remaining`, as for the cancellation receipt

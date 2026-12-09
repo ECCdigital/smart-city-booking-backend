@@ -238,7 +238,7 @@ describe("tenant controllers on the reach", function () {
         request({ reach: "own", principal: customer, params: { id: "e1" } }),
         res,
       );
-      expect(res.body).to.deep.equal([{ id: "b1" }]);
+      expect(res.body).to.deep.equal([{ id: "b1", customerUploadState: null }]);
       expect(list.firstCall.args).to.deep.equal([
         "t1",
         "e1",
@@ -257,6 +257,56 @@ describe("tenant controllers on the reach", function () {
       );
       expect(res.statusCode).to.equal(404);
       expect(res.body).to.include({ code: "event_not_found" });
+    });
+
+    describe("the references of customer uploads", function () {
+      const withUploads = () => [
+        {
+          id: "b1",
+          tenantId: "t1",
+          name: "Erika",
+          customerUploads: [
+            {
+              mediaId: "m1",
+              originalFileName: "ausweis.pdf",
+              category: "sensitive",
+              review: { status: "accepted", reviewedByName: "Sabine" },
+            },
+          ],
+          customerUploadRequests: [{ fieldId: "f", requestedByName: "Sabine" }],
+        },
+      ];
+      const leaveOut = (body) => {
+        expect(body).to.have.length(1);
+        expect(body[0].name).to.equal("Erika");
+        expect(body[0]).to.not.have.property("customerUploads");
+        expect(body[0]).to.not.have.property("customerUploadRequests");
+      };
+
+      it("never leave with GET /events/:id/bookings", async function () {
+        sinon.stub(BookingService, "getEventBookings").resolves(withUploads());
+        const res = response();
+        await BookingController.getEventBookings(
+          request({ reach: "any", principal: customer, params: { id: "e1" } }),
+          res,
+        );
+        expect(res.statusCode).to.equal(200);
+        leaveOut(res.body);
+      });
+
+      it("never leave with GET /bookables/:id/bookings", async function () {
+        sinon
+          .stub(BookingManager, "getRelatedBookings")
+          .resolves(withUploads());
+        const res = response();
+        await BookingController.getRelatedBookings(
+          request({ reach: "any", principal: customer, params: { id: "r1" } }),
+          res,
+          sinon.stub(),
+        );
+        expect(res.statusCode).to.equal(200);
+        leaveOut(res.body);
+      });
     });
 
     it("GET /bookables/:id/bookings: the reach's bookings without the flag", async function () {
@@ -387,6 +437,8 @@ describe("tenant controllers on the reach", function () {
   });
 
   it("asks the manager to populate a booking it found under own", async function () {
+    // The answer reads the tenant's settings for customer uploads.
+    sinon.stub(TenantManager, "getTenantsByIds").resolves([]);
     const getBooking = sinon
       .stub(BookingManager, "getBooking")
       .resolves({ id: "b1", tenantId: "t1", bookableItems: [] });

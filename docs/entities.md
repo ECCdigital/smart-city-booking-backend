@@ -45,8 +45,8 @@ Example:
   "invoiceNumberPrefix": "exmp",
   "invoiceCount": { "2024": 1 },
   "cancellationRefundTiers": [
-    { "daysBeforeStart": 20, "refundPercentage": 100 },
-    { "daysBeforeStart": 0, "refundPercentage": 50 }
+    { "hoursBeforeStart": 480, "refundPercentage": 100 },
+    { "hoursBeforeStart": 12, "refundPercentage": 50 }
   ],
   "paymentPurposeSuffix": "Example 123 4 56",
   "applications": [],
@@ -80,7 +80,7 @@ Example:
 
 > **Note:** Sensitive information (e.g. `noreplyPassword`, payment-related secrets) is stored encrypted in the database.
 
-`cancellationRefundTiers` defines the tenant-wide refund proposal at cancellation time. Thresholds use calendar days in `Europe/Berlin`. An empty array preserves the default full refund. Below the lowest configured threshold, that tier continues to apply.
+`cancellationRefundTiers` defines the tenant-wide refund proposal at cancellation time. Each tier names its threshold `hoursBeforeStart` in whole hours before the start of the booking (the Admin UI enters days of 24 hours or hours); a cancellation counts the hours that actually pass until the start, rounded down. Until 4.4 thresholds were calendar days (`daysBeforeStart`) in `Europe/Berlin`. An empty array preserves the default full refund. Below the lowest configured threshold, that tier continues to apply.
 
 `legalDocuments` holds the legal documents of the tenant, in the same role the instance fields `dataProtection`, `legalNotice` and `termsAndConditions` play for the deployment as a whole. Unlike those it is a list of `{ type, title, reference }`, where `type` is one of `dataProtection`, `legalNotice`, `termsAndConditions`, `rightOfWithdrawal` or `other`. A known type appears at most once and carries no title — its label comes from the admin UI translation; `other` requires a title and no two `other` documents may share one. `reference` is a media reference: a `public` medium of the same tenant, or an external link. On the way out it carries the address it resolves to in `url`; the public tenant export does not include the field. Tenant documents are filed and maintained here, they are not delivered to end users.
 
@@ -211,6 +211,7 @@ Example:
   "title": "Example Title",
   "description": "Example Description",
   "isPublic": true,
+  "sortPriority": 50,
   "imgUrl": "https://example.com/image.jpg",
   "flags": ["flag1", "flag2"],
   "tags": ["tag1", "tag2"],
@@ -291,6 +292,7 @@ Example:
     }
   ],
   "priceType": "per-item",
+  "priceCountStartedHours": false,
   "priceValueAddedTax": 19,
   "enableCoupons": true,
 
@@ -345,6 +347,7 @@ Key fields of a bookable:
 | description                  | Description of the bookable.                                                                                                                                                                                                                                       |
 | location                     | Geo object with `coordinates`, `display_address`, `address`, and `meta` (same shape as Event location).                                                                                                                                                            |
 | isPublic                     | If `false`, the bookable is hidden from public listings.                                                                                                                                                                                                           |
+| sortPriority                 | Sort priority (glossary „Sortierpriorität“): whole number 0–100, higher first, default `50`. A value sent in is rounded, then held to 0–100, never an error; missing or non-numeric is `50`, also for a bookable stored without it.                                |
 | isBookable                   | If `false`, the bookable cannot be checked out.                                                                                                                                                                                                                    |
 | amount                       | Available capacity/amount. `null` means unlimited.                                                                                                                                                                                                                 |
 | minBookingDuration           | Minimum booking duration in minutes (if schedule-related).                                                                                                                                                                                                         |
@@ -367,6 +370,7 @@ Key fields of a bookable:
 | blockPeriods                 | Block periods with `id`, `label`, `startWeekday`, `startTime`, `endWeekday`, `endTime`.                                                                                                                                                                            |
 | priceCategories              | List of price categories including price, interval, affected weekdays and holidays.                                                                                                                                                                                |
 | priceType                    | Price type (e.g. `per-hour`, `per-day`, `per-item`, `per-square-meter`).                                                                                                                                                                                           |
+| priceCountStartedHours       | If `true`, an hour price counts every started hour from the booking's begin in full; otherwise it is reckoned by the minute. A day price counts started days with `fixedPrice` instead.                                                                            |
 | priceValueAddedTax           | VAT rate (in percent) applied to this bookable.                                                                                                                                                                                                                    |
 | enableCoupons                | If `true`, coupons can be applied to this bookable.                                                                                                                                                                                                                |
 | tags                         | Tags used for internal grouping and filtering.                                                                                                                                                                                                                     |
@@ -474,10 +478,10 @@ Key fields of a booking:
 
 Cancellation attachments may contain a `cancellation` object with:
 
-- `cancelledAt` and `daysBeforeStart`
+- `cancelledAt` and `hoursBeforeStart` (whole hours before the start; audits stored until 4.4 carry calendar days in `daysBeforeStart` instead)
 - original, refunded and retained Euro amounts
 - proposed and applied refund percentages
-- the applied tier threshold
+- the applied tier threshold (`appliedTierHours`; `appliedTierDays` until 4.4)
 - origin (`user`, `admin`, or `system`) and administrator override status
 - the acting administrator ID, when applicable
 - a reference to the original invoice or receipt
@@ -638,6 +642,7 @@ Example:
     "theme": { "colors": { "primary": "", "secondary": "", "accent": "" } },
     "header": "primary",
     "authLogoSize": "sm",
+    "authCardStyle": "glass",
     "logoDark": null,
     "footerLogos": [],
     "font": null,
@@ -650,7 +655,7 @@ Example:
 
 > **Note:** `publicOffersEnabled` and `portalUrl` replace the legacy fields `enableCatalog` and `catalogUrl`. Instance-level **branding** (theme, logo) applies to catalogs and the public portal; it is not stored on the Catalog entity itself.
 >
-> The appearance in `branding` (map #510): `theme.colors.accent` is `""` (none) or `#rrggbb`, `header` is `neutral`, `primary` or `secondary`, `authLogoSize` (logo on the sign-in pages) is `sm`, `md` or `lg`. `PUT /api/instances` refuses any other value; a field an instance never stored reads as its default shown above. Defaults and the check live in `src/commons/services/instance/branding-schema.js`.
+> The appearance in `branding` (map #510): `theme.colors.accent` is `""` (none) or `#rrggbb`, `header` is `neutral`, `primary` or `secondary`, `authLogoSize` (logo on the sign-in pages) is `sm`, `md` or `lg`, `authCardStyle` (cards on the sign-in pages, translucent with blur or opaque) is `glass` or `solid`. `PUT /api/instances` refuses any other value; a field an instance never stored reads as its default shown above. Defaults and the check live in `src/commons/services/instance/branding-schema.js`.
 >
 > `logoDark` is the variant of the app logo for the dark mode: `null` or `{ "source": "media", "mediaId": "…" }`, a public image of the instance library (refused otherwise: `media_reference_not_public`, `media_reference_wrong_kind`, `media_reference_unknown`, or `400 ValidationError` for any other shape). It goes out with its `url`; the Theme Bundle carries it as `logoDark` with `url`, `width` and `height` while `active` is on, `null` otherwise. A medium held there cannot be deleted or turned internal (`409 media_in_use`).
 >

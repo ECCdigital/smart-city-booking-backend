@@ -4,6 +4,18 @@ Multi-Tenant-Backend für die Buchung kommunaler Ressourcen (Räume, Flächen, G
 
 ## Language
 
+### Buchungsobjekte
+
+**Bookable (Buchungsobjekt)**:
+Was ein Mandant zum Buchen anbietet: ein Raum, ein Ort, eine Ressource oder ein Ticket eines Events. Gehört genau einem Mandanten; mit den Events zusammen sind die Bookables seine Angebote.
+_Code_: `bookable`
+_Avoid_: Ressource (das ist nur eine Art), Objekt, Artikel
+
+**Sortierpriorität (eines Bookables)**:
+Eine Ganzzahl von 0 bis 100 am Bookable, die sagt, wie weit vorn es in den Listen und Einbettungen seines Mandanten steht: höher steht weiter vorn, Standard ist 50. Kein Listenplatz: Mehrere Bookables dürfen denselben Wert haben, und wer einen Wert ändert, ändert nur dieses Bookable. Gespeichert wird nachsichtig: erst auf eine Ganzzahl gerundet, dann auf 0 bis 100 begrenzt, ohne Fehler; ein fehlender oder nicht zahliger Wert wird 50, und ein Bookable ohne gespeicherten Wert zählt als 50. Wer das Bookable ändern darf, darf auch sie ändern.
+_Code_: `sortPriority`
+_Avoid_: Sortierindex, Listenplatz, Position, Rang, Reihenfolge (das ist das Ergebnis)
+
 ### Custom Fields
 
 **Mail-Sichtbarkeit (eines Custom Fields)**:
@@ -266,7 +278,7 @@ Der Lebenszyklus-Übergang, der den Inhalt einer Buchung ändert — Zeiten, Pos
 _Avoid_: Update (als Übergangsname), Bearbeiten, Flag-Kombination speichern
 
 **Gruppenzustand**:
-Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
+Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein widerrufener Termin zählt nicht mehr mit: Zahlung, Storno und Sammelbetrag der Serie umfassen nur die übrigen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
 _Avoid_: Gruppenstatus (als gespeicherter Wert — den gibt es nicht), allCommitted/allPaid (das sind Ableitungen über die Flags), Sammelstatus
 
 **Fehlerpolitik (eines Effekts)**:

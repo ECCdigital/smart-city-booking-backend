@@ -1,6 +1,9 @@
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const Handlebars = require("handlebars");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
+const { personHash } = require("../../middleware/log-hash");
 const TenantManager = require("../data-managers/tenant-manager");
 const InstanceManager = require("../data-managers/instance-manager");
 const { retry } = require("../utilities/retry");
@@ -35,10 +38,16 @@ Handlebars.registerPartial(
 `,
 );
 
-const logger = bunyan.createLogger({
-  name: "mail-service.js",
-  level: process.env.LOG_LEVEL,
-});
+// The money of a cancellation, below the booking details of both wrappers.
+Handlebars.registerPartial(
+  "cancellationSettlement",
+  fs.readFileSync(
+    path.join(__dirname, "templates", "cancellation-settlement.hbs"),
+    "utf-8",
+  ),
+);
+
+const logger = createComponentLogger("mail-service");
 
 const TRANSPORTER_MAX_AGE = 30 * 60 * 1000;
 const MAX_TEMPLATE_CACHE_SIZE = 100;
@@ -62,6 +71,32 @@ const templateCache = new Map();
 const transporterPool = new Map();
 /** The tenant configurations the fallback to the instance was warned about. */
 const warnedFallbacks = new Set();
+
+/**
+ * The line `mail.send` (ECCdigital/tickets#1419): one per booking the mail
+ * is about, one without a booking for a mail of an account; `failed` on
+ * error. `mail_to` is the one plain address the log carries.
+ */
+function logSend(mail, { result, reason, err }) {
+  const bookingIds = mail.bookingIds?.length ? mail.bookingIds : [undefined];
+  for (const bookingId of bookingIds) {
+    logger[result === "failed" ? "error" : "info"](
+      {
+        logEvent: "mail.send",
+        tenantId: mail.tenantId ?? undefined,
+        mailType: mail.type,
+        mailTo: mail.to || undefined,
+        bookingId,
+        groupId: mail.groupBookingId ?? undefined,
+        userHash: personHash(mail.to),
+        result,
+        reason,
+        err,
+      },
+      `Mail ${mail.type}: ${result}`,
+    );
+  }
+}
 
 /** The no-reply account of an instance or a tenant, nothing else. */
 function mailConfigOf(source) {
@@ -254,11 +289,13 @@ class MailerService {
 
   /**
    * Sends a mail value (glossary "Mitteilung", spec section 2.1) over the
-   * transport it chooses.
+   * transport it chooses, and writes `mail.send` per booking it is about.
    *
    * @param {Object} mail
    * @param {string} mail.type The notice type, for the log
    * @param {string|null} [mail.tenantId] The tenant; null for an instance mail
+   * @param {string[]} [mail.bookingIds] The bookings the mail is about, for the log
+   * @param {string|null} [mail.groupBookingId] Their group, for the log
    * @param {string} mail.to The one recipient
    * @param {string} [mail.bcc] A copy
    * @param {string} mail.subject
@@ -268,40 +305,24 @@ class MailerService {
    *   | { status: "skipped", reason: "mail_disabled" | "no_recipient" }>}
    * @throws {Error} What the transport threw after three attempts
    */
-  static async send({
-    type,
-    tenantId = null,
-    to,
-    bcc,
-    subject,
-    html,
-    attachments = [],
-  }) {
-    const context = tenantId ? `for tenant ${tenantId}` : "Instance";
+  static async send(mail) {
+    const { tenantId = null, to, bcc, subject, html, attachments = [] } = mail;
     try {
       const instance = await InstanceManager.getInstance(false);
 
-      if (instance.mailEnabled === false) {
-        logger.info(
-          `${context} -- mail disabled, skipping ${type} to ${to} with subject ${subject}`,
-        );
-        return { status: "skipped", reason: "mail_disabled" };
-      }
-
-      if (!to) {
-        logger.warn(
-          `${context} -- no recipient for ${type} with subject ${subject}`,
-        );
-        return { status: "skipped", reason: "no_recipient" };
+      for (const reason of [
+        instance.mailEnabled === false && "mail_disabled",
+        !to && "no_recipient",
+      ]) {
+        if (reason) {
+          logSend(mail, { result: "skipped", reason });
+          return { status: "skipped", reason };
+        }
       }
 
       const { transport, mailConfig } = await MailerService.chooseTransport(
         instance,
         tenantId,
-      );
-
-      logger.info(
-        `${context} -- sending ${type} to ${to} with subject ${subject} via ${transport}`,
       );
 
       const transporter = MailerService.getTransporter(mailConfig);
@@ -317,16 +338,16 @@ class MailerService {
           }),
         { attempts: 3 },
       );
-      logger.info(`${context} -- Mail sent successfully to ${to}`);
+      logSend(mail, { result: "ok" });
 
       return {
         status: "sent",
         transport,
         ...(info?.messageId && { messageId: info.messageId }),
       };
-    } catch (error) {
-      logger.error(`Error sending mail to ${to}: ${error.message}`);
-      throw error;
+    } catch (err) {
+      logSend(mail, { result: "failed", err });
+      throw err;
     }
   }
 }

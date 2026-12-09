@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { bookingSchemaDefinition } = require("../../schemas/bookingSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
 const { BookingHook, BOOKING_HOOK_TYPES } = require("./bookingHook");
@@ -11,10 +11,7 @@ const {
   statusFromFlags,
 } = require("../../services/booking-lifecycle/booking-state");
 
-const logger = bunyan.createLogger({
-  name: "booking-entity",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-entity");
 
 /** The three flags the entity derives from `status` (booking-state.js). */
 const DERIVED_FLAGS = Object.freeze(["isCommitted", "isPayed", "isRejected"]);
@@ -137,6 +134,13 @@ class Booking {
     // booking without one stays without.
     delete defaults.bookedVia;
     delete defaults.isBusiness;
+    // Nor have the moments of the invoice and payment link notices: a write of the whole
+    // booking that did not read them leaves them as stored.
+    delete defaults.invoiceRelevantChangedAt;
+    delete defaults.invoiceNoticeDismissedAt;
+    delete defaults.priceChangedAt;
+    delete defaults.paymentLinkSentAt;
+    delete defaults.paymentLinkNoticeDismissedAt;
     Object.assign(this, defaults, fields);
 
     defineStateAccessors(this);
@@ -296,9 +300,9 @@ class Booking {
   }
 
   /**
-   * Drops the refund state (glossary "Erstattungsstand") for a reader who
-   * is not the administration: the booker gets the refund audit, never
-   * whether the refund was paid out.
+   * Drops the refund state (glossary "Erstattungsstand") and the payment
+   * state for a reader who is not the administration: the booker gets the
+   * refund audit, never whether the refund was paid out or the fee received.
    * @returns {Booking} this (for chaining)
    */
   hideRefundState() {
@@ -307,6 +311,9 @@ class Booking {
       delete audit.refundState;
       delete audit.refundCompletedAt;
       delete audit.refundCompletedByUserId;
+      delete audit.paymentState;
+      delete audit.paymentCompletedAt;
+      delete audit.paymentCompletedByUserId;
       this.cancellationRefund = audit;
     }
     return this;

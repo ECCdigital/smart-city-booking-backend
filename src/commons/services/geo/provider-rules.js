@@ -15,15 +15,12 @@
  * was asked.
  */
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
 const RateLimiter = require("../rate-limit/rate-limiter");
 const { ServiceUnavailableError } = require("../../../errors/BaseError");
 
-const logger = bunyan.createLogger({
-  name: "geo-provider-rules.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("geo-provider-rules");
 
 /**
  * Counts one attempt against a limit of the geo services.

@@ -767,7 +767,7 @@ describe("group booking lifecycle: cancel", function () {
     ).to.deep.equal([undefined, undefined]);
   });
 
-  it("rejects a group of requests: rejected, the document, the rejection mail", async function () {
+  it("rejects a group of requests: rejected, no document, the rejection mail without attachment", async function () {
     const { adapters, lifecycle } = groupOf("requested");
 
     const outcome = await lifecycle.cancel(TENANT, GROUP, {
@@ -783,11 +783,37 @@ describe("group booking lifecycle: cancel", function () {
     expect(
       adapters.store.rows.get("B-1").cancellationRefund.cancelledFrom,
     ).to.equal(undefined);
+    expect(adapters.documents.calls).to.deep.equal([]);
     const [rejection] = adapters.mail.calls;
     expect(rejection.args[0]).to.equal("BOOKING_REJECTION");
-    expect(rejection.args[1].attachments.map((f) => f.name)).to.deep.equal([
-      "cancellation-1.pdf",
-    ]);
+    expect(rejection.args[1].attachments).to.deep.equal([]);
+  });
+
+  it("rejects a group of requests free of charge, whatever the tiers or an admin override say", async function () {
+    const adapters = inMemoryAdapters({
+      bookings: [member("B-1"), member("B-2")],
+      groups: [group(["B-1", "B-2"])],
+      tenant: {
+        id: TENANT,
+        cancellationRefundTiers: [{ daysBeforeStart: 0, refundPercentage: 50 }],
+      },
+    });
+    const lifecycle = createGroupBookingLifecycle(adapters);
+
+    await lifecycle.cancel(TENANT, GROUP, {
+      trigger: TRIGGER.ADMIN,
+      reason: "Kein Platz",
+      refundPercentage: 25,
+    });
+
+    for (const id of ["B-1", "B-2"]) {
+      expect(adapters.store.rows.get(id).cancellationRefund, id).to.include({
+        rejection: true,
+        appliedRefundPercentage: 100,
+        refundAmountEur: 40,
+        cancellationFeeEur: 0,
+      });
+    }
   });
 
   it("cancels a free group without a document", async function () {
@@ -1349,5 +1375,81 @@ describe("group booking lifecycle: reinstate", function () {
     const error = await failing(lifecycle.reinstate(TENANT, GROUP, {}));
 
     expect(error).to.be.an("error");
+  });
+});
+
+describe("group booking lifecycle: a series with a withdrawn date", function () {
+  /** A series of A withdrawn and B in `status`. */
+  function withdrawnAnd(status) {
+    const adapters = inMemoryAdapters({
+      paymentRequest: { form: "link", paymentUrl: "https://pay.test/G-1" },
+      bookings: [
+        member("B-1", {
+          status: "withdrawn",
+          cancellationRefund: { cancelledFrom: "payment_due" },
+        }),
+        member("B-2", { status }),
+      ],
+      groups: [group(["B-1", "B-2"])],
+    });
+    return { adapters, lifecycle: createGroupBookingLifecycle(adapters) };
+  }
+
+  it("pays the other dates: B confirmed with the receipt, the withdrawn A untouched", async function () {
+    const { adapters, lifecycle } = withdrawnAnd("payment_due");
+
+    const outcome = await lifecycle.pay(TENANT, GROUP, {
+      trigger: TRIGGER.PAYMENT,
+    });
+
+    expect(outcome.bookingIds).to.deep.equal(["B-2"]);
+    expect(states(adapters)).to.deep.equal(["withdrawn", "confirmed"]);
+    expect(adapters.store.calls).to.deep.equal([
+      { op: "save", args: ["B-2", "payment_due"] },
+    ]);
+    const [issue] = adapters.documents.calls;
+    expect(issue.args[0].bookingIds).to.deep.equal(["B-2"]);
+    const [confirmation] = adapters.mail.calls;
+    expect(confirmation.args[1].bookingIds).to.deep.equal(["B-2"]);
+  });
+
+  it("cancels the other dates, the withdrawn A untouched", async function () {
+    const { adapters, lifecycle } = withdrawnAnd("payment_due");
+
+    await lifecycle.cancel(TENANT, GROUP, { trigger: TRIGGER.ADMIN });
+
+    expect(states(adapters)).to.deep.equal(["withdrawn", "cancelled"]);
+    const [issue] = adapters.documents.calls;
+    expect(issue.args[0].bookingIds).to.deep.equal(["B-2"]);
+  });
+
+  it("sends the payment link again for the other dates only", async function () {
+    const { adapters, lifecycle } = withdrawnAnd("payment_due");
+
+    await lifecycle.sendPaymentLink(TENANT, GROUP);
+
+    const [request] = adapters.payment.calls;
+    expect(request.args[0].bookingIds).to.deep.equal(["B-2"]);
+  });
+
+  it("refuses a series withdrawn in full: 409 invalid_transition", async function () {
+    const adapters = inMemoryAdapters({
+      bookings: ["B-1", "B-2"].map((id) =>
+        member(id, {
+          status: "withdrawn",
+          cancellationRefund: { cancelledFrom: "payment_due" },
+        }),
+      ),
+      groups: [group(["B-1", "B-2"])],
+    });
+    const lifecycle = createGroupBookingLifecycle(adapters);
+
+    const error = await failing(
+      lifecycle.pay(TENANT, GROUP, { trigger: TRIGGER.PAYMENT }),
+    );
+
+    expect(error).to.be.instanceOf(ConflictError);
+    expect(error.code).to.equal("invalid_transition");
+    expect(adapters.store.calls).to.deep.equal([]);
   });
 });

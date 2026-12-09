@@ -43,16 +43,25 @@ const SECOND_DECISIONS = {};
  *     projection (the projections themselves are the managers', ADR 0003)
  *   - `?includePrivate` on the public event calendar, the one place a
  *     reach beyond `public` is asked for on a public route - stays
+ *   - the refund preview of a booking: under `own` the customer's
+ *     preview of cancelling their own booking, the tiers, under `any` the
+ *     administration's, a request as its rejection (tickets#1360) - stays
  */
 const REACH_BRANCHES = {
   platform: {
-    "api/controllers/booking-controller.js": { reach: 2 }, // stays: ?public=true
+    "api/controllers/booking-controller.js": { reach: 3 }, // stays: ?public=true, refund preview
+    // stays: the customer uploads of the own bookings
+    // (`readCustomerUploads`), and the reviewer's
+    // name for the reach `any` alone
+    "api/controllers/customer-upload-answer.js": { reach: 1, withinReach: 1 },
     "api/controllers/ical-controller.js": { readsRecords: 1 }, // stays: ?includePrivate
     "api/controllers/role-controller.js": { reach: 1 }, // 05
   },
   services: {
     "access/access-service.js": { reach: 1 }, // stays: managesUnder
-    "media/media-rights.js": { readsRecords: 4, withinReach: 5 }, // stays: the bundle
+    // stays: the bundle; a customer upload of one's own booking only until
+    // its check
+    "media/media-rights.js": { reach: 1, readsRecords: 5, withinReach: 6 },
   },
 };
 

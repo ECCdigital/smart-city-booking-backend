@@ -2,6 +2,10 @@ const {
   BookableManager,
 } = require("../../../commons/data-managers/bookable-manager");
 const EventManager = require("../../../commons/data-managers/event-manager");
+const {
+  orderBookables,
+  parseBookableIds,
+} = require("../../../commons/services/bookable-list-order");
 const { scopeOf } = require("../../../commons/services/authorization");
 const MembershipManager = require("../../../commons/data-managers/membership-manager");
 const InstanceManager = require("../../../commons/data-managers/instance-manager");
@@ -13,6 +17,7 @@ const {
   GroupBookingPermissions,
 } = require("../../../commons/utilities/group-booking-permissions");
 const { NotFoundError } = require("../../../errors/BaseError");
+const { failRequestWith } = require("../../../middleware/logger");
 
 /**
  * The JSON embed engine: every page reads through the managers with the
@@ -28,6 +33,7 @@ class JSONController {
   // (`tenant_not_found`, `authentication_required`,
   // `tenant_membership_required`); the embed API keeps its own body shape.
   static _sendCatalogAccessError(res, error) {
+    failRequestWith(res, error);
     return res.status(error.statusCode || 500).json({
       success: false,
       message: error.message || "Internal server error",
@@ -95,7 +101,7 @@ class JSONController {
 
   static async getBookables(req, res) {
     const { tenant: tenantId } = req.params;
-    const { type, ids } = req.query;
+    const { type, sort } = req.query;
 
     const identity = req.user;
 
@@ -125,14 +131,12 @@ class JSONController {
         bookables = bookables.filter((bookable) => bookable.type === type);
       }
 
-      if (ids) {
-        const idsArray = ids.split(",");
-        bookables = bookables.filter((bookable) =>
-          idsArray.includes(bookable.id),
-        );
+      const ids = parseBookableIds(req.query.ids);
+      if (ids.length > 0) {
+        bookables = bookables.filter((bookable) => ids.includes(bookable.id));
       }
 
-      bookables.reverse();
+      bookables = orderBookables(bookables, { ids, sort });
 
       const allRelatedIds = [
         ...new Set(bookables.flatMap((b) => b.relatedBookableIds ?? [])),
@@ -414,6 +418,7 @@ class JSONController {
 
   /** The public's 404 of a tenant without a projection, a 500 for the rest. */
   static _fail(res, error, notFoundMessage) {
+    failRequestWith(res, error);
     if (error instanceof NotFoundError) {
       return res.status(404).json({ success: false, message: notFoundMessage });
     }

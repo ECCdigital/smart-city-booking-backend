@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const { DateTime } = require("luxon");
 const AccessLogManager = require("../../data-managers/access-log-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
@@ -7,10 +7,7 @@ const { ACCESS_BLOCKING_REASONS } = require("./access-blocking-reasons");
 const { OPEN_ACTIONS, OPEN_ACTION_ORIGINS } = require("./access-open-action");
 const { DOMAIN } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "access-audit-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-audit-service");
 
 const DEFAULT_EXPORT_LIMIT = 50000;
 

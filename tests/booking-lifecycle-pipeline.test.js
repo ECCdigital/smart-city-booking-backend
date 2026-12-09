@@ -13,7 +13,7 @@ const {
   policyOf,
   step,
   runPipeline,
-  SKIPPED,
+  skip,
   LifecycleError,
 } = require("../src/commons/services/booking-lifecycle/pipeline");
 const { ConflictError } = require("../src/errors/BaseError");
@@ -152,9 +152,11 @@ describe("booking lifecycle pipeline", function () {
               bookingIds: ["B-1"],
               type: "receipt",
             }),
-          { when: () => false },
+          { when: () => "free_booking" },
         ),
-        step("notify", "payment", "requestPayment", () => SKIPPED),
+        step("notify", "payment", "requestPayment", () =>
+          skip("no_payment_service"),
+        ),
         step("notify", "mail", "BOOKING_CONFIRMATION", () =>
           adapters.mail.send("BOOKING_CONFIRMATION", {
             tenantId: TENANT,
@@ -185,6 +187,13 @@ describe("booking lifecycle pipeline", function () {
       );
       expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
       expect(adapters.mail.calls).to.have.length(1);
+      expect(outcome.effects.map((effect) => effect.reason)).to.deep.equal([
+        undefined,
+        undefined,
+        "free_booking",
+        "no_payment_service",
+        undefined,
+      ]);
     });
   });
 

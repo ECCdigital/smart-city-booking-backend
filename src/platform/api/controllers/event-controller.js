@@ -1,20 +1,20 @@
+const ApiResponse = require("../../../commons/utilities/api-response");
+const { failRequestWith } = require("../../../middleware/logger");
 const EventManager = require("../../../commons/data-managers/event-manager");
 const { Event } = require("../../../commons/entities/event/event");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const EventService = require("../../../commons/services/event-service");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
 const LocationGuard = require("../../../commons/services/location/location-guard");
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
+const { answerMetaValues } = require("./meta-values-answer");
 const {
   scopeOf,
   reachesOf,
 } = require("../../../commons/services/authorization");
 
-const logger = bunyan.createLogger({
-  name: "event-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("event-controller");
 
 /**
  * Web Controller for Events.
@@ -32,18 +32,14 @@ class EventController {
   static async getEvents(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
       const events = await EventManager.getEvents(tenant, scopeOf(request));
 
-      logger.info(
-        `${tenant} -- sending ${events.length} events to user ${user?.id}`,
-      );
       response.status(200).send(events);
     } catch (err) {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.warn(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get events");
     }
   }
@@ -73,7 +69,7 @@ class EventController {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.warn(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get event");
     }
   }
@@ -101,9 +97,9 @@ class EventController {
       response.status(200).send({ bookedSeats: count });
     } catch (err) {
       if (err instanceof BaseError) {
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.warn(err);
+      failRequestWith(response, err);
       response.status(500).send("could not get booked seats count");
     }
   }
@@ -135,14 +131,13 @@ class EventController {
       );
       await EventService.createEvent(tenant, event, user, withTicketsBoolean);
 
-      logger.info(`${tenant} -- created event ${event.id} by user ${user?.id}`);
+      logger.info(`${tenant} -- created event ${event.id}`);
       response.sendStatus(201);
     } catch (err) {
       if (err instanceof BaseError) {
-        logger.warn({ err: err.toJSON() }, `${err.name}: ${err.code}`);
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not create event");
     }
   }
@@ -191,14 +186,13 @@ class EventController {
         existingEvent,
         request.principal?.userId ?? user?.id ?? null,
       );
-      logger.info(`${tenant} -- updated event ${event.id} by user ${user?.id}`);
+      logger.info(`${tenant} -- updated event ${event.id}`);
       response.sendStatus(201);
     } catch (err) {
       if (err instanceof BaseError) {
-        logger.warn({ err: err.toJSON() }, `${err.name}: ${err.code}`);
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not update event");
     }
   }
@@ -206,7 +200,6 @@ class EventController {
   static async removeEvent(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       const id = request.params.id;
       if (id) {
@@ -216,49 +209,49 @@ class EventController {
         }
 
         await EventManager.removeEvent(id, tenant);
-        logger.info(`${tenant} -- removed event ${id} by user ${user?.id}`);
+        logger.info(`${tenant} -- removed event ${id}`);
         response.sendStatus(200);
       } else {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("could not remove event");
     }
   }
 
+  /**
+   * `GET /events/_meta/tags`: each tag of the events within the reach once
+   * (`event.meta`): those of the public's list, or of the tenant's whole for
+   * the staff.
+   */
   static async getTags(request, response, next) {
-    try {
-      const tenant = request.params.tenant;
-      const user = request.user;
-
-      // The aggregate over the events within the reach: the public's
-      // list, or the tenant's whole for the staff (`event.meta`).
-      const events = await EventManager.getEvents(tenant, scopeOf(request));
-      const tags = events
-        .map((e) => e.information?.tags || [])
-        .flat()
-        .filter((value, index, self) => self.indexOf(value) === index);
-
-      logger.info(
-        `${tenant} -- sending ${tags.length} tags to user ${user?.id}`,
-      );
-      response.status(200).send(tags);
-    } catch (err) {
-      if (err instanceof BaseError) {
-        return next(err);
-      }
-      logger.error(err);
-      response.status(500).send("could not get tags");
-    }
+    return answerMetaValues(request, response, next, {
+      name: "tags",
+      offersOf: (tenant, scope) => EventManager.getEvents(tenant, scope),
+      valuesOf: (e) => e.information?.tags || [],
+    });
   }
+
+  /**
+   * `GET /events/_meta/flags`: each flag of the events within the reach once,
+   * as `getTags` (ECCdigital/tickets#1114).
+   */
+  static async getFlags(request, response, next) {
+    return answerMetaValues(request, response, next, {
+      name: "flags",
+      offersOf: (tenant, scope) => EventManager.getEvents(tenant, scope),
+      valuesOf: (e) => e.information?.flags || [],
+    });
+  }
+
   static async countCheck(request, response) {
     try {
       const tenant = request.params.tenant;
       const isCreateAllowed = await EventManager.checkPublicEventCount(tenant);
       response.status(200).send(isCreateAllowed);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not check if creation is possible");
     }
   }

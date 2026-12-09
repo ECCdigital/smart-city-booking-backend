@@ -6,11 +6,12 @@ const {
   Booking,
   BOOKING_HOOK_TYPES,
 } = require("../../../commons/entities/booking/booking");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const ReceiptService = require("../../../commons/services/payment/receipt-service");
 const InvoiceService = require("../../../commons/services/payment/invoice-service");
 const {
-  issue: issueDocument,
+  issueByAdministration,
 } = require("../../../commons/services/documents/document-issuance");
 const {
   BaseError,
@@ -28,11 +29,17 @@ const BookingCheckout = require("../../../commons/services/checkout/booking-chec
 const {
   bookingLifecycle,
   bookingDeletion,
+  assertDeletionConfirmed,
   STATUS,
   TRANSITION,
   TRIGGER,
 } = require("../../../commons/services/booking-lifecycle");
 const { answerTransitionError } = require("./transition-error-answer");
+const {
+  withCustomerUploadState,
+  customerUploadScopeOf,
+} = require("./customer-upload-answer");
+
 const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
@@ -56,13 +63,14 @@ const {
 } = require("../../../commons/services/booking/booking-customer-view");
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const {
+  withdrawalRequestBankDetailsOf,
+} = require("../../../commons/services/booking/withdrawal-request");
+const {
   CancellationRefundService,
+  refundBankDetails,
 } = require("../../../commons/services/payment/cancellation-refund-service");
 
-const logger = bunyan.createLogger({
-  name: "booking-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-controller");
 
 /**
  * A booking as the request describes it, for the update and the upsert
@@ -110,7 +118,6 @@ class BookingController {
   static async getBookings(request, response, next) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       if (request.query.public === "true") {
         // The public's view, whoever asks (ADR 0003: a handler asks
@@ -123,9 +130,6 @@ class BookingController {
           BookingController.anonymizeBooking(b),
         );
 
-        logger.info(
-          `${tenant} -- sending ${anonymizedBookings.length} anonymized bookings to user ${user?.id}`,
-        );
         return response.status(200).send(anonymizedBookings);
       }
 
@@ -152,15 +156,18 @@ class BookingController {
         },
       );
 
-      logger.info(
-        `${tenant} -- sending ${allowedBookings.length} allowed bookings to user ${user?.id}`,
+      await withCustomerUploadState(
+        allowedBookings,
+        allowedBookings,
+        customerUploadScopeOf(request),
       );
+
       response.status(200).send(allowedBookings);
     } catch (err) {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get bookings");
     }
   }
@@ -174,7 +181,6 @@ class BookingController {
   static async getAssignedBookings(request, response) {
     try {
       const tenant = request.params.tenant;
-      const user = request.user;
 
       // "My bookings" is the domain's read by the user (`self` reaches no
       // record, ticket 22). Not populated: `_populated` names the workflow
@@ -193,13 +199,13 @@ class BookingController {
         (booking) => booking.exportCustomer(),
         { withWithdrawalUrl: true },
       );
+      // Each with its group, for proofs handed in for several bookings of
+      // a series at once.
+      await withCustomerUploadState(view, bookings, null, { withGroup: true });
 
-      logger.info(
-        `${tenant} -- sending ${bookings.length} assigned bookings to user ${user?.id}`,
-      );
       response.status(200).send(view);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get assigned bookings");
     }
   }
@@ -302,13 +308,20 @@ class BookingController {
 
         response.status(200).send(anonymizedBookings);
       } else {
+        // The references of customer uploads never leave; the route reads
+        // no state of them.
+        await withCustomerUploadState(
+          bookings,
+          bookings,
+          customerUploadScopeOf(request),
+        );
         response.status(200).send(bookings);
       }
     } catch (err) {
       if (err instanceof BaseError) {
         return next(err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get related bookings");
     }
   }
@@ -321,7 +334,6 @@ class BookingController {
    */
   static async getBooking(request, response) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const id = request.params.id;
 
@@ -336,13 +348,17 @@ class BookingController {
         if (!booking) {
           return BookingController._notFound(response, id);
         }
-        logger.info(`${tenantId} -- sending booking ${id} to user ${user?.id}`);
+        await withCustomerUploadState(
+          [booking],
+          [booking],
+          customerUploadScopeOf(request),
+        );
         response.status(200).send(booking);
       } else {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get booking");
     }
   }
@@ -356,7 +372,6 @@ class BookingController {
    */
   static async getBookingStatus(request, response) {
     try {
-      const user = request.user;
       const tenantId = request.params.tenant;
       const ids = request.params.ids;
 
@@ -377,9 +392,6 @@ class BookingController {
           { withParticipationLink: false },
         );
 
-        logger.info(
-          `${tenantId} -- sending booking status ${bookingsStatus} for booking ${ids} to user ${user?.id}`,
-        );
         response.status(200).send(bookingsStatus);
       } else {
         logger.warn(
@@ -388,7 +400,7 @@ class BookingController {
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get booking status");
     }
   }
@@ -415,6 +427,8 @@ class BookingController {
         bookingAttempt: request.body,
         policy: CheckoutPolicy.ADMIN_MANUAL,
         checkoutId,
+        // The proofs the staff hands in with it, if sent as multipart.
+        customerUploadFiles: request.customerUploadFiles ?? [],
       });
       return response.status(200).send(newBooking);
     } catch (err) {
@@ -431,7 +445,11 @@ class BookingController {
       const savedBooking = await BookingCheckout.updateBooking(
         tenant,
         booking,
-        { requestBody: request.body, userId: user.id },
+        {
+          requestBody: request.body,
+          userId: user.id,
+          deletesOwnOnly: request.reaches?.delete === REACH.OWN,
+        },
       );
 
       await WorkflowService.updateTask(
@@ -440,9 +458,6 @@ class BookingController {
         request.body._populated?.workflowStatus,
       );
 
-      logger.info(
-        `${tenant} -- updated booking ${booking.id} by user ${user?.id}`,
-      );
       response.status(201).send(savedBooking);
     } catch (err) {
       next(err);
@@ -464,19 +479,21 @@ class BookingController {
         if (!booking) {
           return BookingController._notFound(response, id);
         }
+        // A confirmed or paid booking goes only with `?confirmed=true`.
+        assertDeletionConfirmed([booking], request.query.confirmed === "true");
 
-        await bookingDeletion.remove(tenant, id);
+        // Deleted on its own, the booking also leaves its series.
+        await bookingDeletion.removeAlone(tenant, id, { actorId: user?.id });
         await WorkflowService.removeTask(tenant, id);
-        logger.info(`${tenant} -- removed booking ${id} by user ${user?.id}`);
         response.sendStatus(200);
       } else {
-        logger.warn(
-          `${tenant} -- could not remove booking. No booking ID provided`,
-        );
         response.sendStatus(400);
       }
     } catch (err) {
-      logger.error(err);
+      if (err instanceof ConflictError) {
+        return ApiResponse.fail(response, err);
+      }
+      failRequestWith(response, err);
       response.status(500).send("Could not remove booking");
     }
   }
@@ -500,18 +517,12 @@ class BookingController {
         return response.status(error.statusCode).json(error.toJSON());
       }
 
-      logger.info(
-        `${tenant} -- committed booking ${booking.id} by user ${user?.id}`,
-      );
       // The consistency check in front of the transition keeps its
       // answer; the transition itself throws or succeeds.
       const errors = BookingService.transitionErrors(TRANSITION.CONFIRM, [
         booking,
       ]);
       if (errors.length > 0) {
-        logger.error(
-          `${tenant} -- booking ${booking.id} cannot be committed: ${JSON.stringify(errors)}`,
-        );
         return response.status(200).json({
           success: false,
           data: null,
@@ -521,6 +532,7 @@ class BookingController {
 
       await bookingLifecycle.confirm(tenant, booking.id, {
         trigger: TRIGGER.ADMIN,
+        actorId: user?.id,
       });
 
       return response.status(200).json({
@@ -555,11 +567,9 @@ class BookingController {
         return response.status(error.statusCode).json(error.toJSON());
       }
 
-      logger.info(
-        `${tenant} -- setting booking ${booking.id} as paid by user ${user?.id}`,
-      );
       await bookingLifecycle.pay(tenant, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: user?.id,
         paymentMethod,
         timePaid,
       });
@@ -607,19 +617,17 @@ class BookingController {
               bookingId: id,
               conflicts,
             });
-            logger.info(
-              `${tenant} -- booking ${id} not reinstated, its period is taken: ${JSON.stringify(conflicts)}`,
-            );
+            failRequestWith(response, error);
             return response.status(error.statusCode).json(error.toJSON());
           }
         }
       }
 
-      logger.info(`${tenant} -- reinstating booking ${id} by user ${user?.id}`);
       // A booking the lifecycle does not find is its `NotFoundError`, the
       // 404 of `answerTransitionError`.
       await bookingLifecycle.reinstate(tenant, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: user?.id,
       });
       return response.status(200).send({
         success: true,
@@ -637,18 +645,21 @@ class BookingController {
   /**
    * The acceptance of a private customer's withdrawal:
    * the lifecycle transition `acceptWithdrawal` by the administration, for
-   * good. Answer and errors as `reinstate`.
+   * good. Body: `{ withdrawalRequestId }`, the id of the request the staff
+   * saw, `null` for a withdrawal by mail; 400
+   * `withdrawal_request_id_required` without it, 409
+   * `withdrawal_request_changed` where another request is open now.
+   * Answer and errors otherwise as `reinstate`.
    */
   static async acceptWithdrawal(request, response) {
     try {
       const { tenant, id } = request.params;
       const { user } = request;
 
-      logger.info(
-        `${tenant} -- accepting the withdrawal of booking ${id} by user ${user?.id}`,
-      );
       await bookingLifecycle.acceptWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: user?.id,
+        withdrawalRequestId: request.body?.withdrawalRequestId,
         cancelledByUserId: user?.id || null,
       });
       return response.status(200).send({
@@ -671,29 +682,60 @@ class BookingController {
    * 409 `refund_state_not_applicable` for a booking without a refund state.
    */
   static async setRefundState(request, response) {
+    return BookingController._setSettlementState("refund", request, response);
+  }
+
+  /**
+   * Sets the payment state of a cancelled booking: the body names
+   * `paymentState`, `completed` once the fee an unpaid booking still owes
+   * is received, `open` to take that back. Answers the booking; 409
+   * `payment_state_not_applicable` for a booking without a payment state.
+   */
+  static async setPaymentState(request, response) {
+    return BookingController._setSettlementState("payment", request, response);
+  }
+
+  /**
+   * The one handler of `setRefundState` and `setPaymentState`: the body
+   * names `<kind>State`, the service writes it with the caller as the
+   * person who marked it.
+   *
+   * @param {"refund"|"payment"} kind
+   */
+  static async _setSettlementState(kind, request, response) {
+    const field = `${kind}State`;
     try {
       const { tenant, id } = request.params;
       const { user } = request;
 
-      const booking = await BookingService.setRefundState(
+      const set =
+        kind === "refund"
+          ? BookingService.setRefundState
+          : BookingService.setPaymentState;
+      const booking = await set.call(
+        BookingService,
         tenant,
         id,
-        { refundState: request.body?.refundState, userId: user?.id },
+        { [field]: request.body?.[field], userId: user?.id },
         scopeOf(request),
-      );
-      logger.info(
-        `${tenant} -- refund of booking ${id} set to ${booking.cancellationRefund.refundState} by user ${user?.id}`,
       );
       return response.status(200).send(booking);
     } catch (err) {
       if (err instanceof BaseError) {
         return ApiResponse.fail(response, err);
       }
-      logger.error(err);
-      return response.status(500).send("Could not set refund state");
+      failRequestWith(response, err);
+      return response.status(500).send(`Could not set ${kind} state`);
     }
   }
 
+  /**
+   * The refund preview of a cancellation. Under `own` it is the customer's
+   * preview of cancelling their own booking - the tiers, as `cancelBooking` stores
+   * them, in the customer's form - and refused where the customer may not
+   * cancel (403 `booking_user_cancellation_disabled`). Under `any` it is the
+   * administration's, which reads a request as its rejection.
+   */
   static async getCancellationRefundPreview(request, response) {
     try {
       const tenantId = request.params.tenant;
@@ -709,13 +751,19 @@ class BookingController {
         return response.sendStatus(404);
       }
 
-      const preview = await BookingService.getCancellationRefundPreview(
-        tenantId,
-        bookingId,
-      );
+      const preview =
+        request.reach === REACH.OWN
+          ? await BookingService.getUserCancellationRefundPreview(
+              tenantId,
+              bookingId,
+            )
+          : await BookingService.getCancellationRefundPreview(
+              tenantId,
+              bookingId,
+            );
       return response.status(200).send(preview);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send(err.message || "Could not calculate cancellation refund");
@@ -739,7 +787,7 @@ class BookingController {
       );
       return response.status(200).send(preview);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send(err.message || "Could not calculate cancellation refund");
@@ -763,7 +811,7 @@ class BookingController {
       );
       return response.status(200).send(preview);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.statusCode || 500)
         .send(err.message || "Could not calculate cancellation refund");
@@ -784,6 +832,7 @@ class BookingController {
         try {
           CancellationRefundService.validateRefundPercentage(refundPercentage);
         } catch (error) {
+          failRequestWith(response, error);
           return response.status(400).send(error.code);
         }
       }
@@ -798,11 +847,9 @@ class BookingController {
         return response.status(error.statusCode).json(error.toJSON());
       }
 
-      logger.info(
-        `${tenantId} -- rejected booking ${booking.id} by user ${user?.id}`,
-      );
       await bookingLifecycle.cancel(tenantId, id, {
         trigger: TRIGGER.ADMIN,
+        actorId: user.id,
         reason,
         bankDetails: bankDetails || null,
         refundPercentage,
@@ -888,7 +935,6 @@ class BookingController {
         );
       }
 
-      logger.info(`${tenant} -- cancelling booking ${id} by user ${userId}`);
       await bookingLifecycle.cancel(tenant, id, {
         trigger: TRIGGER.CUSTOMER,
         reason: trimmedReason,
@@ -959,7 +1005,6 @@ class BookingController {
   static async getEventBookings(request, response) {
     const {
       params: { tenant: tenantId, id: eventId },
-      user,
     } = request;
     try {
       const bookings = await BookingService.getEventBookings(
@@ -967,15 +1012,21 @@ class BookingController {
         eventId,
         scopeOf(request),
       );
-      logger.info(
-        `${tenantId} -- sending ${bookings.length} event bookings to user ${user?.id}`,
+
+      // The references of customer uploads never leave; the route reads no
+      // state of them.
+      await withCustomerUploadState(
+        bookings,
+        bookings,
+        customerUploadScopeOf(request),
       );
+
       response.status(200).send(bookings);
     } catch (err) {
       if (err instanceof BaseError) {
-        return response.status(err.statusCode).json(err.toJSON());
+        return ApiResponse.fail(response, err);
       }
-      logger.error(err);
+      failRequestWith(response, err);
       response.status(500).send("Could not get event bookings");
     }
   }
@@ -983,7 +1034,6 @@ class BookingController {
   static async getReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, receiptId },
-      user,
     } = request;
 
     try {
@@ -1008,9 +1058,6 @@ class BookingController {
         bookingId,
       );
 
-      logger.info(
-        `${tenant} -- sending receipt ${receiptId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1019,7 +1066,7 @@ class BookingController {
 
       return response.status(200).send(receipt);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get receipt");
     }
   }
@@ -1063,20 +1110,16 @@ class BookingController {
 
       const errors = BookingService.reprintErrors("receipt", [booking]);
       if (errors.length > 0) {
-        logger.error(
-          `${tenantId} -- booking ${booking.id} cannot get a receipt: ${JSON.stringify(errors)}`,
-        );
         return response
           .status(200)
           .json({ success: false, data: null, errors });
       }
 
       // A reprint is a further revision of the receipt; nothing is mailed.
-      await issueDocument({
-        tenantId,
-        bookingIds: [booking.id],
-        type: "receipt",
-      });
+      await issueByAdministration(
+        { tenantId, bookingIds: [booking.id], type: "receipt" },
+        { actorId: request.user?.id },
+      );
 
       const updatedBooking = await BookingManager.getBooking(
         booking.id,
@@ -1088,7 +1131,7 @@ class BookingController {
         .status(200)
         .json({ success: true, data: updatedBooking, errors: [] });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not create receipt");
     }
   }
@@ -1120,22 +1163,32 @@ class BookingController {
       }
 
       const withdrawn = booking.status === STATUS.WITHDRAWN;
-      await issueDocument({
-        tenantId,
-        bookingIds: [booking.id],
-        type: withdrawn ? "withdrawal" : "cancellation",
-        options: withdrawn
-          ? {
-              alreadyPaid:
-                booking.cancellationRefund.cancelledFrom === STATUS.CONFIRMED,
-              refundCalculation: booking.cancellationRefund,
-            }
-          : {
-              alreadyPaid: booking.isPayed,
-              cancellationReason: booking.rejectionReason,
-              refundCalculation: booking.cancellationRefund,
-            },
-      });
+      await issueByAdministration(
+        {
+          tenantId,
+          bookingIds: [booking.id],
+          type: withdrawn ? "withdrawal" : "cancellation",
+          options: withdrawn
+            ? {
+                alreadyPaid:
+                  booking.cancellationRefund.cancelledFrom === STATUS.CONFIRMED,
+                // The request's bank details, kept at the withdrawn booking,
+                // where the refund goes by transfer.
+                bankDetails:
+                  refundBankDetails(
+                    withdrawalRequestBankDetailsOf(booking),
+                    booking.cancellationRefund.cancelledFrom,
+                  ) || undefined,
+                refundCalculation: booking.cancellationRefund,
+              }
+            : {
+                alreadyPaid: booking.isPayed,
+                cancellationReason: booking.rejectionReason,
+                refundCalculation: booking.cancellationRefund,
+              },
+        },
+        { actorId: request.user?.id },
+      );
 
       const updatedBooking = await BookingManager.getBooking(
         booking.id,
@@ -1147,7 +1200,7 @@ class BookingController {
         .status(200)
         .json({ success: true, data: updatedBooking, errors: [] });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not create cancellation receipt");
     }
   }
@@ -1155,7 +1208,6 @@ class BookingController {
   static async getInvoice(request, response) {
     const {
       params: { tenant, id: bookingId, invoiceId },
-      user,
     } = request;
 
     try {
@@ -1180,9 +1232,6 @@ class BookingController {
         bookingId,
       );
 
-      logger.info(
-        `${tenant} -- sending invoice ${invoiceId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1191,7 +1240,7 @@ class BookingController {
 
       return response.status(200).send(invoice);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get invoice");
     }
   }
@@ -1233,13 +1282,14 @@ class BookingController {
       const {
         attachment: { name, invoiceId, revision },
         file,
-      } = await issueDocument({
-        tenantId,
-        bookingIds: [booking.id],
-        type: "invoice",
-      });
+      } = await issueByAdministration(
+        { tenantId, bookingIds: [booking.id], type: "invoice" },
+        { actorId: request.user?.id },
+      );
 
       if (shouldSendEmail) {
+        // The invoice is issued whatever becomes of its mail; a mail that
+        // fails stands on error in its line mail.send.
         try {
           await mailService.notify("INVOICE", {
             tenantId,
@@ -1247,7 +1297,7 @@ class BookingController {
             attachments: [file],
           });
         } catch (err) {
-          logger.error("Error while sending invoice:", bookingId, err);
+          logger.warn({ err, tenantId, bookingId }, "Invoice mail not sent");
         }
       }
 
@@ -1264,15 +1314,146 @@ class BookingController {
         emailSent: shouldSendEmail,
       });
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not create invoice");
+    }
+  }
+
+  /**
+   * „Keine neue Rechnung“: the admin keeps the invoice although period or
+   * price changed after it; the notice stays away until they change again.
+   * Answers the booking.
+   */
+  static async dismissInvoiceNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info({ tenantId, bookingId }, "Invoice notice dismissed");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * „Geänderten Link versenden“: the payment link of a booking awaiting
+   * payment goes to the booker again, for the amount it has now. Same
+   * right as the invoice. Answers the booking with `paymentLinkSentAt`;
+   * 409 `not_payment_due`, `no_payment_link` or `payment_link_not_sent`.
+   */
+  static async sendPaymentLink(request, response) {
+    const { tenant: tenantId, id: bookingId } = request.params;
+    try {
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await bookingLifecycle.sendPaymentLink(tenantId, booking.id);
+      logger.info({ tenantId, bookingId }, "Payment link sent again");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      answerTransitionError(err, response, {
+        code: "send_payment_link_failed",
+        fallback: "Could not send payment link",
+      });
+    }
+  }
+
+  /**
+   * „Nicht versenden“: the admin keeps the payment link the booker has
+   * although the price changed after it; the notice stays away until the
+   * price changes again. Answers the booking.
+   */
+  static async dismissPaymentLinkNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setPaymentLinkNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info({ tenantId, bookingId }, "Payment link notice dismissed");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
     }
   }
 
   static async getCancellationReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, cancellationReceiptId },
-      user,
     } = request;
 
     try {
@@ -1298,9 +1479,6 @@ class BookingController {
           bookingId,
         );
 
-      logger.info(
-        `${tenant} -- sending cancellation receipt ${cancellationReceiptId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1309,7 +1487,7 @@ class BookingController {
 
       return response.status(200).send(cancellationReceipt);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get cancellation receipt");
     }
   }
@@ -1317,7 +1495,6 @@ class BookingController {
   static async getWithdrawalReceipt(request, response) {
     const {
       params: { tenant, id: bookingId, withdrawalReceiptId },
-      user,
     } = request;
 
     try {
@@ -1342,9 +1519,6 @@ class BookingController {
         bookingId,
       );
 
-      logger.info(
-        `${tenant} -- sending withdrawal receipt ${withdrawalReceiptId} to user ${user?.id}`,
-      );
       response.setHeader("Content-Type", "application/pdf");
       response.setHeader(
         "Content-Disposition",
@@ -1353,7 +1527,7 @@ class BookingController {
 
       return response.status(200).send(withdrawalReceipt);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not get withdrawal receipt");
     }
   }
@@ -1379,9 +1553,9 @@ class BookingController {
       logger.info(`${tenant} -- sending public booking status to user`);
       return response.status(200).send(status);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
-        .status(err.code || 500)
+        .status(err.statusCode || 500)
         .send("Could not get public booking status");
     }
   }
@@ -1411,7 +1585,7 @@ class BookingController {
         return response.sendStatus(401);
       }
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response
         .status(err.code || 500)
         .send("Could not check booking ownership");

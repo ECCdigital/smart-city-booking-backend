@@ -91,8 +91,8 @@ class CheckRequestFaults {
   }
 
   /**
-   * A list of absolute http(s) URLs; a trailing `*` (the entry of
-   * „Benutzer wechseln“) only where `wildcard` allows it.
+   * A list of absolute http(s) URLs; a trailing `*` (a wildcard entry) only
+   * where `wildcard` allows it.
    */
   uris(field, value, { wildcard }) {
     if (!this.list(field, value, MAX_URIS)) return;

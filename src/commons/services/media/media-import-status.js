@@ -1,14 +1,8 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 
 const MediaManager = require("../../data-managers/media-manager");
 
-const logger = bunyan.createLogger({
-  name: "media-import-status.js",
-  level: process.env.LOG_LEVEL,
-  // Provider errors carry their whole request, auth header included —
-  // the standard serializer keeps the message and the stack, nothing else.
-  serializers: { err: bunyan.stdSerializers.err },
-});
+const logger = createComponentLogger("media-import-status");
 
 /**
  * Whether the media import has run on this installation (§4.10 of the media

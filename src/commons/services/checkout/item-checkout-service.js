@@ -1,7 +1,7 @@
 const { BookableManager } = require("../../data-managers/bookable-manager");
 const MembershipManager = require("../../data-managers/membership-manager");
 const OpeningHoursManager = require("../../utilities/opening-hours-manager");
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const TenantManager = require("../../data-managers/tenant-manager");
 const AccessPointManager = require("../../data-managers/access-point-manager");
 const AccessProvider = require("../access/providers/access-provider");
@@ -45,12 +45,15 @@ const { CheckoutPolicy } = checkoutPolicy;
 const { BadRequestError, NotFoundError } = require("../../../errors/BaseError");
 const { DOMAIN, PUBLIC } = require("../authorization/reach");
 
-const logger = bunyan.createLogger({
-  name: "item-checkout-service.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("item-checkout-service");
 
 const PAREVA = "pareva";
+
+// The unit of a time Preisart in milliseconds.
+const TIME_UNIT_MS = Object.freeze({
+  "per-hour": 3600000,
+  "per-day": 86400000,
+});
 const ACCESS_APP_TYPE = "access";
 
 class ItemCheckoutService {
@@ -69,6 +72,10 @@ class ItemCheckoutService {
    * @param {string|string[]|null} [excludeBookingIds] Booking IDs to ignore in capacity checks (e.g. the booking being edited).
    * @param {Map} externalCache An optional Map instance for caching data across multiple service instances, particularly useful for external provider data. If not provided, a new Map will be created for each instance.
    *                                Defaults to `false` (discounts are applied when configured).
+   * @param {Map} [requestCache] An optional Map shared by the checkouts of
+   *   one request: the membership, the tenant and the tenant apps they read
+   *   are read once for all of them. If not provided, a new Map is created
+   *   for each instance.
    * @param {number} [amountInBooking] Units of this bookable the whole booking
    *   counts against the bookable's maximum per booking: the sum over the
    *   booking's chosen positions of it, 0 for a mandatory addon. Defaults to
@@ -92,6 +99,7 @@ class ItemCheckoutService {
       checkoutId,
       excludeBookingIds,
       externalCache,
+      requestCache,
       amountInBooking,
       manualPriceEur,
     },
@@ -128,6 +136,7 @@ class ItemCheckoutService {
         ? [excludeBookingIds]
         : [];
     this.externalCache = externalCache || new Map();
+    this.requestCache = requestCache || new Map();
     this._cache = new Map();
     this._availabilityProvider = null;
   }
@@ -159,6 +168,38 @@ class ItemCheckoutService {
       this._cache.set(key, fn());
     }
     return this._cache.get(key);
+  }
+
+  /**
+   * What `load` answers, read once per `requestCache` under `key`: the
+   * checkouts of one request that ask the same share one read. A failed
+   * read is not kept - whoever shared it reads again on their own, as
+   * they would without the cache, and later ones start a new read - so
+   * the cache never changes an answer, it only saves reads.
+   *
+   * @param {string} key Names everything the answer depends on.
+   * @param {function(): Promise<*>} load
+   * @returns {Promise<*>}
+   */
+  async _readOncePerRequest(key, load) {
+    const shared = this.requestCache.get(key);
+    if (shared) {
+      try {
+        return await shared;
+      } catch {
+        return load();
+      }
+    }
+    const read = load();
+    this.requestCache.set(key, read);
+    try {
+      return await read;
+    } catch (error) {
+      if (this.requestCache.get(key) === read) {
+        this.requestCache.delete(key);
+      }
+      throw error;
+    }
   }
 
   /**
@@ -231,9 +272,9 @@ class ItemCheckoutService {
         continue;
       }
 
-      const app = await TenantManager.getTenantAppById(
-        this.tenantId,
-        decl.provider,
+      const app = await this._readOncePerRequest(
+        `tenantApp:${this.tenantId}:${decl.provider}`,
+        () => TenantManager.getTenantAppById(this.tenantId, decl.provider),
       );
 
       if (!app || !app.active) {
@@ -285,7 +326,7 @@ class ItemCheckoutService {
     if (!parevaRows.length) return null;
 
     const app = AccessProvider.findActiveApplication(
-      await TenantManager.getTenant(this.tenantId, DOMAIN),
+      await this.domainTenant(),
       PAREVA,
       [ACCESS_APP_TYPE],
     );
@@ -302,6 +343,16 @@ class ItemCheckoutService {
       tenantId: this.tenantId,
       externalCache: this.externalCache,
     });
+  }
+
+  /**
+   * The tenant as the domain reads it, once per request.
+   * @returns {Promise<Tenant|null>}
+   */
+  domainTenant() {
+    return this._readOncePerRequest(`tenant:${this.tenantId}:domain`, () =>
+      TenantManager.getTenant(this.tenantId, DOMAIN),
+    );
   }
 
   cleanup() {
@@ -408,9 +459,13 @@ class ItemCheckoutService {
         return 0;
       }
 
-      const membership = await MembershipManager.getMembershipByTenantAndUserID(
-        this.tenantId,
-        this.user,
+      const membership = await this._readOncePerRequest(
+        `membership:${this.tenantId}:${this.user}`,
+        () =>
+          MembershipManager.getMembershipByTenantAndUserID(
+            this.tenantId,
+            this.user,
+          ),
       );
       const userRoles = membership?.roles || [];
 
@@ -499,6 +554,74 @@ class ItemCheckoutService {
     return Math.round((end - start) / 60000);
   }
 
+  /**
+   * Whether a Tarif counts every started unit of its Preisart in full
+   * instead of by the minute, each unit from the booking's begin: an hour
+   * price with `priceCountStartedHours` counts started hours (not a
+   * Tagespauschale, which holds once per booking), a day price with
+   * `fixedPrice` („Angefangene Tage zählen voll“) started 24 hours.
+   */
+  _countsStartedUnits(priceCategory) {
+    switch (this.originBookable.priceType) {
+      case "per-hour":
+        return (
+          !!this.originBookable.priceCountStartedHours &&
+          !priceCategory?.fixedPrice
+        );
+      case "per-day":
+        return !!priceCategory?.fixedPrice;
+      default:
+        return false;
+    }
+  }
+
+  /**
+   * The booking's duration in units of its time Preisart (hours or days) as
+   * a Tarif bills it: started units in full, counted by the millisecond,
+   * otherwise by the minute. `null` for a Preisart without time.
+   */
+  getBilledUnits(priceCategory) {
+    const unitMs = TIME_UNIT_MS[this.originBookable.priceType];
+    if (!unitMs) {
+      return null;
+    }
+    if (!this.timeBegin || !this.timeEnd) {
+      return 0;
+    }
+    if (this._countsStartedUnits(priceCategory)) {
+      const begin = new Date(this.timeBegin).getTime();
+      const end = new Date(this.timeEnd).getTime();
+      return Math.ceil((end - begin) / unitMs);
+    }
+    return (this.getBookingDuration() * 60000) / unitMs;
+  }
+
+  /**
+   * The units a Tarif bills for one day of the booking: by the minute the
+   * day's share of the booking; counting started units, those of the
+   * booking that begin on that day, each in full at that day's Tarif. A
+   * started unit across midnight belongs to the day it begins on.
+   */
+  _billedUnitsOfSegment(segment, priceCategory) {
+    const unitMs = TIME_UNIT_MS[this.originBookable.priceType];
+    if (!this._countsStartedUnits(priceCategory)) {
+      return (
+        (this.getBookingDuration(segment.start, segment.end) * 60000) / unitMs
+      );
+    }
+    if (!this.timeBegin || !this.timeEnd) {
+      return 0;
+    }
+    // Started unit k begins at begin + k * unitMs; count those in the day.
+    const begin = new Date(this.timeBegin).getTime();
+    const first = Math.max(0, Math.ceil((segment.start - begin) / unitMs));
+    const last = Math.min(
+      this.getBilledUnits(priceCategory),
+      Math.ceil((segment.end - begin) / unitMs),
+    );
+    return Math.max(0, last - first);
+  }
+
   async isTimeRelated() {
     return isTimeRelatedBookable(this.originBookable);
   }
@@ -541,27 +664,17 @@ class ItemCheckoutService {
     const segments = this._splitIntoDailySegments();
 
     const prices = [];
+    // A flat-rate category is the price of the whole booking, not of a day:
+    // the segments only pick the category of each day, so one that covers
+    // several days is charged once (ECCdigital/smart-city-booking-issues#37).
+    const chargedFlatRateCategories = new Set();
 
     for (const segment of segments) {
+      // Every day of the booking needs a Tarif, also one on which no started
+      // unit begins and which bills nothing: a booking Fri 23:30 to Sat 00:10
+      // counting started hours fails without a Tarif for Saturday, as it
+      // does by the minute.
       const priceCategory = this.getPriceCategory(segment.start, segment.end);
-
-      let multiplier;
-      if (!priceCategory?.fixedPrice) {
-        switch (this.originBookable.priceType) {
-          case "per-hour":
-            multiplier =
-              this.getBookingDuration(segment.start, segment.end) / 60;
-            break;
-          case "per-day":
-            multiplier =
-              this.getBookingDuration(segment.start, segment.end) / 1440;
-            break;
-          default:
-            multiplier = 1;
-        }
-      } else {
-        multiplier = 1;
-      }
 
       if (!priceCategory) {
         throw {
@@ -569,6 +682,22 @@ class ItemCheckoutService {
           available: false,
           message: `Es konnte keine passende Preiskategorie für das Objekt ${this.originBookable.title} gefunden werden.`,
         };
+      }
+
+      // A fixed price that counts no started units is a flat rate.
+      const isFlatRate =
+        !!priceCategory.fixedPrice && !this._countsStartedUnits(priceCategory);
+
+      const multiplier =
+        !isFlatRate && TIME_UNIT_MS[this.originBookable.priceType]
+          ? this._billedUnitsOfSegment(segment, priceCategory)
+          : 1;
+
+      if (isFlatRate) {
+        if (chargedFlatRateCategories.has(priceCategory)) {
+          continue;
+        }
+        chargedFlatRateCategories.add(priceCategory);
       }
 
       prices.push((Number(priceCategory.priceEur) || 0) * multiplier);
@@ -651,33 +780,41 @@ class ItemCheckoutService {
       );
     }
 
-    const bookingDurationInMinutes = this.getBookingDuration();
-
+    // The value a Tarif's bounds are checked against.
     let valueToCheck;
+    let exactValue;
     switch (priceType) {
       case "per-hour":
-        valueToCheck = bookingDurationInMinutes / 60;
-        break;
       case "per-day":
-        valueToCheck = bookingDurationInMinutes / 60 / 24;
+        // Started units count for the Tarif that counts them.
+        valueToCheck = (pc) => this.getBilledUnits(pc);
+        exactValue =
+          (this.getBookingDuration() * 60000) / TIME_UNIT_MS[priceType];
         break;
       case "per-item":
-        valueToCheck = this.amount;
+        valueToCheck = () => this.amount;
         break;
       case "per-square-meter":
-        valueToCheck = this.amount;
+        valueToCheck = () => this.amount;
         break;
       default:
         return null;
     }
 
-    const category = priceCategoriesToCheck.find(({ interval }) => {
-      const { start, end } = interval;
-      return (
-        (start === null || start === "" || start <= valueToCheck) &&
-        (end === null || end === "" || end >= valueToCheck)
-      );
-    });
+    const fits = ({ interval: { start, end } }, value) =>
+      (start === null || start === "" || start <= value) &&
+      (end === null || end === "" || end >= value);
+
+    let category = priceCategoriesToCheck.find((pc) =>
+      fits(pc, valueToCheck(pc)),
+    );
+    // Counting started units must not leave a booking without the Tarif it
+    // has by the minute: bounds that are no whole unit, as 0 to 2.5 hours,
+    // fall between the exact and the counted duration. Then the exact one
+    // picks the Tarif.
+    if (!category && exactValue !== undefined) {
+      category = priceCategoriesToCheck.find((pc) => fits(pc, exactValue));
+    }
 
     return category ?? null;
   }
@@ -739,6 +876,25 @@ class ItemCheckoutService {
   async userGrossPriceEur() {
     const { grossPrice } = await this._userPricesAfterCoupons();
     return grossPrice;
+  }
+
+  /**
+   * The price fields of the checkout as `validateItem` (v1 and v2) and the
+   * batch occupancy answer them, the prices times `multiplier`.
+   *
+   * @param {number} [multiplier=1] The units the price is for: the amount,
+   *   or 1 where the price category ignores it (`ignoreAmount`).
+   * @returns {Promise<Object>}
+   */
+  async priceFields(multiplier = 1) {
+    return {
+      regularPriceEur: (await this.regularPriceEur()) * multiplier,
+      userPriceEur: (await this.userPriceEur()) * multiplier,
+      regularGrossPriceEur: (await this.regularGrossPriceEur()) * multiplier,
+      userGrossPriceEur: (await this.userGrossPriceEur()) * multiplier,
+      freeBookingAllowed: await this.freeBookingAllowed(),
+      bookingDiscountPercent: await this.bookingDiscountPercent(),
+    };
   }
 
   async checkPermissions() {

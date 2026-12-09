@@ -11,6 +11,13 @@ const MEDIA_VISIBILITY = {
   INTERN: "intern",
 };
 
+/**
+ * The tag every customer upload carries (glossary "Kunden-Upload"): a
+ * booking document the booking person handed
+ * in, under its own receipt rule.
+ */
+const CUSTOMER_UPLOAD_TAG = "customerUpload";
+
 const STORAGE_PROVIDER = {
   NEXTCLOUD: "nextcloud",
   S3: "s3",
@@ -57,6 +64,20 @@ function validateMediaReference(reference) {
   }
 
   return false;
+}
+
+/**
+ * Whether an external address can be followed from anywhere it is shown
+ * (ticket 1559): absolute over http(s), scheme-relative (`//host/…`) or a
+ * path on the backend's host (`/…`). One without a scheme
+ * (`stadt.de/widerruf.pdf`) would read as relative to whatever page links
+ * it.
+ *
+ * @param {*} url The address
+ * @returns {boolean}
+ */
+function isAddressableUrl(url) {
+  return typeof url === "string" && /^(https?:\/\/|\/)/i.test(url);
 }
 
 const mediaReferenceSchema = new Schema(mediaReferenceSchemaDefinition, {
@@ -147,6 +168,10 @@ const mediaSchemaDefinition = {
   bookingIds: { type: [String], default: null },
   // Only set by the media import (B7), never on fresh uploads
   legacyPath: { type: String, default: null },
+  // How the bytes of the original are encrypted in the storage, null for
+  // plain bytes. Only customer uploads are:
+  // `aes-256-gcm`, see `customer-upload-crypto.js`.
+  encryption: { type: String, default: null },
 
   storage: { type: storageLocationSchema, required: true },
   variants: { type: [mediaVariantSchema], default: [] },
@@ -159,8 +184,10 @@ module.exports = {
   mediaVariantSchema,
   storageLocationSchema,
   validateMediaReference,
+  isAddressableUrl,
   MEDIA_KIND,
   MEDIA_VISIBILITY,
   MEDIA_REFERENCE_SOURCE,
   STORAGE_PROVIDER,
+  CUSTOMER_UPLOAD_TAG,
 };

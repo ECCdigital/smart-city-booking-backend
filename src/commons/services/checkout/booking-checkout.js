@@ -10,7 +10,8 @@
  * the flags of the form ask for, each atomic for itself.
  */
 
-const bunyan = require("bunyan");
+const { randomInt } = require("crypto");
+const createComponentLogger = require("../../../middleware/logger");
 const { v4: uuidV4 } = require("uuid");
 const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
@@ -24,12 +25,23 @@ const checkoutPolicy = require("./checkout-policy");
 const { CheckoutPolicy } = checkoutPolicy;
 const { BookedVia, bookedViaOf } = require("./booked-via");
 const { isBusinessOf } = require("./business-booking");
+const {
+  keepBookedUploadFields,
+} = require("../customer-upload/customer-upload-state");
 const { CustomFieldService } = require("../custom-field/custom-field-service");
 const BlacklistService = require("../blacklist/blacklist-service");
 const InstanceManager = require("../../data-managers/instance-manager");
 const { parseEmails } = require("../../utilities/mail-utils");
 const { CheckoutError } = require("../../../errors/CheckoutError");
+const {
+  CUSTOMER_UPLOAD_REVIEW,
+} = require("../../schemas/customerUploadReferenceSchema");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
+const {
+  checkoutContext,
+  logCheckoutCompleted,
+  logCheckoutRefused,
+} = require("./checkout-log");
 const {
   BadRequestError,
   BaseError,
@@ -55,11 +67,12 @@ const {
 const { planUpdate } = require("../booking-lifecycle/update-plan");
 const BookingService = require("./booking-service");
 const { DOMAIN, PUBLIC } = require("../authorization/reach");
+const {
+  CustomerUploadService,
+  CUSTOMER_UPLOAD_REASONS,
+} = require("../customer-upload/customer-upload-service");
 
-const logger = bunyan.createLogger({
-  name: "booking-checkout.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("booking-checkout");
 
 /** Who admits a booking: the administration under its policy, else the customer. */
 function triggerOf(policy) {
@@ -231,7 +244,17 @@ async function assertNoAddressBlacklisted({ mail, policy }) {
  * the coupon consumed. No effect of the lifecycle runs here; the caller
  * admits the booking. With `simulate`, nothing is stored.
  *
- * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, simulate: boolean, policy?: string, checkoutId?: string }} params
+ * With `customerUploadFiles` the booking person's own checkout hands in the
+ * files of the upload fields "in the checkout":
+ * they pass every check before anything is stored, their references go
+ * into the booking with its store write, and where that write fails the
+ * files go again - booking and customer uploads come about together or
+ * not at all.
+ *
+ * A manual booking carries the files the staff hands in instead
+ * (`staffUploadFiles`), for any of its upload fields, none required.
+ *
+ * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{fieldId: string, file: Object}>|null, staffUploadFiles?: Array<{fieldId: string, file: Object}>|null }} params
  * @returns {Promise<Booking>} The booking as prepared
  */
 async function createBooking({
@@ -241,9 +264,10 @@ async function createBooking({
   simulate,
   policy = CheckoutPolicy.SELF_SERVICE,
   checkoutId: providedCheckoutId,
+  customerUploadFiles = null,
+  staffUploadFiles = null,
 }) {
   checkoutPolicy.assertCheckoutPolicy(policy);
-  const checkoutId = providedCheckoutId || uuidV4();
 
   const {
     timeBegin,
@@ -279,13 +303,6 @@ async function createBooking({
     bookableItems,
     customFieldValues: rawCustomFieldValues,
   });
-
-  logger.info(
-    `${tenantId}, cid ${checkoutId} -- checkout request by user ${user?.id} with simulate=${simulate}`,
-  );
-  logger.debug(
-    `${tenantId}, cid ${checkoutId} -- Checkout Details: timeBegin=${timeBegin}, timeEnd=${timeEnd}, bookableItems=${bookableItems}, couponCode=${couponCode}, name=${name}, company=${company}, street=${street}, zipCode=${zipCode}, location=${location}, email=${mail}, phone=${phone}, comment=${comment}`,
-  );
 
   await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
@@ -352,41 +369,145 @@ async function createBooking({
 
   booking.validate();
 
-  logger.debug(
-    `${tenantId}, cid ${checkoutId} -- Booking prepared: ${JSON.stringify(
-      booking,
-    )}`,
-  );
-
   if (simulate === false) {
-    await BookingManager.storeBooking(booking);
+    const references =
+      customerUploadFiles !== null
+        ? await acceptCustomerUploads(booking, customerUploadFiles, user)
+        : staffUploadFiles?.length
+          ? await asCheckoutRefusal(() =>
+              CustomerUploadService.acceptByStaff({
+                booking,
+                files: staffUploadFiles,
+                uploadedBy: user?.id ?? null,
+              }),
+            )
+          : [];
+    booking.customerUploads = references;
+    try {
+      await BookingManager.storeBooking(booking);
+    } catch (err) {
+      await CustomerUploadService.releaseAll(tenantId, booking.id, references);
+      throw err;
+    }
     await CouponService.incrementCouponUsage(couponCode, tenantId);
-    logger.info(
-      `${tenantId}, cid ${checkoutId} -- Booking ${booking.id} stored by user ${user?.id} as ${booking.status}`,
-    );
-  } else {
-    logger.info(`${tenantId}, cid ${checkoutId} -- Simulated booking`);
   }
   return booking;
 }
 
 /**
+ * The files the staff handed in with a manual booking, accepted in their
+ * name as a check would: a sensitive one loses its file at once. Accepting
+ * sends no mail. Only whoever may check proofs (`reviewCustomerUpload`)
+ * accepts them so; for anyone else they wait for their check as a
+ * customer's would.
+ */
+async function acceptStaffUploads(tenantId, booking, user) {
+  // Late: the check reaches back into the services of the checkout.
+  const {
+    CustomerUploadReview,
+  } = require("../customer-upload/customer-upload-review");
+  const references = booking.customerUploads || [];
+  if (references.length === 0) {
+    return;
+  }
+  const { loadPrincipal, decide, REACH } = require("../authorization");
+  const principal = await loadPrincipal(user?.id, tenantId);
+  if (decide(principal, "booking", "reviewCustomerUpload") !== REACH.ANY) {
+    return;
+  }
+  for (const reference of references) {
+    await CustomerUploadReview.review({
+      tenantId,
+      bookingId: booking.id,
+      fieldId: reference.fieldId,
+      mediaId: reference.mediaId,
+      result: CUSTOMER_UPLOAD_REVIEW.ACCEPTED,
+      reason: "",
+      alsoFor: [],
+      user,
+    });
+  }
+}
+
+/**
+ * The customer uploads of a checkout, a refusal as the checkout's own
+ * reason: a missing required field, or a refused file with the code of the
+ * one place of acceptance and its field in `params`.
+ *
+ * @returns {Promise<Object[]>} The references for the booking
+ */
+async function acceptCustomerUploads(booking, files, user) {
+  return asCheckoutRefusal(() =>
+    CustomerUploadService.acceptAtCheckout({
+      booking,
+      files,
+      uploadedBy: user?.id ?? null,
+    }),
+  );
+}
+
+/**
+ * A refusal of the customer uploads of a checkout as the checkout's own
+ * reason; any other error as it is.
+ */
+async function asCheckoutRefusal(accept) {
+  try {
+    return await accept();
+  } catch (err) {
+    if (!(err instanceof BaseError) || !isCustomerUploadCode(err.code)) {
+      throw err;
+    }
+    throw new CheckoutError({
+      reason:
+        err.code === CUSTOMER_UPLOAD_REASONS.REQUIRED_MISSING
+          ? CHECKOUT_REASONS.CUSTOMER_UPLOAD_REQUIRED
+          : CHECKOUT_REASONS.CUSTOMER_UPLOAD_REFUSED,
+      statusCode: err.statusCode,
+      params: { code: err.code, ...err.params },
+    });
+  }
+}
+
+const isCustomerUploadCode = (code) =>
+  Object.values(CUSTOMER_UPLOAD_REASONS).includes(code);
+
+/**
  * Takes a stored booking back after an admission that aborted: the
- * booking is removed, its coupon given back. A rollback that fails is
- * logged; the admission's error is the one the caller sees.
+ * booking is removed, its coupon given back, the customer uploads of its
+ * checkout deleted. A rollback that fails is logged; the admission's error
+ * is the one the caller sees.
  */
 async function rollback(tenantId, booking) {
-  try {
-    await BookingManager.removeBooking(booking.id, tenantId);
-    await CouponService.decrementCouponUsage(booking.couponCode, tenantId);
-    logger.info(
-      `${tenantId} -- booking ${booking.id} rolled back after its admission aborted`,
-    );
-  } catch (rollbackErr) {
-    logger.error(
-      `${tenantId} -- rollback failed for booking ${booking.id}: ${rollbackErr.message}`,
-    );
+  // Each step on its own: a coupon that cannot be given back keeps no
+  // proof of a booking that is gone.
+  const steps = [
+    ["booking", () => BookingManager.removeBooking(booking.id, tenantId)],
+    [
+      "coupon",
+      () => CouponService.decrementCouponUsage(booking.couponCode, tenantId),
+    ],
+    [
+      "customer uploads",
+      () =>
+        CustomerUploadService.releaseAll(
+          tenantId,
+          booking.id,
+          booking.customerUploads,
+        ),
+    ],
+  ];
+  for (const [what, step] of steps) {
+    try {
+      await step();
+    } catch (rollbackErr) {
+      logger.error(
+        `${tenantId} -- rollback of the ${what} failed for booking ${booking.id}: ${rollbackErr.message}`,
+      );
+    }
   }
+  logger.info(
+    `${tenantId} -- booking ${booking.id} rolled back after its admission aborted`,
+  );
 }
 
 /**
@@ -395,7 +516,14 @@ async function rollback(tenantId, booking) {
  * the admission aborts - the compartments could not be held - the booking
  * is deleted, the coupon given back and what caused the abort thrown.
  *
- * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, simulate: boolean, policy?: string, checkoutId?: string }} params
+ * The booking person's own checkout (self-service) carries the files of
+ * the upload fields "in the checkout"; without
+ * them a required one of those fields refuses the checkout. A booking the
+ * staff makes asks for none: the files the staff hands in with it count as
+ * checked by them - accepted once the booking is admitted, after its mails,
+ * which so name them as handed in, not as missing.
+ *
+ * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{fieldId: string, file: Object}> }} params
  * @returns {Promise<Booking>} The booking as stored after the admission
  */
 async function createSingleBooking({
@@ -405,40 +533,78 @@ async function createSingleBooking({
   simulate,
   policy = CheckoutPolicy.SELF_SERVICE,
   checkoutId,
+  customerUploadFiles = [],
 }) {
-  await assertSignedInWhereRequired({
+  const checkout = checkoutContext({
     tenantId,
+    checkoutId,
+    simulate: Boolean(simulate),
+    bookableId: bookingAttempt?.bookableItems?.[0]?.bookableId,
     user,
-    bookableItems: bookingAttempt?.bookableItems,
+    mail: bookingAttempt?.mail,
     policy,
   });
 
-  const booking = await createBooking({
-    tenantId,
-    user,
-    bookingAttempt,
-    simulate,
-    policy,
-    checkoutId,
-  });
+  let booking;
+  try {
+    await assertSignedInWhereRequired({
+      tenantId,
+      user,
+      bookableItems: bookingAttempt?.bookableItems,
+      policy,
+    });
+
+    booking = await createBooking({
+      tenantId,
+      user,
+      bookingAttempt,
+      simulate,
+      policy,
+      checkoutId,
+      customerUploadFiles: checkoutPolicy.runsChecks(policy)
+        ? customerUploadFiles
+        : null,
+      staffUploadFiles: checkoutPolicy.runsChecks(policy)
+        ? null
+        : customerUploadFiles,
+    });
+
+    if (!simulate) {
+      await admitSingleBooking(tenantId, booking, policy, user);
+    }
+  } catch (err) {
+    logCheckoutRefused(checkout, err);
+    throw err;
+  }
+
+  // What fails after the admission is no refusal of the checkout.
+  logCheckoutCompleted(checkout, [booking]);
 
   if (simulate) {
     return booking;
   }
 
-  try {
-    await bookingLifecycle.admit(tenantId, booking.id, {
-      trigger: triggerOf(policy),
-    });
-  } catch (err) {
-    logger.error(
-      `${tenantId} -- admission of booking ${booking.id} aborted, rolling back: ${err.message}`,
-    );
-    await rollback(tenantId, booking);
-    throw causeOf(err);
+  if (!checkoutPolicy.runsChecks(policy)) {
+    await acceptStaffUploads(tenantId, booking, user);
   }
 
   return await BookingManager.getBooking(booking.id, tenantId, DOMAIN);
+}
+
+/**
+ * Admits a stored booking to the lifecycle; where the admission aborts,
+ * the booking is rolled back and what caused the abort thrown.
+ */
+async function admitSingleBooking(tenantId, booking, policy, user) {
+  try {
+    await bookingLifecycle.admit(tenantId, booking.id, {
+      trigger: triggerOf(policy),
+      actorId: user?.id,
+    });
+  } catch (err) {
+    await rollback(tenantId, booking);
+    throw causeOf(err);
+  }
 }
 
 async function generateGroupBookingReference(
@@ -458,7 +624,7 @@ async function generateGroupBookingReference(
 
   let text = "";
   for (let i = 0; i < length; i++) {
-    text += possible.charAt(Math.floor(Math.random() * possible.length));
+    text += possible.charAt(randomInt(possible.length));
   }
 
   for (let i = chunkLength; i < text.length; i += chunkLength + 1) {
@@ -497,18 +663,91 @@ async function generateGroupBookingReference(
  * states, which the group's guard refuses - every member and the group are
  * deleted, the coupons given back and what caused the abort thrown.
  *
- * @param {{ tenantId: string, user?: Object, contactData: Object, bookingAttempts: Object[], paymentProvider: string, simulate: boolean, policy?: string }} params
+ * The booking person's own checkout (self-service) carries the files of
+ * the upload fields "in the checkout", each for
+ * the bookings of the group and the field of each the customer chose
+ * (`customerUploadTargets` by the key of the file, see
+ * `CustomerUploadService.checkAtGroupCheckout`). Every file passes every
+ * check before the first member is stored, and a required field of a
+ * member without a file refuses the checkout. Once the members are stored
+ * each file becomes one medium for all its bookings, before the group is
+ * admitted; where that fails, the members go again. A booking the staff
+ * makes asks for none.
+ *
+ * One line `checkout.complete` stands for the checkout (`checkout-log.js`):
+ * `ok` for every member, or the refusal, a refused window with its index
+ * among `bookingAttempts`.
+ *
+ * @param {{ tenantId: string, user?: Object, contactData: Object, bookingAttempts: Object[], paymentProvider: string, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{key: string, file: Object}>, customerUploadTargets?: Object }} params
  * @returns {Promise<GroupBooking>} The group with its members as stored after the admission; under `simulate` the group it would book, unstored, with the computed members
  */
-async function createGroupBooking({
-  tenantId,
-  user,
-  contactData,
-  bookingAttempts,
-  paymentProvider,
-  simulate,
-  policy = CheckoutPolicy.SELF_SERVICE,
-}) {
+async function createGroupBooking(params) {
+  const {
+    tenantId,
+    user,
+    contactData,
+    bookingAttempts,
+    simulate,
+    policy = CheckoutPolicy.SELF_SERVICE,
+    checkoutId = uuidV4(),
+  } = params;
+  const checkout = checkoutContext({
+    tenantId,
+    checkoutId,
+    simulate: Boolean(simulate),
+    bookableId: Array.isArray(bookingAttempts)
+      ? bookingAttempts[0]?.bookableItems?.[0]?.bookableId
+      : undefined,
+    user,
+    mail: contactData?.mail,
+    policy,
+  });
+
+  let group;
+  try {
+    group = await bookGroup({ ...params, policy }, checkout);
+  } catch (err) {
+    logCheckoutRefused(checkout, err);
+    throw err;
+  }
+
+  // What fails after the admission is no refusal of the checkout.
+  logCheckoutCompleted(
+    checkout,
+    group.bookings,
+    simulate ? undefined : group.groupBooking.id,
+  );
+
+  if (simulate) {
+    return group.groupBooking;
+  }
+  return await GroupBookingManager.getGroupBooking(
+    tenantId,
+    group.groupBooking.id,
+    true,
+    DOMAIN,
+  );
+}
+
+/**
+ * The group checkout up to the admission: answers the group and its
+ * members, the group stored and admitted - under `simulate` unstored, with
+ * the computed members. A refused window is logged with its index here.
+ */
+async function bookGroup(
+  {
+    tenantId,
+    user,
+    contactData,
+    bookingAttempts,
+    paymentProvider,
+    simulate,
+    policy,
+    customerUploadFiles = [],
+    customerUploadTargets = {},
+  },
+  checkout,
+) {
   if (!Array.isArray(bookingAttempts) || bookingAttempts.length === 0) {
     throw new BadRequestError("missing_booking_attempts");
   }
@@ -530,12 +769,33 @@ async function createGroupBooking({
 
   await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
-  const checkoutId = uuidV4();
-  logger.info(
-    `${tenantId}, cid ${checkoutId} -- multiple checkout request by user ${user?.id}, simulate=${simulate}`,
-  );
+  // The files of the group, every one checked before a member is stored,
+  // against the fields of every offer a member books - its mandatory
+  // add-ons too, as each member's checkout adds them.
+  const uploads =
+    !simulate && checkoutPolicy.runsChecks(policy)
+      ? await asCheckoutRefusal(async () =>
+          CustomerUploadService.checkAtGroupCheckout({
+            tenantId,
+            attempts: checkoutPolicy.resolvesMandatoryAddons(policy)
+              ? await Promise.all(
+                  bookingAttempts.map(async (attempt) => ({
+                    ...attempt,
+                    bookableItems: await resolveCheckoutItems(
+                      attempt?.bookableItems || [],
+                      tenantId,
+                    ),
+                  })),
+                )
+              : bookingAttempts,
+            files: customerUploadFiles ?? [],
+            targets: customerUploadTargets ?? {},
+          }),
+        )
+      : [];
 
   const allBookings = [];
+  const bookingOfAttempt = new Map();
 
   for (const bookingAttempt of sortedBookingAttempts) {
     bookingAttempt.mail = contactData.mail;
@@ -549,18 +809,64 @@ async function createGroupBooking({
     bookingAttempt.paymentProvider = paymentProvider;
     bookingAttempt.comment = contactData.comment || "";
 
-    const booking = await createBooking({
-      tenantId,
-      user,
-      bookingAttempt,
-      simulate,
-      policy,
-    });
+    let booking;
+    try {
+      booking = await createBooking({
+        tenantId,
+        user,
+        bookingAttempt,
+        simulate,
+        policy,
+      });
+    } catch (err) {
+      logCheckoutRefused(
+        { ...checkout, attemptIndex: bookingAttempts.indexOf(bookingAttempt) },
+        err,
+      );
+      throw err;
+    }
 
     allBookings.push(booking);
+    bookingOfAttempt.set(bookingAttempt, booking);
   }
 
-  const uniqueId = await generateGroupBookingReference(tenantId);
+  if (uploads.length > 0) {
+    try {
+      const references = await CustomerUploadService.storeAtGroupCheckout({
+        tenantId,
+        accepted: uploads,
+        bookings: bookingAttempts.map((attempt) =>
+          bookingOfAttempt.get(attempt),
+        ),
+        uploadedBy: user?.id ?? null,
+      });
+      // What a rollback after an aborted admission takes back.
+      for (const booking of allBookings) {
+        booking.customerUploads = references.get(booking.id) ?? [];
+      }
+    } catch (err) {
+      for (const booking of allBookings) {
+        await rollback(tenantId, booking);
+      }
+      throw err;
+    }
+  }
+
+  /** Every member and its files back, where the group does not come about. */
+  const rollbackMembers = async () => {
+    if (simulate) return;
+    for (const booking of allBookings) {
+      await rollback(tenantId, booking);
+    }
+  };
+
+  let uniqueId;
+  try {
+    uniqueId = await generateGroupBookingReference(tenantId);
+  } catch (err) {
+    await rollbackMembers();
+    throw err;
+  }
 
   const groupBooking = new GroupBooking({
     id: uniqueId,
@@ -574,19 +880,22 @@ async function createGroupBooking({
   // answers the group it would book, with the members it computed.
   if (simulate) {
     groupBooking.bookings = allBookings;
-    return groupBooking;
+    return { groupBooking, bookings: allBookings };
   }
 
-  await GroupBookingManager.storeGroupBooking(groupBooking);
+  try {
+    await GroupBookingManager.storeGroupBooking(groupBooking);
+  } catch (err) {
+    await rollbackMembers();
+    throw err;
+  }
 
   try {
     await groupBookingLifecycle.admit(tenantId, uniqueId, {
       trigger: triggerOf(policy),
+      actorId: user?.id,
     });
   } catch (err) {
-    logger.error(
-      `${tenantId} -- admission of group booking ${uniqueId} aborted, rolling back: ${err.message}`,
-    );
     for (const booking of allBookings) {
       await rollback(tenantId, booking);
     }
@@ -594,12 +903,7 @@ async function createGroupBooking({
     throw causeOf(err);
   }
 
-  return await GroupBookingManager.getGroupBooking(
-    tenantId,
-    uniqueId,
-    true,
-    DOMAIN,
-  );
+  return { groupBooking, bookings: allBookings };
 }
 
 /**
@@ -611,21 +915,26 @@ async function createGroupBooking({
  */
 async function runUpdateTransition(tenantId, transition, { booking, userId }) {
   const trigger = TRIGGER.ADMIN;
+  const actorId = userId;
   switch (transition) {
     case TRANSITION.AMEND:
-      await bookingLifecycle.amend(tenantId, booking, { trigger });
+      await bookingLifecycle.amend(tenantId, booking, { trigger, actorId });
       return;
     case TRANSITION.CONFIRM: {
       const errors = BookingService.transitionErrors(transition, [booking]);
       if (errors.length > 0) {
         throw new BadRequestError(errors[0].code, { errors });
       }
-      await bookingLifecycle.confirm(tenantId, booking.id, { trigger });
+      await bookingLifecycle.confirm(tenantId, booking.id, {
+        trigger,
+        actorId,
+      });
       return;
     }
     case TRANSITION.PAY:
       await bookingLifecycle.pay(tenantId, booking.id, {
         trigger,
+        actorId,
         paymentMethod: booking.paymentMethod,
         timePaid: booking.timePaid,
       });
@@ -633,13 +942,17 @@ async function runUpdateTransition(tenantId, transition, { booking, userId }) {
     case TRANSITION.CANCEL:
       await bookingLifecycle.cancel(tenantId, booking.id, {
         trigger,
+        actorId,
         reason: booking.rejectionReason,
         refundPercentage: 100,
         cancelledByUserId: userId,
       });
       return;
     case TRANSITION.REINSTATE:
-      await bookingLifecycle.reinstate(tenantId, booking.id, { trigger });
+      await bookingLifecycle.reinstate(tenantId, booking.id, {
+        trigger,
+        actorId,
+      });
       return;
     default:
       throw new Error(`updateBooking: no way to run ${transition}`);
@@ -653,17 +966,32 @@ async function runUpdateTransition(tenantId, transition, { booking, userId }) {
  * booking moves to the corrected address. A booking of an account, a guest
  * booking and one without a Buchungsweg keep their owner.
  *
+ * The correction never hands the booking to the user who edits it where
+ * they may delete their own bookings only: with `deleteOwn` alone, entering
+ * one's own mail would make a foreign booking one's own to delete. Who may
+ * delete every booking, or none, takes it over as before.
+ *
  * @param {Booking} oldBooking The booking as it is stored
  * @param {string} [mail] The mail of the form
+ * @param {{ editorId?: string|null, deletesOwnOnly?: boolean }} [editor] Who
+ *   edits, and whether they may delete their own bookings, not every one
  * @returns {string} The owner (`assignedUserId`)
  */
-function ownerAfterEdit(oldBooking, mail) {
+function ownerAfterEdit(
+  oldBooking,
+  mail,
+  { editorId = null, deletesOwnOnly = false } = {},
+) {
   const primary = primaryEmailFromMail(mail);
   const corrected =
     oldBooking.bookedVia === BookedVia.ADMIN &&
     primary &&
     primary !== primaryEmailFromMail(oldBooking.mail);
-  return corrected ? primary : oldBooking.assignedUserId;
+  if (!corrected) {
+    return oldBooking.assignedUserId;
+  }
+  const toEditor = primary === primaryEmailFromMail(editorId);
+  return toEditor && deletesOwnOnly ? oldBooking.assignedUserId : primary;
 }
 
 /**
@@ -683,12 +1011,13 @@ function ownerAfterEdit(oldBooking, mail) {
  *
  * @param {string} tenantId
  * @param {Object} updatedBooking The booking as the form sends it
- * @param {{ requestBody?: Object, userId?: string|null }} [options] The
+ * @param {{ requestBody?: Object, userId?: string|null, deletesOwnOnly?: boolean }} [options] The
  *   form as it was sent, whose three flags the plan reads (the entity
  *   derives its flags from the state it read off them, so "paid but not
  *   confirmed" is not visible on it any more; a caller without a body hands
  *   the entity, which always carries the three, so it speaks in flags),
- *   and the user updating, named at the cancellation the plan runs
+ *   the user updating, named at the cancellation the plan runs, and
+ *   whether they may delete their own bookings only (`ownerAfterEdit`)
  * @returns {Promise<Booking>} The booking as it is stored afterwards
  * @throws {NotFoundError} `booking_not_found`
  * @throws {BadRequestError} `invalid_status_change`, or the code of a
@@ -697,7 +1026,7 @@ function ownerAfterEdit(oldBooking, mail) {
 async function updateBooking(
   tenantId,
   updatedBooking,
-  { requestBody = updatedBooking, userId = null } = {},
+  { requestBody = updatedBooking, userId = null, deletesOwnOnly = false } = {},
 ) {
   const oldBooking = await BookingManager.getBooking(
     updatedBooking.id,
@@ -732,7 +1061,10 @@ async function updateBooking(
   // booking is in, so the checkout prepares it without them.
   const bundleCheckoutService = new BundleCheckoutService(
     {
-      user: ownerAfterEdit(oldBooking, updatedBooking.mail),
+      user: ownerAfterEdit(oldBooking, updatedBooking.mail, {
+        editorId: userId,
+        deletesOwnOnly,
+      }),
       tenant: tenantId,
       timeBegin: updatedBooking.timeBegin,
       timeEnd: updatedBooking.timeEnd,
@@ -790,6 +1122,8 @@ async function updateBooking(
   } else if (typeof oldBooking.isBusiness === "boolean") {
     booking.isBusiness = oldBooking.isBusiness;
   }
+  // The proofs asked of the booking stay those of the time it was booked.
+  keepBookedUploadFields(oldBooking, booking);
 
   if (onUnreject) {
     // The reinstatement keeps price, positions and coupon of before the

@@ -12,7 +12,7 @@ const BookingManager = require("../src/commons/data-managers/booking-manager");
 const BookingModel = require("../src/commons/data-managers/models/bookingModel");
 const mailModule = require("../src/commons/mail-service");
 const {
-  SKIPPED,
+  skipReasonOf,
 } = require("../src/commons/services/booking-lifecycle/pipeline");
 const { Booking } = require("../src/commons/entities/booking/booking");
 const { ConflictError, NotFoundError } = require("../src/errors/BaseError");
@@ -69,7 +69,10 @@ describe("booking lifecycle adapters", function () {
         tenantId: TENANT,
         status: "payment_due",
       });
-      expect(update).to.equal(entity);
+      // Everything but the customer uploads, which their atomic writes keep.
+      expect(Object.keys(update)).to.deep.equal(["$set"]);
+      expect(update.$set).to.include({ id: "B-1", status: "confirmed" });
+      expect(update.$set).to.not.have.property("customerUploads");
       expect(options).to.include({ upsert: false, new: false });
     });
 
@@ -88,7 +91,7 @@ describe("booking lifecycle adapters", function () {
       });
 
       const [, update] = findOneAndUpdate.firstCall.args;
-      expect(update.$set).to.equal(entity);
+      expect(update.$set).to.include({ id: "B-1", status: "confirmed" });
       expect(update.$set).to.not.have.property("cancellationRefund");
       expect(update.$unset).to.deep.equal({ cancellationRefund: "" });
     });
@@ -109,7 +112,9 @@ describe("booking lifecycle adapters", function () {
 
   describe("BookingManager.replaceBooking", function () {
     it("puts a previous document back as a whole, without the database's own fields", async function () {
-      const replaceOne = sinon.stub(BookingModel, "replaceOne").resolves({});
+      const updateOne = sinon
+        .stub(BookingModel.collection, "updateOne")
+        .resolves({});
 
       await BookingManager.replaceBooking({
         _id: "x",
@@ -120,9 +125,10 @@ describe("booking lifecycle adapters", function () {
         name: "Erika",
       });
 
-      const [filter, document] = replaceOne.firstCall.args;
+      const [filter, pipeline] = updateOne.firstCall.args;
       expect(filter).to.deep.equal({ id: "B-1", tenantId: TENANT });
-      expect(document).to.deep.equal({
+      const [document] = pipeline[0].$replaceWith.$mergeObjects;
+      expect(document.$literal).to.deep.equal({
         id: "B-1",
         tenantId: TENANT,
         status: "payment_due",
@@ -272,7 +278,7 @@ describe("booking lifecycle adapters", function () {
       ]);
     });
 
-    it("answers skipped where the notice has no recipient", async function () {
+    it("answers skipped with no_recipient where the notice has no recipient", async function () {
       sinon.stub(mailModule, "compose").resolves([]);
       const send = sinon.stub(mailModule, "send");
 
@@ -281,11 +287,11 @@ describe("booking lifecycle adapters", function () {
         bookingIds: ["B-1"],
       });
 
-      expect(answer).to.equal(SKIPPED);
+      expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(send.called).to.equal(false);
     });
 
-    it("answers skipped where the transport skipped every mail, the outcomes where it sent one", async function () {
+    it("answers skipped with mail_disabled where the transport skipped every mail, the outcomes where it sent one", async function () {
       sinon
         .stub(mailModule, "compose")
         .resolves([value("a@example.test"), value("b@example.test")]);
@@ -293,11 +299,13 @@ describe("booking lifecycle adapters", function () {
       send.resolves({ status: "skipped", reason: "mail_disabled" });
 
       expect(
-        await mail.send("BOOKING_CONFIRMATION", {
-          tenantId: TENANT,
-          bookingIds: ["B-1"],
-        }),
-      ).to.equal(SKIPPED);
+        skipReasonOf(
+          await mail.send("BOOKING_CONFIRMATION", {
+            tenantId: TENANT,
+            bookingIds: ["B-1"],
+          }),
+        ),
+      ).to.equal("mail_disabled");
 
       send
         .withArgs(sinon.match({ to: "b@example.test" }))
@@ -340,15 +348,11 @@ describe("booking lifecycle adapters", function () {
 describe("booking lifecycle payment adapter", function () {
   const PaymentUtils = require("../src/commons/utilities/payment-utils");
   const payment = require("../src/commons/services/booking-lifecycle/adapters/payment");
-  const {
-    SKIPPED,
-  } = require("../src/commons/services/booking-lifecycle/pipeline");
-
   afterEach(function () {
     sinon.restore();
   });
 
-  it("answers skipped for a booking without a payment provider, without asking the payment seam", async function () {
+  it("answers skipped with no_payment_provider for a booking without a payment provider, without asking the payment seam", async function () {
     const getPaymentService = sinon.stub(PaymentUtils, "getPaymentService");
 
     const answer = await payment.requestPayment({
@@ -358,11 +362,11 @@ describe("booking lifecycle payment adapter", function () {
       groupBookingId: null,
     });
 
-    expect(answer).to.equal(SKIPPED);
+    expect(skipReasonOf(answer)).to.equal("no_payment_provider");
     expect(getPaymentService.called).to.equal(false);
   });
 
-  it("answers skipped where the tenant has no payment service for the provider", async function () {
+  it("answers skipped with no_payment_service where the tenant has no payment service for the provider", async function () {
     sinon.stub(PaymentUtils, "getPaymentService").resolves(null);
 
     const answer = await payment.requestPayment({
@@ -372,6 +376,6 @@ describe("booking lifecycle payment adapter", function () {
       groupBookingId: null,
     });
 
-    expect(answer).to.equal(SKIPPED);
+    expect(skipReasonOf(answer)).to.equal("no_payment_service");
   });
 });

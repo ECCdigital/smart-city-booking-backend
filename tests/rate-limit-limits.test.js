@@ -25,6 +25,8 @@ const ENV_KEYS = [
   "RATE_LIMIT_GEO_OUTBOUND_WINDOW_SECONDS",
   "RATE_LIMIT_GEO_TILES_OUTBOUND",
   "RATE_LIMIT_GEO_TILES_OUTBOUND_WINDOW_SECONDS",
+  "RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP",
+  "RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP_WINDOW_SECONDS",
 ];
 
 describe("rate-limit limits", function () {
@@ -45,6 +47,7 @@ describe("rate-limit limits", function () {
   it("carries the spec defaults", function () {
     assert.deepStrictEqual(limits.signupPerIp("203.0.113.7"), {
       key: "signup:ip:203.0.113.7",
+      name: "signup_per_ip",
       limit: 10,
       windowMs: 3_600_000,
     });
@@ -53,11 +56,13 @@ describe("rate-limit limits", function () {
       [
         {
           key: "verification-mail:account:short:max@example.test",
+          name: "verification_mail_per_account_short",
           limit: 1,
           windowMs: 60_000,
         },
         {
           key: "verification-mail:account:long:max@example.test",
+          name: "verification_mail_per_account_long",
           limit: 5,
           windowMs: 3_600_000,
         },
@@ -65,6 +70,7 @@ describe("rate-limit limits", function () {
     );
     assert.deepStrictEqual(limits.verificationMailPerIp("203.0.113.7"), {
       key: "verification-mail:ip:203.0.113.7",
+      name: "verification_mail_per_ip",
       limit: 30,
       windowMs: 3_600_000,
     });
@@ -72,6 +78,7 @@ describe("rate-limit limits", function () {
       limits.tenantSelfCreationPerUser("max@example.test"),
       {
         key: "tenant-self-creation:user:max@example.test",
+        name: "tenant_self_creation_per_user",
         limit: 3,
         windowMs: 86_400_000,
       },
@@ -81,11 +88,13 @@ describe("rate-limit limits", function () {
   it("carries the geo defaults: 60 per person and 300 towards the provider per minute", function () {
     assert.deepStrictEqual(limits.geoPerUser("Max@Example.test"), {
       key: "geo:user:max@example.test",
+      name: "geo_per_user",
       limit: 60,
       windowMs: 60_000,
     });
     assert.deepStrictEqual(limits.geoOutbound(), {
       key: "geo:outbound",
+      name: "geo_outbound",
       limit: 300,
       windowMs: 60_000,
     });
@@ -97,11 +106,13 @@ describe("rate-limit limits", function () {
       [
         {
           key: "forgot-password:account:short:max@example.test",
+          name: "forgot_password_per_account_short",
           limit: 1,
           windowMs: 60_000,
         },
         {
           key: "forgot-password:account:long:max@example.test",
+          name: "forgot_password_per_account_long",
           limit: 5,
           windowMs: 3_600_000,
         },
@@ -109,6 +120,7 @@ describe("rate-limit limits", function () {
     );
     assert.deepStrictEqual(limits.forgotPasswordPerIp("203.0.113.7"), {
       key: "forgot-password:ip:203.0.113.7",
+      name: "forgot_password_per_ip",
       limit: 30,
       windowMs: 3_600_000,
     });
@@ -133,6 +145,7 @@ describe("rate-limit limits", function () {
   it("carries the tile default, 600 towards the tile server per minute, on its own key", function () {
     assert.deepStrictEqual(limits.geoTilesOutbound(), {
       key: "geo:tiles:outbound",
+      name: "geo_tiles_outbound",
       limit: 600,
       windowMs: 60_000,
     });
@@ -142,8 +155,28 @@ describe("rate-limit limits", function () {
 
     assert.deepStrictEqual(limits.geoTilesOutbound(), {
       key: "geo:tiles:outbound",
+      name: "geo_tiles_outbound",
       limit: 20,
       windowMs: 10_000,
+    });
+  });
+
+  it("carries the occupancy default, 2000 bookables per IP in 5 minutes, and reads the environment", function () {
+    assert.deepStrictEqual(limits.periodOccupancyPerIp("203.0.113.7"), {
+      key: "period-occupancy:ip:203.0.113.7",
+      name: "period_occupancy_per_ip",
+      limit: 2000,
+      windowMs: 300_000,
+    });
+
+    process.env.RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP = "150";
+    process.env.RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP_WINDOW_SECONDS = "60";
+
+    assert.deepStrictEqual(limits.periodOccupancyPerIp("203.0.113.7"), {
+      key: "period-occupancy:ip:203.0.113.7",
+      name: "period_occupancy_per_ip",
+      limit: 150,
+      windowMs: 60_000,
     });
   });
 
@@ -154,6 +187,7 @@ describe("rate-limit limits", function () {
 
     assert.deepStrictEqual(limits.signupPerIp("1.1.1.1"), {
       key: "signup:ip:1.1.1.1",
+      name: "signup_per_ip",
       limit: 2,
       windowMs: 120_000,
     });
@@ -166,6 +200,7 @@ describe("rate-limit limits", function () {
 
     assert.deepStrictEqual(limits.signupPerIp("1.1.1.1"), {
       key: "signup:ip:1.1.1.1",
+      name: "signup_per_ip",
       limit: 10,
       windowMs: 3_600_000,
     });

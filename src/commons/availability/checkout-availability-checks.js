@@ -1,4 +1,4 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../middleware/logger");
 const { BOOKABLE_TYPES } = require("../entities/bookable/bookable");
 const { CHECK_TYPES } = require("./checkout-check-types");
 const { CHECKOUT_REASONS } = require("../services/checkout/checkout-reasons");
@@ -20,10 +20,7 @@ const {
   isTimePeriodBookingValid,
 } = require("./availability-rules");
 
-const logger = bunyan.createLogger({
-  name: "checkout-availability-checks.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("checkout-availability-checks");
 
 /**
  * @template T
@@ -516,6 +513,7 @@ async function runEventDateCheck({ provider, originBookable }) {
   if (!event) {
     throw {
       checkType: CHECK_TYPES.EVENT_DATE,
+      reason: CHECKOUT_REASONS.EVENT_NOT_FOUND,
       available: false,
       message: `Die Veranstaltung für das Ticket ${originBookable.title} existiert nicht.`,
     };

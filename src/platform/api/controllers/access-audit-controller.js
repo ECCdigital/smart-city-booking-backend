@@ -1,10 +1,8 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
+const { failRequestWith } = require("../../../middleware/logger");
 const AccessAuditService = require("../../../commons/services/access/access-audit-service");
 
-const logger = bunyan.createLogger({
-  name: "access-audit-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("access-audit-controller");
 
 class AccessAuditController {
   /**
@@ -22,7 +20,6 @@ class AccessAuditController {
   static async exportAudit(request, response) {
     try {
       const { tenant } = request.params;
-      const user = request.user;
 
       const format = String(request.query.format || "csv").toLowerCase();
       const filters = {
@@ -38,7 +35,7 @@ class AccessAuditController {
       const entries = await AccessAuditService.getAuditEntries(tenant, filters);
 
       logger.info(
-        `${tenant} -- user ${user.id} exported access audit log (${format}, ${entries.length} entries)`,
+        `${tenant} -- exported access audit log (${format}, ${entries.length} entries)`,
       );
 
       if (format === "pdf") {
@@ -70,7 +67,7 @@ class AccessAuditController {
       );
       return response.status(200).send(csv);
     } catch (err) {
-      logger.error(err);
+      failRequestWith(response, err);
       return response.status(500).send("Could not export access audit log");
     }
   }

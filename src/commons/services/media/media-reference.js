@@ -114,7 +114,9 @@ function mediaReferenceUrl(value, tenantId) {
 /**
  * Makes a relative delivery URL absolute by prefixing the backend host, for
  * the places a relative URL is worthless because it leaves the platform:
- * mails, calendar files, and the HTML/JSON embed interfaces.
+ * mails, calendar files, and the HTML/JSON embed interfaces. A
+ * scheme-relative URL (`//stadt.de/…`) keeps its own host and takes the
+ * backend's scheme, `https:` without one.
  *
  * @param {string|null} url - A resolved delivery URL.
  * @returns {string|null} The absolute URL; already-absolute and empty values
@@ -125,7 +127,13 @@ function absoluteUrl(url) {
     return url ?? null;
   }
 
-  return `${(process.env.BACKEND_URL || "").replace(/\/+$/, "")}${url}`;
+  const backendUrl = process.env.BACKEND_URL || "";
+  if (url.startsWith("//")) {
+    const scheme = /^(https?:)\/\//i.exec(backendUrl)?.[1] ?? "https:";
+    return `${scheme.toLowerCase()}${url}`;
+  }
+
+  return `${backendUrl.replace(/\/+$/, "")}${url}`;
 }
 
 /**

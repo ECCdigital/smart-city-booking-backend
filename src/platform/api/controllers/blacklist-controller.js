@@ -1,10 +1,7 @@
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../../middleware/logger");
 const BlacklistService = require("../../../commons/services/blacklist/blacklist-service");
 
-const logger = bunyan.createLogger({
-  name: "blacklist-controller.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("blacklist-controller");
 
 /**
  * The blacklist of the instance (glossary „Blacklist“),
@@ -55,7 +52,7 @@ class BlacklistController {
         by: request.user.id,
       });
       logger.info(
-        `Instance -- blacklisted ${entry.value} by user ${request.user.id}, suspended ${entry.suspendedUserIds.length} accounts`,
+        `Instance -- blacklisted entry ${entry.id}, suspended ${entry.suspendedUserIds.length} accounts`,
       );
       response.status(201).send(entry);
     } catch (error) {
@@ -85,7 +82,7 @@ class BlacklistController {
         unsuspend: request.query.unsuspend === "true",
       });
       logger.info(
-        `Instance -- removed blacklist entry ${request.params.id} by user ${request.user.id}, lifted ${result.unsuspendedUserIds.length} suspensions`,
+        `Instance -- removed blacklist entry ${request.params.id}, lifted ${result.unsuspendedUserIds.length} suspensions`,
       );
       response.status(200).send(result);
     } catch (error) {

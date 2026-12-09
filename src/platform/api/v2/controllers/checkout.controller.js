@@ -19,6 +19,7 @@ const {
 } = require("../../../../commons/services/checkout/normalize-check-error");
 const {
   CHECKOUT_REASONS,
+  REASON_BY_ERROR_CODE,
 } = require("../../../../commons/services/checkout/checkout-reasons");
 const {
   BundleCheckoutService,
@@ -28,12 +29,19 @@ const { CheckoutError } = require("../../../../errors/CheckoutError");
 const { BaseError } = require("../../../../errors/BaseError");
 const PaymentUtils = require("../../../../commons/utilities/payment-utils");
 const AccessService = require("../../../../commons/services/access/access-service");
-const bunyan = require("bunyan");
+const {
+  PAYMENT_RESULT,
+  logPaymentStart,
+} = require("../../../../commons/services/payment/payment-log");
+const {
+  checkoutContext,
+  logCheckoutRefused,
+  logCheckoutValidate,
+} = require("../../../../commons/services/checkout/checkout-log");
+const createComponentLogger = require("../../../../middleware/logger");
+const { failRequestWith } = require("../../../../middleware/logger");
 
-const logger = bunyan.createLogger({
-  name: "checkout-controller.v2.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("checkout-controller-v2");
 
 class CheckoutControllerV2 {
   /**
@@ -65,11 +73,15 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
+    const validation = checkoutContext({
+      tenantId,
+      checkoutId,
+      bookableId,
+      user,
+    });
+
     if (!bookableId || !amount) {
-      logger.warn(
-        { tenantId, userId: user?.id, bookableId, amount },
-        "validateItem: missing parameters",
-      );
+      logCheckoutValidate(validation, CHECKOUT_REASONS.MISSING_PARAMETERS);
       return res.status(200).json({
         success: false,
         checkoutId,
@@ -107,17 +119,7 @@ class CheckoutControllerV2 {
         await service.checkAll(true);
       } catch (checkErr) {
         const normalized = normalizeCheckError(checkErr);
-        logger.info(
-          {
-            tenantId,
-            bookableId,
-            userId: user?.id,
-            reason: normalized.reason,
-            checkType: normalized.checkType,
-            debugMessage: normalized.debugMessage,
-          },
-          "validateItem: validation failed",
-        );
+        logCheckoutValidate(validation, checkErr);
 
         return res.status(200).json({
           success: false,
@@ -135,20 +137,7 @@ class CheckoutControllerV2 {
       let multiplier = parseInt(amount);
       if (service.ignoreAmount) multiplier = 1;
 
-      const data = {
-        regularPriceEur: (await service.regularPriceEur()) * multiplier,
-        userPriceEur: (await service.userPriceEur()) * multiplier,
-        regularGrossPriceEur:
-          (await service.regularGrossPriceEur()) * multiplier,
-        userGrossPriceEur: (await service.userGrossPriceEur()) * multiplier,
-        freeBookingAllowed: await service.freeBookingAllowed(),
-        bookingDiscountPercent: await service.bookingDiscountPercent(),
-      };
-
-      logger.info(
-        { tenantId, bookableId, userId: user?.id, amount },
-        "validateItem: ok",
-      );
+      const data = await service.priceFields(multiplier);
 
       return res.status(200).json({
         success: true,
@@ -162,12 +151,7 @@ class CheckoutControllerV2 {
       // unexpected (DB/network/etc.) and surfaces as a graceful failure
       // too, because we promised "always 200" for this endpoint.
       const refusal = err instanceof CheckoutError ? err : null;
-      if (!refusal) {
-        logger.error(
-          { err, tenantId, bookableId, userId: user?.id },
-          "validateItem: unexpected error",
-        );
-      }
+      logCheckoutValidate(validation, err);
 
       return res.status(200).json({
         success: false,
@@ -194,33 +178,55 @@ class CheckoutControllerV2 {
    * errorHandler middleware.
    */
   static async checkout(req, res) {
-    try {
-      const tenantId = req.params.tenant;
-      const user = req.user;
-      const simulate = req.query.simulate === "true";
-      const { checkoutId: requestCheckoutId } = req.body;
+    const tenantId = req.params.tenant;
+    const user = req.user;
+    const simulate = req.query.simulate === "true";
 
+    let booking;
+    try {
       const { checkoutId } = await resolveCheckoutId(
-        requestCheckoutId,
+        req.body.checkoutId,
         user?.id,
         tenantId,
       );
 
-      const booking = await BookingCheckout.createSingleBooking({
+      booking = await BookingCheckout.createSingleBooking({
         tenantId,
         user,
         bookingAttempt: req.body,
         simulate,
         checkoutId,
+        // A multipart checkout's files.
+        customerUploadFiles: req.customerUploadFiles ?? [],
       });
+    } catch (err) {
+      // The checkout wrote its line; what failed before it, writes it here.
+      logCheckoutRefused(
+        checkoutContext({
+          tenantId,
+          simulate,
+          checkoutId: req.body.checkoutId,
+          bookableId: req.body.bookableItems?.[0]?.bookableId,
+          user,
+          mail: req.body.mail,
+        }),
+        err,
+      );
+      return CheckoutControllerV2._respondWithError(res, err, {
+        loginRefusalAs401: true,
+      });
+    }
 
-      if (simulate || !CheckoutControllerV2._needsPayment(booking)) {
-        return res.status(200).json({
-          success: true,
-          data: { booking, payment: null },
-        });
-      }
+    if (simulate || !CheckoutControllerV2._needsPayment(booking)) {
+      return res.status(200).json({
+        success: true,
+        data: { booking, payment: null },
+      });
+    }
 
+    // A payment that cannot start is `payment.start` `failed`; the
+    // checkout went through.
+    try {
       const payment = await CheckoutControllerV2._initiatePayment({
         tenantId,
         booking,
@@ -231,14 +237,7 @@ class CheckoutControllerV2 {
         data: { booking, payment },
       });
     } catch (err) {
-      return CheckoutControllerV2._respondWithError(res, err, {
-        logMessage: "checkout: failed",
-        context: {
-          tenantId: req.params.tenant,
-          userId: req.user?.id,
-        },
-        loginRefusalAs401: true,
-      });
+      return CheckoutControllerV2._respondWithError(res, err);
     }
   }
 
@@ -269,6 +268,15 @@ class CheckoutControllerV2 {
       tenantId,
     );
 
+    const validation = checkoutContext({
+      tenantId,
+      checkoutId,
+      bookableId: Array.isArray(rawBookableItems)
+        ? rawBookableItems[0]?.bookableId
+        : undefined,
+      user,
+    });
+
     const resolved = await CheckoutControllerV2._resolveGroupCheckoutRequest({
       scope: scopeOf(req),
       tenantId,
@@ -278,6 +286,7 @@ class CheckoutControllerV2 {
     });
 
     if (resolved.error) {
+      logCheckoutValidate(validation, resolved.error.reason);
       return res.status(200).json({
         success: false,
         checkoutId,
@@ -321,16 +330,9 @@ class CheckoutControllerV2 {
             };
           } catch (checkErr) {
             const normalized = normalizeCheckError(checkErr);
-            logger.info(
-              {
-                tenantId,
-                userId: user?.id,
-                attemptIndex: index,
-                reason: normalized.reason,
-                checkType: normalized.checkType,
-                debugMessage: normalized.debugMessage,
-              },
-              "validateGroup: attempt failed",
+            logCheckoutValidate(
+              { ...validation, attemptIndex: index },
+              checkErr,
             );
             return {
               ...base,
@@ -350,16 +352,6 @@ class CheckoutControllerV2 {
         ? CheckoutControllerV2._sumAttemptTotals(attempts)
         : null;
 
-      logger.info(
-        {
-          tenantId,
-          userId: user?.id,
-          attemptCount: attempts.length,
-          allValid,
-        },
-        "validateGroup: done",
-      );
-
       return res.status(200).json({
         success: true,
         checkoutId,
@@ -371,10 +363,7 @@ class CheckoutControllerV2 {
         },
       });
     } catch (err) {
-      logger.error(
-        { err, tenantId, userId: user?.id },
-        "validateGroup: unexpected error",
-      );
+      logCheckoutValidate(validation, err);
 
       return res.status(200).json({
         success: false,
@@ -390,28 +379,49 @@ class CheckoutControllerV2 {
   }
 
   static async groupCheckout(req, res) {
-    try {
-      const tenantId = req.params.tenant;
-      const user = req.user;
-      const simulate = req.query.simulate === "true";
+    const tenantId = req.params.tenant;
+    const user = req.user;
+    const simulate = req.query.simulate === "true";
 
-      const {
-        bookableItems: rawBookableItems,
-        bookingAttempts: rawBookingAttempts,
-        bookWithoutDiscount,
-        paymentProvider,
-        customFieldValues,
-        couponCode,
-        name,
-        mail,
-        phone,
-        company,
-        isBusiness,
-        street,
-        zipCode,
-        location,
-        comment,
-      } = req.body;
+    const {
+      checkoutId: requestCheckoutId,
+      bookableItems: rawBookableItems,
+      bookingAttempts: rawBookingAttempts,
+      bookWithoutDiscount,
+      paymentProvider,
+      customFieldValues,
+      couponCode,
+      name,
+      mail,
+      phone,
+      company,
+      isBusiness,
+      street,
+      zipCode,
+      location,
+      comment,
+      customerUploadTargets,
+    } = req.body;
+
+    const checkout = checkoutContext({
+      tenantId,
+      simulate,
+      checkoutId: requestCheckoutId,
+      bookableId: Array.isArray(rawBookableItems)
+        ? rawBookableItems[0]?.bookableId
+        : undefined,
+      user,
+      mail,
+    });
+
+    let groupBooking;
+    try {
+      const { checkoutId } = await resolveCheckoutId(
+        requestCheckoutId,
+        user?.id,
+        tenantId,
+      );
+      checkout.checkoutId = checkoutId;
 
       const resolved = await CheckoutControllerV2._resolveGroupCheckoutRequest({
         scope: scopeOf(req),
@@ -453,22 +463,39 @@ class CheckoutControllerV2 {
         comment,
       };
 
-      const groupBooking = await BookingCheckout.createGroupBooking({
+      groupBooking = await BookingCheckout.createGroupBooking({
         tenantId,
         user,
         contactData,
         bookingAttempts,
         paymentProvider,
         simulate,
+        checkoutId,
+        // A multipart checkout's files, each for the bookings and fields
+        // its key names.
+        customerUploadFiles: (req.customerUploadFiles ?? []).map(
+          ({ key, file }) => ({ key, file }),
+        ),
+        customerUploadTargets: customerUploadTargets ?? {},
       });
+    } catch (err) {
+      // The checkout wrote its line; what failed before it, writes it here.
+      logCheckoutRefused(checkout, err);
+      return CheckoutControllerV2._respondWithError(res, err, {
+        loginRefusalAs401: true,
+      });
+    }
 
-      if (simulate || !CheckoutControllerV2._needsGroupPayment(groupBooking)) {
-        return res.status(200).json({
-          success: true,
-          data: { groupBooking, payment: null },
-        });
-      }
+    if (simulate || !CheckoutControllerV2._needsGroupPayment(groupBooking)) {
+      return res.status(200).json({
+        success: true,
+        data: { groupBooking, payment: null },
+      });
+    }
 
+    // A payment that cannot start is `payment.start` `failed`; the
+    // checkout went through.
+    try {
       const payment = await CheckoutControllerV2._initiateGroupPayment({
         tenantId,
         groupBooking,
@@ -480,14 +507,7 @@ class CheckoutControllerV2 {
         data: { groupBooking, payment },
       });
     } catch (err) {
-      return CheckoutControllerV2._respondWithError(res, err, {
-        logMessage: "groupCheckout: failed",
-        context: {
-          tenantId: req.params.tenant,
-          userId: req.user?.id,
-        },
-        loginRefusalAs401: true,
-      });
+      return CheckoutControllerV2._respondWithError(res, err);
     }
   }
 
@@ -561,14 +581,15 @@ class CheckoutControllerV2 {
           }).toJSON(),
         );
       }
-      return CheckoutControllerV2._respondWithError(res, err, {
-        logMessage: "checkoutPermissions: failed",
-        context: {
-          tenantId: req.params.tenant,
-          userId: req.user?.id,
-          bookableId: req.params.id,
-        },
-      });
+      // A permission check that could not be made answers 200 like a
+      // refusal, so its request line names nothing: the error stands here.
+      if (!(err instanceof BaseError)) {
+        logger.error(
+          { err, tenantId: req.params.tenant, bookableId: req.params.id },
+          "Checkout permissions could not be checked",
+        );
+      }
+      return CheckoutControllerV2._respondWithError(res, err);
     }
   }
 
@@ -768,14 +789,20 @@ class CheckoutControllerV2 {
    */
   static async _initiatePayment({ tenantId, booking }) {
     const bookingIds = [booking.id];
+    const payment = {
+      tenantId,
+      paymentProvider: booking.paymentProvider,
+      bookingIds,
+    };
 
     try {
       await AccessService.refreshHolds(tenantId, bookingIds);
     } catch (err) {
-      logger.warn(
-        { tenantId, bookingId: booking.id, err: err.message },
-        "checkout: renewing the compartment holds failed",
-      );
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "locker_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.LOCKER_UNAVAILABLE,
         statusCode: 409,
@@ -792,6 +819,11 @@ class CheckoutControllerV2 {
         { aggregated: false, groupBookingId: null },
       );
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -803,6 +835,10 @@ class CheckoutControllerV2 {
     }
 
     if (!paymentService) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -812,11 +848,17 @@ class CheckoutControllerV2 {
 
     try {
       const data = await paymentService.createPayment();
+      logPaymentStart(payment, { result: PAYMENT_RESULT.OK });
       return {
         provider: booking.paymentProvider,
         data,
       };
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_failed",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_FAILED,
         statusCode: 502,
@@ -844,8 +886,18 @@ class CheckoutControllerV2 {
 
     const effectiveProvider =
       groupBooking?.bookings?.[0]?.paymentProvider || paymentProvider;
+    const payment = {
+      tenantId,
+      paymentProvider: effectiveProvider,
+      bookingIds,
+      groupId: groupBooking?.id,
+    };
 
     if (!effectiveProvider) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -856,10 +908,11 @@ class CheckoutControllerV2 {
     try {
       await AccessService.refreshHolds(tenantId, bookingIds);
     } catch (err) {
-      logger.warn(
-        { tenantId, groupBookingId: groupBooking?.id, err: err.message },
-        "groupCheckout: renewing the compartment holds failed",
-      );
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "locker_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.LOCKER_UNAVAILABLE,
         statusCode: 409,
@@ -876,6 +929,11 @@ class CheckoutControllerV2 {
         { aggregated: true, groupBookingId: groupBooking.id },
       );
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -887,6 +945,10 @@ class CheckoutControllerV2 {
     }
 
     if (!paymentService) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_provider_unavailable",
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
         statusCode: 409,
@@ -896,11 +958,17 @@ class CheckoutControllerV2 {
 
     try {
       const data = await paymentService.createPayment();
+      logPaymentStart(payment, { result: PAYMENT_RESULT.OK });
       return {
         provider: effectiveProvider,
         data,
       };
     } catch (err) {
+      logPaymentStart(payment, {
+        result: PAYMENT_RESULT.FAILED,
+        reason: "payment_failed",
+        err,
+      });
       throw new CheckoutError({
         reason: CHECKOUT_REASONS.PAYMENT_FAILED,
         statusCode: 502,
@@ -918,12 +986,17 @@ class CheckoutControllerV2 {
    * shape with a reason code.
    */
   static _toCheckoutError(err) {
-    // The compartment shortage the access hold throws at the admission
-    // (AccessService._assertCompartmentCapacity): a plain BaseError carries
-    // no reason, so the storefront would read it as checkout.unknown.
-    if (err instanceof BaseError && err.code === "compartments_unavailable") {
+    // A refusal raised as a plain BaseError - the compartment shortage of
+    // the access hold at the admission, paying by invoice without the
+    // permission, … - carries no reason, so the storefront would read it as
+    // checkout.unknown: it is answered with the code of the checkout.
+    if (
+      err instanceof BaseError &&
+      !(err instanceof CheckoutError) &&
+      REASON_BY_ERROR_CODE[err.code]
+    ) {
       return new CheckoutError({
-        reason: CHECKOUT_REASONS.COMPARTMENTS_UNAVAILABLE,
+        reason: REASON_BY_ERROR_CODE[err.code],
         statusCode: 409,
         params: err.params,
       });
@@ -959,22 +1032,15 @@ class CheckoutControllerV2 {
    * one exception is the completion (`loginRefusalAs401`, single and
    * group): it refuses a customer who is not signed in to an offer behind
    * a login with 401 (ECCdigital/tickets#123), so a client offers the
-   * sign-in; the pre-check answers the same reason with 200.
+   * sign-in; the pre-check answers the same reason with 200. The error goes
+   * to the request line, which names it from 400 up.
    */
-  static _respondWithError(
-    res,
-    err,
-    { logMessage, context = {}, loginRefusalAs401 = false } = {},
-  ) {
+  static _respondWithError(res, err, { loginRefusalAs401 = false } = {}) {
     const normalized = CheckoutControllerV2._toCheckoutError(err);
     const reason = normalized?.reason || CHECKOUT_REASONS.UNKNOWN;
     const checkType = normalized?.checkType || null;
     const params = normalized?.params || {};
-
-    logger.error(
-      { err: normalized, reason, checkType, params, ...context },
-      logMessage || "checkout controller error",
-    );
+    failRequestWith(res, normalized);
 
     const status =
       loginRefusalAs401 && reason === CHECKOUT_REASONS.LOGIN_REQUIRED

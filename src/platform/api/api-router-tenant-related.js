@@ -21,6 +21,9 @@ const WorkflowController = require("./controllers/workflow-controller");
 const InvitationController = require("./controllers/invitation-controller");
 const RoleController = require("./controllers/role-controller");
 const { TenantController } = require("./controllers/tenant-controller");
+const {
+  WithdrawalRequestController,
+} = require("./controllers/withdrawal-request-controller");
 const BlacklistController = require("./controllers/blacklist-controller");
 const {
   GroupBookingController,
@@ -31,6 +34,7 @@ const {
   tokenAuthorized,
 } = require("../../commons/services/authorization");
 const SupervisionController = require("./controllers/supervision-controller");
+const { acceptCheckoutFiles } = require("../../middleware/file-upload");
 const {
   OFFER_TYPES,
 } = require("../../commons/services/supervision/supervision-constants");
@@ -90,6 +94,13 @@ router.get(
   publicRoute("bookable", "readPublic"),
   BookableController.getBookableOccupancy,
 );
+// Many bookables in one period, with the price of the period: the
+// storefront's search.
+router.post(
+  "/bookables/occupancy",
+  publicRoute("bookable", "readPublic"),
+  BookableController.getPeriodOccupancies,
+);
 router.get(
   "/bookables/:id/prices",
   publicRoute("bookable", "prices"),
@@ -138,12 +149,17 @@ router.post(
   authorize("bookable", "reviewDecide"),
   SupervisionController.decideReview(OFFER_TYPES.BOOKABLE),
 );
-// The tags and counters: public aggregates over the public's list, the
+// The tags, flags and counters: public aggregates over the public's list, the
 // tenant's whole for the staff (`any`, ADR 0003).
 router.get(
   "/bookables/_meta/tags",
   publicRoute("bookable", "meta"),
   BookableController.getTags,
+);
+router.get(
+  "/bookables/_meta/flags",
+  publicRoute("bookable", "meta"),
+  BookableController.getFlags,
 );
 router.get(
   "/bookables/count/check",
@@ -194,6 +210,11 @@ router.get(
   EventController.getTags,
 );
 router.get(
+  "/events/_meta/flags",
+  publicRoute("event", "meta"),
+  EventController.getFlags,
+);
+router.get(
   "/events/count/check",
   publicRoute("event", "meta"),
   EventController.countCheck,
@@ -214,17 +235,20 @@ router.get(
 
 router.get(
   "/bookings",
-  publicRoute("booking", "list"),
+  publicRoute("booking", "list", { also: ["readCustomerUploads"] }),
   BookingController.getBookings,
 );
+// The manual booking; as multipart it carries files the staff hands in
+// for its upload fields, accepted with the booking.
 router.post(
   "/bookings",
   authorize("booking", "create"),
+  acceptCheckoutFiles(),
   BookingController.createBooking,
 );
 router.put(
   "/bookings",
-  authorize("booking", "update"),
+  authorize("booking", "update", { also: ["delete"] }),
   BookingController.updateBooking,
 );
 // The warning before the manual booking or a changed mail of a booking
@@ -246,7 +270,7 @@ router.get(
 );
 router.get(
   "/bookings/:id",
-  authorize("booking", "read"),
+  authorize("booking", "read", { also: ["readCustomerUploads"] }),
   BookingController.getBooking,
 );
 router.delete(
@@ -284,10 +308,34 @@ router.post(
   authorize("booking", "acceptWithdrawal"),
   BookingController.acceptWithdrawal,
 );
+// The withdrawal request of the storefront's form:
+// public, let in by the token of the booking mail or for the booking's owner
+// (the controller decides, 404 otherwise). The rejection is the
+// administration's, with the right of the acceptance.
+router.get(
+  "/bookings/:id/withdrawal-request",
+  publicRoute(),
+  WithdrawalRequestController.getWithdrawalRequest,
+);
+router.post(
+  "/bookings/:id/withdrawal-request",
+  publicRoute(),
+  WithdrawalRequestController.requestWithdrawal,
+);
+router.post(
+  "/bookings/:id/reject-withdrawal",
+  authorize("booking", "acceptWithdrawal"),
+  WithdrawalRequestController.rejectWithdrawal,
+);
 router.put(
   "/bookings/:id/refund-state",
   authorize("booking", "update"),
   BookingController.setRefundState,
+);
+router.put(
+  "/bookings/:id/payment-state",
+  authorize("booking", "update"),
+  BookingController.setPaymentState,
 );
 router.get(
   "/bookings/:id/cancellation-refund-preview",
@@ -350,6 +398,21 @@ router.post(
   BookingController.createInvoice,
 );
 router.post(
+  "/bookings/:id/invoice-notice/dismiss",
+  authorize("booking", "invoice"),
+  BookingController.dismissInvoiceNotice,
+);
+router.post(
+  "/bookings/:id/payment-link/send",
+  authorize("booking", "invoice"),
+  BookingController.sendPaymentLink,
+);
+router.post(
+  "/bookings/:id/payment-link-notice/dismiss",
+  authorize("booking", "invoice"),
+  BookingController.dismissPaymentLinkNotice,
+);
+router.post(
   "/bookings/:id/cancellation-receipt",
   authorize("booking", "reprint"),
   BookingController.createCancellationReceipt,
@@ -382,7 +445,9 @@ router.get(
 );
 router.get(
   "/group-bookings/:id",
-  authorize("groupBooking", "read"),
+  authorize("groupBooking", "read", {
+    also: ["booking.readCustomerUploads"],
+  }),
   GroupBookingController.getGroupBooking,
 );
 router.put(
@@ -411,6 +476,16 @@ router.post(
   authorize("groupBooking", "reject"),
   GroupBookingController.rejectGroupBooking,
 );
+router.post(
+  "/group-bookings/:id/accept-withdrawal",
+  authorize("groupBooking", "reject"),
+  WithdrawalRequestController.acceptGroupWithdrawal,
+);
+router.post(
+  "/group-bookings/:id/reject-withdrawal",
+  authorize("groupBooking", "reject"),
+  WithdrawalRequestController.rejectGroupWithdrawal,
+);
 // The reinstatement takes the right of the cancellation it undoes.
 router.post(
   "/group-bookings/:id/reinstate",
@@ -419,7 +494,9 @@ router.post(
 );
 router.get(
   "/group-bookings/booking/:bookingId",
-  authorize("groupBooking", "read"),
+  authorize("groupBooking", "read", {
+    also: ["booking.readCustomerUploads"],
+  }),
   GroupBookingController.getGroupBookingByBookingId,
 );
 router.delete(
@@ -438,6 +515,21 @@ router.post(
   GroupBookingController.createGroupBookingInvoice,
 );
 router.post(
+  "/group-bookings/:id/invoice-notice/dismiss",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.dismissGroupBookingInvoiceNotice,
+);
+router.post(
+  "/group-bookings/:id/payment-link/send",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.sendGroupBookingPaymentLink,
+);
+router.post(
+  "/group-bookings/:id/payment-link-notice/dismiss",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.dismissGroupBookingPaymentLinkNotice,
+);
+router.post(
   "/group-bookings/:id/cancellation-receipt",
   authorize("groupBooking", "document"),
   GroupBookingController.createGroupBookingCancellationReceipt,
@@ -445,8 +537,20 @@ router.post(
 
 // CHECKOUT
 // ========
-router.post("/checkout", publicRoute(), CheckoutController.checkout);
-router.post("/checkout/group", publicRoute(), CheckoutController.groupCheckout);
+// JSON, or multipart with the customer uploads of the checkout.
+router.post(
+  "/checkout",
+  publicRoute(),
+  acceptCheckoutFiles(),
+  CheckoutController.checkout,
+);
+// JSON, or multipart with the customer uploads of the group.
+router.post(
+  "/checkout/group",
+  publicRoute(),
+  acceptCheckoutFiles({ group: true }),
+  CheckoutController.groupCheckout,
+);
 router.post(
   "/checkout/validateItem",
   publicRoute(),
@@ -535,7 +639,9 @@ router.delete(
 // rights' to decide, from the questions the marker names.
 router.get(
   "/files/get",
-  publicRoute("media", "file", { also: ["bookingDocument", "intern"] }),
+  publicRoute("media", "file", {
+    also: ["bookingDocument", "customerUpload", "intern"],
+  }),
   FileController.getTenantFile,
 );
 

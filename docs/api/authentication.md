@@ -137,6 +137,26 @@ Verify a user with the token and address from the verification mail's link.
 
 Verify a user using the hook ID generated during signup.
 
+## Keycloak accounts
+
+One place finds the account of a Keycloak token (`UserManager.resolveKeycloakUser`), for `POST /auth/sso/signin`, `POST /auth/sso/signup` and every API request with a Keycloak bearer token, in this order (ECCdigital/tickets#1478):
+
+1. The account bound to the token's `sub` (`keycloakId`): signed in, whatever `email_verified` says.
+2. Else the account of the claim `email`: only when the token carries `email_verified: true` (a Boolean) is it bound, `sub` written as its `keycloakId`. Otherwise it is refused with `EMAIL_NOT_VERIFIED` and stays unbound.
+3. Else no account (`NO_LOCAL_ACCOUNT`).
+
+`preferred_username` is no address: without `email` only `sub` finds an account, and `POST /auth/sso/signup` refuses such a token with `400 sso_email_missing`, creating no account. `sub` of one account and `email` of another answer `409`.
+
+The refusals carry a fixed `code` next to `success` and `message`, which stay as before:
+
+| Path                            | No account                                                                     | E-mail not confirmed                                    |
+| ------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------- |
+| API request with a bearer token | `401`, `code: "NO_LOCAL_ACCOUNT"`, `message: "User not found in local system"` | `403`, `code: "EMAIL_NOT_VERIFIED"`                     |
+| `POST /auth/sso/signin`         | `404`, `code: "NO_LOCAL_ACCOUNT"` (registration required)                      | `403`, `code: "EMAIL_NOT_VERIFIED"`                     |
+| `POST /auth/sso/signup`         | creates the account                                                            | `403`, `code: "EMAIL_NOT_VERIFIED"`, no account created |
+
+Where the sign-in is optional (a public route, a private catalog), both count as not signed in.
+
 ## Verification proof
 
 The self-service actions of the tenant supervision (e.g. the self-creation of a tenant) need a verified account, and the server re-checks it on the action; a login alone is not enough. What counts as proof (Verifizierungsnachweis):
@@ -246,17 +266,18 @@ See `.env-example` for reference values.
 
 Sliding windows counted in MongoDB (`rateLimitEvents`, rows expire after 7 days), so they hold across parallel requests and several server processes. Each limit has a count and a `_WINDOW_SECONDS` companion; a value that is not a positive integer falls back to the default. A limit hit answers `429 { code: "too_many_requests", params: { retryAfterSeconds } }` with a `Retry-After` header.
 
-| Variable                                         | Default | Applies to                               |
-| ------------------------------------------------ | ------- | ---------------------------------------- |
-| `RATE_LIMIT_SIGNUP_PER_IP`                       | 10/h    | `POST /auth/signup`, per client IP       |
-| `RATE_LIMIT_VERIFICATION_MAIL_PER_ACCOUNT_SHORT` | 1/min   | verification mails per account           |
-| `RATE_LIMIT_VERIFICATION_MAIL_PER_ACCOUNT_LONG`  | 5/h     | verification mails per account           |
-| `RATE_LIMIT_VERIFICATION_MAIL_PER_IP`            | 30/h    | `POST /auth/resend-verification`, per IP |
-| `RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_SHORT`   | 1/min   | reset mails per account                  |
-| `RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG`    | 5/h     | reset mails per account                  |
-| `RATE_LIMIT_FORGOT_PASSWORD_PER_IP`              | 30/h    | `POST /auth/forgot-password`, per IP     |
-| `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER`       | 3/24h   | tenant self-creation per user            |
+| Variable                                         | Default   | Applies to                                                   |
+| ------------------------------------------------ | --------- | ------------------------------------------------------------ |
+| `RATE_LIMIT_SIGNUP_PER_IP`                       | 10/h      | `POST /auth/signup`, per client IP                           |
+| `RATE_LIMIT_VERIFICATION_MAIL_PER_ACCOUNT_SHORT` | 1/min     | verification mails per account                               |
+| `RATE_LIMIT_VERIFICATION_MAIL_PER_ACCOUNT_LONG`  | 5/h       | verification mails per account                               |
+| `RATE_LIMIT_VERIFICATION_MAIL_PER_IP`            | 30/h      | `POST /auth/resend-verification`, per IP                     |
+| `RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_SHORT`   | 1/min     | reset mails per account                                      |
+| `RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG`    | 5/h       | reset mails per account                                      |
+| `RATE_LIMIT_FORGOT_PASSWORD_PER_IP`              | 30/h      | `POST /auth/forgot-password`, per IP                         |
+| `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER`       | 3/24h     | tenant self-creation per user                                |
+| `RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP`             | 2000/5min | bookables of `POST /api/:tenant/bookables/occupancy`, per IP |
 
-The per-IP limits and `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER` answer `429`; the per-account limits of the verification and reset mails end silently with the usual answer, so they do not tell whether the address has an account.
+The per-IP limits and `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER` answer `429`; `RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP` counts each distinct bookable id of a request, not the request; the per-account limits of the verification and reset mails end silently with the usual answer, so they do not tell whether the address has an account.
 
 The client IP is `req.ip`. The server takes `X-Forwarded-For` only from the proxies `TRUSTED_PROXIES` names (addresses or CIDR networks); without the variable it counts the direct address of the connection. See [docs/migrations/v4.3.1-upgrade.md](../migrations/v4.3.1-upgrade.md).

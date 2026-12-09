@@ -174,6 +174,8 @@ Updates a bookable resource; `404` for an id out of reach. **Requires JWT.**
 
 _Required permission:_ `manageBookables.updateOwn` / `updateAny`
 
+Create and update take `sortPriority` (glossary „Sortierpriorität“, ADR 0005): a whole number from 0 to 100, higher stands further ahead, default `50`. The value is rounded, then held to 0–100, never an error; a missing or non-numeric value is `50`. No right of its own: whoever may change the bookable may change it. Every bookable output, the public ones included, carries it.
+
 ### DELETE /api/:tenant/bookables/:id
 
 Deletes a bookable resource. **Requires JWT.**
@@ -238,6 +240,26 @@ _Response:_
 - **booked** — Number of booked units
 - **remaining** — Number of remaining units
 
+## Embed engines
+
+The HTML (`/html/:tenant/...`) and JSON (`/json/:tenant/...`) engines serve the web integration ([../web-integration.md](../web-integration.md)) and read as the public (ADR 0003).
+
+### GET /html/:tenant/bookables, GET /json/:tenant/bookables
+
+Lists the bookables of the tenant, as an HTML list or as JSON. The HTML engine answers `404 No bookables found` for an empty list.
+
+_Parameters:_
+
+- **type** (query, optional) — Only bookables of this type (e.g. `room`)
+- **ids** (query, optional) — Comma-separated bookable IDs to select; blanks are removed and empty entries dropped
+- **sort** (query, optional) — The order ([ECCdigital/tickets#1520](https://github.com/ECCdigital/tickets/issues/1520)):
+  - `priority` — sort priority (`sortPriority`, ADR 0005) descending, the newest (`timeCreated`) first on a tie
+  - `newest` — `timeCreated` descending, the sort priority does not count
+  - `title` — title ascending in German order without a difference of case, the newest first on the same title
+  - `ids` — the order of `ids`
+
+Without `sort=`, the order of `ids` where given, else `priority`. With `ids` and `sort=`, `ids` select and `sort=` orders. An unknown value, and `sort=ids` without `ids`, are ignored as if `sort=` were not given. A bookable without `sortPriority` counts as `50`, one without `timeCreated` as the oldest.
+
 ## Bookings
 
 ### POST /api/:tenant/bookings
@@ -258,13 +280,13 @@ Removes a booking for good: its access is taken back, its documents removed, the
 
 ## Cancellation refunds
 
-Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API. An empty array means a full refund.
+Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API: a list of `{ hoursBeforeStart, refundPercentage }`, the threshold in whole hours before the start, unique. An empty array means a full refund.
 
 Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenant/bookables/:id` (including nested `relatedBookables` and event tickets) include the tenant’s `cancellationRefundTiers` so storefronts can show the refund policy without an extra tenant request.
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview
 
-Returns the current policy proposal for an administrator. **Requires JWT and booking update permission.**
+Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the public and the hook preview answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview/public?name=
 

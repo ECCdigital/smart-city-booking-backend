@@ -26,6 +26,7 @@ const { errorHandler } = require("../src/middleware/error-handler");
 const { whenIdle } = require("../src/commons/services/user/after-answer");
 const UserManager = require("../src/commons/data-managers/user-manager");
 const { User } = require("../src/commons/entities/user/user");
+const { NoLocalAccountError } = require("../src/errors/SsoAccountError");
 const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
@@ -128,7 +129,7 @@ describe("registration: an address on the blacklist", function () {
     sinon.stub(UserManager, "getUserByCard").resolves(null);
     sinon.stub(UserManager, "resolveKeycloakUser").callsFake(async (claims) => {
       if (users.has(claims.email)) return users.get(claims.email);
-      throw { message: "User not found", status: 404 };
+      throw new NoLocalAccountError(claims.email);
     });
   }
 

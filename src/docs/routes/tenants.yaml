@@ -95,6 +95,17 @@
       save can be refused for the reference rather than the tenant. The owner
       of a declined tenant is refused, the membership rests:
       `403 tenant_declined` (`TenantDeclinedError`).
+      Stored secrets are write only: `__stored_secret__`, as the answer hands
+      it out, keeps the stored secret; an empty value removes it, any other
+      value replaces it.
+      The marker keeps it only while the fields the secret is bound to stay
+      the stored ones: the mail password `noreplyHost` and `noreplyUser`, the
+      Graph client secret `noreplyGraphTenantId` and `noreplyGraphClientId`,
+      an application's secret its server and account (`secrets` of its
+      class). Otherwise the save is refused, `400 secret_required`, with
+      `params.missing` naming `{ type?, id?, field, reason }` per secret;
+      the secret has to be typed again. A mail secret the body leaves out
+      counts as the marker.
     security:
       - bearerAuth: []
     requestBody:
@@ -140,6 +151,8 @@
           `media_reference_not_public` for an `intern` one. A creation: a
           missing or invalid contact field (see `POST /api/tenants`). An update
           of an existing tenant needs no contact fields.
+          `secret_required`: `__stored_secret__` for a secret whose server or
+          account changed (`params.missing`).
       "403":
         description: Neither owner of the tenant named by `id` nor instance owner, or no right to pick the medium
       "409":
@@ -154,12 +167,14 @@
     description: |
       Every tenant the caller owns, read the same way as a single one — each
       media reference of the legal documents carries the address it resolves
-      to. A declined tenant (glossary "abgewiesen") is not in it: its owner's
+      to, a stored secret is `__stored_secret__`. A declined tenant (glossary "abgewiesen") is not in it: its owner's
       membership rests (glossary "Ruhende Mitgliedschaft") and it appears to
       them, as to every member, in the public export only. With `publicTenants=true` the list switches to the public tenant
-      export, which does not carry legal documents at all, but `accessApps`:
-      the customer-service contact of every active access application that
-      has one, and nothing else of the application, and `usesDigitalKeys`.
+      export, which does not carry legal documents but the address of the
+      right of withdrawal (`rightOfWithdrawalUrl`), and `accessApps`: the
+      title and customer-service contact of every active access application
+      that has one, and nothing else of the application, `usesDigitalKeys`
+      and `rightOfWithdrawalUrl`.
       The full export carries the supervision level (`supervisionLevel`), `supervisionChangedAt` and
       `supervisionReason` (the reason of the latest level change, `null`
       without one), the public one none of them; `?supervisionLevel=` narrows
@@ -202,6 +217,11 @@
                         id:
                           type: string
                           example: ifbs
+                        title:
+                          type: string
+                          nullable: true
+                          description: The name of the provider, `null` when the application has no title
+                          example: iFBS Fahrradboxen
                         customerService:
                           type: object
                           properties:
@@ -217,6 +237,15 @@
                       Public export only - `true` when the tenant has at least
                       one active access application, lockers included, with or
                       without a customer service (ECCdigital/tickets#459)
+                  rightOfWithdrawalUrl:
+                    type: string
+                    nullable: true
+                    description: |
+                      Public export only - the absolute address of the legal
+                      document of type `rightOfWithdrawal`, a public medium of
+                      the tenant or an external link; `null` without one. No
+                      other legal document leaves in the public export
+                      (ECCdigital/tickets#1340)
       "400":
         description: "`invalid_supervision_level`: a level outside the vocabulary"
 
@@ -230,6 +259,9 @@
       documents carries the address it resolves to; nothing is normalised on the
       way in, only on the way out. The answer carries `supervisionLevel`,
       `supervisionChangedAt` and `supervisionReason`.
+      Stored secrets are write only: where one is stored, the answer carries
+      `__stored_secret__` instead (the mail password and Graph client secret,
+      and the secrets of the applications).
     security:
       - bearerAuth: []
     parameters:

@@ -2,6 +2,10 @@ const Handlebars = require("./pdf-handlebars");
 const formatters = require("./pdf-formatters");
 const { DEFAULT_PDF_BOOKING_LAYOUT } = require("./pdf-booking-layout");
 const {
+  buildCancellationSettlement,
+  buildWithdrawalSettlement,
+} = require("./cancellation-settlement");
+const {
   resolveBookingTableMeta,
   buildCompactMetaHtml,
 } = require("./pdf-booking-table-meta");
@@ -202,11 +206,28 @@ function buildCancellationSampleData(
   layout = DEFAULT_PDF_BOOKING_LAYOUT,
   tableMeta = null,
 ) {
-  const { items, totals, coupon, booking, renderedTable, bruttoEur } =
-    buildBaseSampleData(layout, tableMeta, {
-      negative: true,
-      tableClass: "booked-items",
-    });
+  const { items, totals, coupon, booking, bruttoEur } = buildBaseSampleData(
+    layout,
+    tableMeta,
+    { negative: true, tableClass: "booked-items" },
+  );
+  const settlement = buildCancellationSettlement({
+    originalBruttoEur: bruttoEur,
+    originalVatEur: totals.vatEur,
+    refundBruttoEur: bruttoEur,
+    refundVatEur: totals.vatEur,
+    paidBruttoEur: bruttoEur,
+    paidVatEur: totals.vatEur,
+    retainedLabel: "Einbehalt nach Erstattungsstufe (0 %)",
+  });
+  const settlementTable = renderPartial("pdfCancellationSettlementTable", {
+    settlement,
+    booking,
+    tableMeta:
+      tableMeta && tableMeta.aggregatedReceiptColumnCount != null
+        ? tableMeta
+        : resolveBookingTableMeta(null, tableMeta),
+  });
 
   return {
     title: "Stornorechnung",
@@ -216,13 +237,22 @@ function buildCancellationSampleData(
     cancellationDate: formatters.formatDate(new Date()),
     cancellationReason: "Veranstaltung wurde abgesagt",
     alreadyPaid: true,
+    hoursBeforeStart: 480,
+    daysBeforeStart: 20,
     daysBeforeStartLabel: "20",
+    timeBeforeStartLabel: "20 Tage",
+    timeBeforeStartText: "20 Tage",
+    appliedTierLabel: "bis 14 Tage vor Beginn",
+    appliedTierHours: 336,
+    appliedTierDays: 14,
     suggestedRefundPercentage: 100,
     refundPercentage: 100,
     calculationMode: "Automatisch nach Mandantenregel",
     adminOverride: false,
     isFullRefund: true,
+    hasNoRefund: false,
     hasCancellationFee: false,
+    originalAmount: formatters.formatCurrency(bruttoEur),
     refundAmount: formatters.formatCurrency(bruttoEur),
     cancellationFee: formatters.formatCurrency(0),
     customerBankDetails:
@@ -231,7 +261,8 @@ function buildCancellationSampleData(
       "Kontoinhaber: Max Mustermann<br />Musterbank<br />" +
       "IBAN: DE02 1203 0000 0000 2020 51<br />BIC: BYLADEM1001</div>",
     invoiceAddress: SAMPLE_ADDRESS,
-    mainContent: renderedTable,
+    mainContent: settlementTable,
+    settlement,
     location: "Musterstadt",
     totalAmount: formatters.formatNegativeCurrency(bruttoEur),
     bookingId: SAMPLE_BOOKING.id,
@@ -246,11 +277,24 @@ function buildWithdrawalSampleData(
   layout = DEFAULT_PDF_BOOKING_LAYOUT,
   tableMeta = null,
 ) {
-  const { items, totals, coupon, booking, renderedTable, bruttoEur } =
-    buildBaseSampleData(layout, tableMeta, {
-      negative: true,
-      tableClass: "booked-items",
-    });
+  const { items, totals, coupon, booking, bruttoEur } = buildBaseSampleData(
+    layout,
+    tableMeta,
+    { negative: true, tableClass: "booked-items" },
+  );
+  const settlement = buildWithdrawalSettlement({
+    originalBruttoEur: bruttoEur,
+    originalVatEur: totals.vatEur,
+    alreadyPaid: true,
+  });
+  const settlementTable = renderPartial("pdfCancellationSettlementTable", {
+    settlement,
+    booking,
+    tableMeta:
+      tableMeta && tableMeta.aggregatedReceiptColumnCount != null
+        ? tableMeta
+        : resolveBookingTableMeta(null, tableMeta),
+  });
 
   return {
     title: "Widerrufbeleg",
@@ -260,9 +304,11 @@ function buildWithdrawalSampleData(
     originalInvoiceDate: formatters.formatDate(new Date()),
     withdrawalDate: formatters.formatDate(new Date()),
     alreadyPaid: true,
+    originalAmount: formatters.formatCurrency(bruttoEur),
     refundAmount: formatters.formatCurrency(bruttoEur),
     invoiceAddress: SAMPLE_ADDRESS,
-    mainContent: renderedTable,
+    mainContent: settlementTable,
+    settlement,
     location: "Musterstadt",
     totalAmount: formatters.formatNegativeCurrency(bruttoEur),
     bookingId: SAMPLE_BOOKING.id,

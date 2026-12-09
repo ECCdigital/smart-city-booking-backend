@@ -1,5 +1,7 @@
+const { randomInt } = require("crypto");
 const { ItemCheckoutService } = require("./item-checkout-service");
 const checkoutPolicy = require("./checkout-policy");
+const { noteRefusedBookable } = require("./checkout-log");
 const { CheckoutPolicy } = checkoutPolicy;
 const { BookableManager } = require("../../data-managers/bookable-manager");
 const BookingManager = require("../../data-managers/booking-manager");
@@ -247,7 +249,7 @@ class BundleCheckoutService {
 
     let text = "";
     for (let i = 0; i < length; i++) {
-      text += possible.charAt(Math.floor(Math.random() * possible.length));
+      text += possible.charAt(randomInt(possible.length));
     }
 
     for (let i = chunkLength; i < text.length; i += chunkLength + 1) {
@@ -275,6 +277,8 @@ class BundleCheckoutService {
         itemCheckoutService =
           await this.createItemCheckoutService(bookableItem);
         await itemCheckoutService.checkAll();
+      } catch (err) {
+        throw noteRefusedBookable(err, bookableItem.bookableId);
       } finally {
         if (itemCheckoutService) {
           itemCheckoutService.cleanup();
@@ -321,6 +325,9 @@ class BundleCheckoutService {
           bookingDiscountPercent =
             await itemCheckoutService.bookingDiscountPercent();
         }
+      } catch (err) {
+        // The log names the item refused, not the first of the cart.
+        throw noteRefusedBookable(err, bookableItem.bookableId);
       } finally {
         if (itemCheckoutService) {
           itemCheckoutService.cleanup();

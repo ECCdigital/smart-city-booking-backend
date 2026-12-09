@@ -1,6 +1,13 @@
 const tenantSchemaDefinition = require("../../schemas/tenantSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
 const { exportTenantMedia } = require("../../services/media/tenant-media");
+const {
+  MEDIA_REFERENCE_SOURCE,
+  absoluteMediaReferenceUrl,
+  toMediaReference,
+} = require("../../services/media/media-reference");
+const { isAddressableUrl } = require("../../schemas/mediaSchema");
+const { LEGAL_DOCUMENT_TYPE } = require("../../utilities/legal-documents");
 /**
  * Represents a tenant in the system.
  * A tenant is an organization or entity that uses the platform.
@@ -40,7 +47,41 @@ class Tenant {
     }, {});
     exported.accessApps = this._exportPublicAccessApps();
     exported.usesDigitalKeys = this.usesDigitalKeys();
+    exported.rightOfWithdrawalUrl = this.rightOfWithdrawalUrl();
+    // Whether customer uploads are on and which formats a field may take:
+    // what the bookable form and the storefront need, none of the
+    // retention or mail settings.
+    exported.customerUploads = {
+      enabled: this.customerUploads?.enabled === true,
+      formats: [...(this.customerUploads?.formats || [])],
+    };
     return exported;
+  }
+
+  /**
+   * The absolute address of the tenant's right of withdrawal, the one
+   * legal document the public export carries: the storefront checkout links
+   * it for every customer, signed in or not. Absolute, since the link leaves
+   * the platform. Only the address goes out, nothing else of
+   * `legalDocuments`. An external address stored without a scheme
+   * (`stadt.de/widerruf.pdf`, from before the save refused it) stays home:
+   * the storefront would read it relative to its own page.
+   *
+   * @returns {string|null} The address, or null without such a document.
+   */
+  rightOfWithdrawalUrl() {
+    const document = (this.legalDocuments || []).find(
+      (legalDocument) =>
+        legalDocument?.type === LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL,
+    );
+    const reference = toMediaReference(document?.reference);
+    if (
+      reference?.source === MEDIA_REFERENCE_SOURCE.EXTERNAL &&
+      !isAddressableUrl(reference.url)
+    ) {
+      return null;
+    }
+    return absoluteMediaReferenceUrl(reference, this.id);
   }
 
   /**
@@ -83,7 +124,10 @@ class Tenant {
    * entry is built key by key - an application carries its provider's
    * credentials, and nothing of it leaves but what is named here.
    *
-   * @returns {Array<{ id: string, customerService: { name, phone, email } }>}
+   * The title names the provider to the customer; it is `null` when the
+   * application has none.
+   *
+   * @returns {Array<{ id: string, title: string|null, customerService: { name, phone, email } }>}
    */
   _exportPublicAccessApps() {
     return (this.applications || [])
@@ -93,6 +137,7 @@ class Tenant {
       )
       .map((app) => ({
         id: app.id,
+        title: app.title || null,
         customerService: {
           name: app.customerService.name,
           phone: app.customerService.phone,

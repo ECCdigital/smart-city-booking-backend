@@ -43,13 +43,37 @@
                     `true` as soon as one tenant of the public tenant list
                     has an active access application (ECCdigital/tickets#459).
                     Derived on every read, never stored.
+                applications:
+                  type: array
+                  description: |
+                    The applications of the instance without their private
+                    data. The Keycloak application (`id: keycloak`) carries
+                    `serverUrl`, `realm`, `publicClient` and `kcIdpHint`,
+                    but neither the API client nor its secret.
+                  items:
+                    type: object
+                    properties:
+                      kcIdpHint:
+                        type: string
+                        example: staff
+                        description: |
+                          Keycloak only: the alias of an identity provider
+                          in the realm, stored without blanks at its edges
+                          (ECCdigital/tickets#1480). The storefront and the
+                          BFF of the admin send it as `kc_idp_hint` with the
+                          silent check (`prompt=none`) only, never with the
+                          login by click. Empty: no hint.
 
 /api/instances:
   get:
     tags:
       - Instance
     summary: The instance
-    description: The whole instance. Instance owner only.
+    description: |
+      The whole instance. Instance owner only.
+      Stored secrets are write only: where one is stored, the answer carries
+      `__stored_secret__` instead (the mail password and Graph client secret,
+      and the secrets of the applications).
     security:
       - bearerAuth: []
     responses:
@@ -82,6 +106,16 @@
       `confirmedBy` are set from the session, never from the body. Without
       `license` the stored confirmation of the same file stays;
       `license: { confirmed: false }` withdraws it.
+      Stored secrets are write only: `__stored_secret__`, as the answer hands
+      it out, keeps the stored secret; an empty value removes it, any other
+      value replaces it.
+      The marker keeps it only while the fields the secret is bound to stay
+      the stored ones: the mail password `noreplyHost` and `noreplyUser`, the
+      Graph client secret `noreplyGraphTenantId` and `noreplyGraphClientId`,
+      an application's secret its server and account (`secrets` of its
+      class). Otherwise the save is refused, `400 secret_required`, with
+      `params.missing` naming `{ type?, id?, field, reason }` per secret;
+      the secret has to be typed again.
     security:
       - bearerAuth: []
     requestBody:
@@ -116,6 +150,8 @@
           without the tick, or for any with `license: { confirmed: false }`. A branding medium that is unknown, intern or (for
           the font) not of kind `font`: `media_reference_unknown`,
           `media_reference_not_public`, `media_reference_wrong_kind`.
+          `secret_required`: `__stored_secret__` for a secret whose server or
+          account changed (`params.missing`).
       "401":
         description: Not authenticated
       "403":
@@ -230,11 +266,9 @@ components:
                 items:
                   type: string
                   description: |
-                    An absolute http(s) URL; only the entry of „Benutzer
-                    wechseln“ ends in `*`.
+                    An absolute http(s) URL; a wildcard entry ends in `*`.
                 example:
                   - https://booking.example.de/admin/login
-                  - https://booking.example.de/admin/api/auth/sso/login*
 
     KeycloakCheckResult:
       type: object
@@ -249,9 +283,10 @@ components:
 
     KeycloakCheckStatus:
       type: string
-      enum: [ok, fail, na, info]
+      enum: [ok, fail, na, warn, info]
       description: |
-        `ok` erfüllt, `fail` nicht erfüllt, `na` nicht prüfbar, `info`
+        `ok` erfüllt, `fail` nicht erfüllt, `na` nicht prüfbar, `warn`
+        Warnung (set up wrong, but the sign-in still works), `info`
         Information.
 
     KeycloakCheckRow:
@@ -259,12 +294,12 @@ components:
       required: [id, status, reason]
       description: |
         A row with `parts` carries the worst part status (`fail` > `na` >
-        `info` > `ok`) and the reason of the first part with that status.
+        `warn` > `info` > `ok`) and the reason of the first part with that status.
         `details` is absent when there is nothing to say.
       properties:
         id:
           type: integer
-          description: The requirement, 1 (realm and issuer) to 10.
+          description: The requirement, 1 (realm and issuer) to 11.
           example: 1
         status:
           $ref: "#/components/schemas/KeycloakCheckStatus"
@@ -323,6 +358,15 @@ components:
             no redirect to the stored realm's authorize endpoint),
             `portal_url_missing` (`na`, no stored Portal-URL or no
             storefront entry in the body).
+            Row 11 (`kc_idp_hint`, only with a stored hint; the
+            Authorize-Probe with the first redirect URI row 4 accepted,
+            `prompt=none` and the hint): `idp_hint_forwarded` (`ok`,
+            `{ hint }`, a redirect to `<issuer>/broker/<hint>/login`),
+            `idp_hint_not_forwarded` (`warn`, `{ hint, error:
+            login_required }`, sent back to the redirect URI: alias unknown,
+            or „Accepts prompt=none forward from client“ off at the identity
+            provider); always `na`: `no_redirect_uri_accepted`,
+            `web_client_invalid`.
             Any row or part, always `na`: `unexpected_response`
             (`{ httpStatus, error?, location? }`, `location` origin and path
             only), `timeout` (`{ url }`), `unreachable` (`{ url, code }`),
