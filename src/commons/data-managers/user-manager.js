@@ -5,6 +5,8 @@ const UserModel = require("./models/userModel");
 const MembershipManager = require("./membership-manager");
 const TenantManager = require("./tenant-manager");
 const { escapeRegex } = require("../utilities/regex-utils");
+const { userIdsMatch } = require("../utilities/user-id-utils");
+const { NotFoundError } = require("../../errors/BaseError");
 const { DOMAIN } = require("../services/authorization/reach");
 const {
   supervisionOf,
@@ -23,6 +25,18 @@ class UserManager {
       user = user.exportPublic();
     }
     return user;
+  }
+
+  /**
+   * The user as the instance owner's user routes show them: public, with
+   * the record of the suspension (`User.exportForInstance`).
+   *
+   * @param {string} id
+   * @returns {Promise<Object|null>}
+   */
+  static async getUserForInstance(id) {
+    const rawUser = await UserManager._findRawById(id);
+    return rawUser ? rawUser.toEntity().exportForInstance() : null;
   }
 
   /**
@@ -87,24 +101,41 @@ class UserManager {
     }
   }
 
-  static async updateUser(user, upsert = true) {
-    try {
-      const userEntity = await UserModel.findOneAndUpdate(
-        { id: user.id },
-        user,
-        {
-          upsert: upsert,
-        },
-      );
-      return userEntity.toEntity();
-    } catch (err) {
-      throw err;
+  /**
+   * Writes the given fields to the account the lookup finds by `user.id`
+   * (`_findRawById`), never to a second one (ECCdigital/tickets#322). The
+   * stored spelling of the account id stays as it is; only the signup and
+   * `createUser` make an account.
+   *
+   * @param {Object} user The account id and the fields to write
+   * @returns {Promise<User>} The account as it was before the write
+   * @throws {NotFoundError} When no account has this id
+   */
+  static async updateUser(user) {
+    const rawUser = await UserManager._findRawById(user.id);
+    if (!rawUser) {
+      throw new NotFoundError("user_not_found", { userId: user.id });
     }
+
+    // eslint-disable-next-line no-unused-vars
+    const { id, ...fields } = user;
+    const userEntity = await UserModel.findOneAndUpdate(
+      { _id: rawUser._id },
+      { $set: fields },
+    );
+    return userEntity.toEntity();
   }
 
-  static async getUsers(withSensitive = false) {
+  /**
+   * @param {boolean} [withSensitive=false]
+   * @param {Object} [filter]
+   * @param {boolean} [filter.suspended] Only the suspended users
+   */
+  static async getUsers(withSensitive = false, { suspended = false } = {}) {
     try {
-      const rawUsers = await UserModel.find({});
+      const rawUsers = await UserModel.find(
+        suspended ? { isSuspended: true } : {},
+      );
       return rawUsers.map((doc) => {
         let user = doc.toEntity();
         if (!withSensitive) {
@@ -115,6 +146,24 @@ class UserManager {
     } catch (err) {
       throw err;
     }
+  }
+
+  /**
+   * The accounts whose id is an address of exactly this domain, without
+   * its subdomains (a blacklist entry of a domain).
+   * Found as `_findRawById` finds an id: blanks around it and case aside.
+   *
+   * @param {string} domain The domain without `@`, normalized
+   * @returns {Promise<Object[]>} The users as `getUser` shows them
+   */
+  static async getUsersOfDomain(domain) {
+    const rawUsers = await UserModel.find({
+      id: {
+        $regex: `^\\s*[^@\\s]+@${escapeRegex(domain)}\\s*$`,
+        $options: "i",
+      },
+    });
+    return rawUsers.map((doc) => doc.toEntity().exportPublic());
   }
 
   static async getUsersById(ids, withSensitive = false) {
@@ -217,7 +266,7 @@ class UserManager {
     }
 
     if (syncKeycloakId && keycloakId && userKeycloakId !== keycloakId) {
-      await UserManager.updateUser({ id: user.id, keycloakId }, false);
+      await UserManager.updateUser({ id: user.id, keycloakId });
       user.keycloakId = keycloakId;
     }
 
@@ -258,12 +307,16 @@ class UserManager {
     }).lean();
   }
 
+  /**
+   * Removes the account the lookup finds by `id` (`_findRawById`), in
+   * whatever spelling it is stored (ECCdigital/tickets#322).
+   */
   static async deleteUser(id) {
-    try {
-      return await UserModel.deleteOne({ id: id });
-    } catch (err) {
-      throw err;
+    const rawUser = await UserManager._findRawById(id);
+    if (!rawUser) {
+      return { deletedCount: 0 };
     }
+    return await UserModel.deleteOne({ _id: rawUser._id });
   }
 
   static async getUserByHookID(hookID) {
@@ -329,13 +382,17 @@ class UserManager {
       );
     }
 
-    const isInstanceOwner = instance.ownerUserIds.includes(userId);
+    const isInstanceOwner = instance.ownerUserIds.some((id) =>
+      userIdsMatch(id, userId),
+    );
     return {
       instanceOwner: isInstanceOwner,
       mayCreateTenant:
         isInstanceOwner ||
         instance.allowAllUsersToCreateTenant === true ||
-        instance.allowedUsersToCreateTenant.includes(userId),
+        instance.allowedUsersToCreateTenant.some((id) =>
+          userIdsMatch(id, userId),
+        ),
       memberships: entries,
     };
   }
@@ -347,7 +404,7 @@ class UserManager {
    * gets every one), `freeBookings`, the role levels written out by group
    * and the supervision of the tenant (tenant supervision spec §6.1). A
    * declined tenant shows every flag here; only the principal lets the
-   * membership rest (#299, Q12).
+   * membership rest.
    *
    * @param {string} userId
    * @returns {Promise<Object>}

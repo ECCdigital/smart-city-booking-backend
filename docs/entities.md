@@ -16,6 +16,7 @@ Example:
 {
   "id": "default",
   "name": "Example Name",
+  "description": "Example short description",
   "contactName": "Example Contact",
   "location": "Example Location",
   "mail": "example@example.com",
@@ -44,8 +45,8 @@ Example:
   "invoiceNumberPrefix": "exmp",
   "invoiceCount": { "2024": 1 },
   "cancellationRefundTiers": [
-    { "daysBeforeStart": 20, "refundPercentage": 100 },
-    { "daysBeforeStart": 0, "refundPercentage": 50 }
+    { "hoursBeforeStart": 480, "refundPercentage": 100 },
+    { "hoursBeforeStart": 12, "refundPercentage": 50 }
   ],
   "paymentPurposeSuffix": "Example 123 4 56",
   "applications": [],
@@ -53,6 +54,7 @@ Example:
   "defaultEventCreationMode": "simple",
   "enablePublicStatusView": true,
   "notifyOnNewBooking": true,
+  "notifyOwnersOnInvitationAccepted": true,
   "catalogParticipation": {
     "visible": true,
     "restricted": false
@@ -78,7 +80,7 @@ Example:
 
 > **Note:** Sensitive information (e.g. `noreplyPassword`, payment-related secrets) is stored encrypted in the database.
 
-`cancellationRefundTiers` defines the tenant-wide refund proposal at cancellation time. Thresholds use calendar days in `Europe/Berlin`. An empty array preserves the default full refund. Below the lowest configured threshold, that tier continues to apply.
+`cancellationRefundTiers` defines the tenant-wide refund proposal at cancellation time. Each tier names its threshold `hoursBeforeStart` in whole hours before the start of the booking (the Admin UI enters days of 24 hours or hours); a cancellation counts the hours that actually pass until the start, rounded down. Until 4.4 thresholds were calendar days (`daysBeforeStart`) in `Europe/Berlin`. An empty array preserves the default full refund. Below the lowest configured threshold, that tier continues to apply.
 
 `legalDocuments` holds the legal documents of the tenant, in the same role the instance fields `dataProtection`, `legalNotice` and `termsAndConditions` play for the deployment as a whole. Unlike those it is a list of `{ type, title, reference }`, where `type` is one of `dataProtection`, `legalNotice`, `termsAndConditions`, `rightOfWithdrawal` or `other`. A known type appears at most once and carries no title — its label comes from the admin UI translation; `other` requires a title and no two `other` documents may share one. `reference` is a media reference: a `public` medium of the same tenant, or an external link. On the way out it carries the address it resolves to in `url`; the public tenant export does not include the field. Tenant documents are filed and maintained here, they are not delivered to end users.
 
@@ -434,47 +436,48 @@ Example:
 
 Key fields of a booking:
 
-| Field              | Description                                                                                                                                                                                                                                              |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| id                 | Unique identifier of the booking.                                                                                                                                                                                                                        |
-| tenantId           | Tenant to which the booking belongs.                                                                                                                                                                                                                     |
-| assignedUserId     | ID of the user who made the booking (may be empty for guest bookings).                                                                                                                                                                                   |
-| timeBegin          | Start timestamp of the booking (epoch millis).                                                                                                                                                                                                           |
-| timeEnd            | End timestamp of the booking (epoch millis).                                                                                                                                                                                                             |
-| timeCreated        | Timestamp when the booking was created.                                                                                                                                                                                                                  |
-| timePaid           | Timestamp when the booking was paid (if applicable).                                                                                                                                                                                                     |
-| bookableItems      | Array of booked items (bookable id, tenant, amount, and snapshot of the used bookable configuration).                                                                                                                                                    |
-| couponCode         | Coupon code applied to the booking (if any).                                                                                                                                                                                                             |
-| \_couponUsed       | Snapshot of the used coupon (id, tenant, discount and validity).                                                                                                                                                                                         |
-| priceEur           | Total price in Euro (without additional taxes).                                                                                                                                                                                                          |
-| vatIncludedEur     | VAT amount included in `priceEur`.                                                                                                                                                                                                                       |
-| status             | The booking state: `requested`, `payment_due`, `confirmed`, `rejected` or `cancelled`. The one source of truth; the three flags below are derived from it by the entity and cannot be assigned. Not an input: a value sent in a request body is ignored. |
-| isCommitted        | Derived. Whether the booking is committed (confirmed) from the system’s perspective: every state but `requested` and `rejected`.                                                                                                                         |
-| isPayed            | Derived. Whether nothing is left to pay: a free booking in every state, a priced one once `confirmed` (or `cancelled` from there).                                                                                                                       |
-| isRejected         | Derived. Whether the booking is `rejected` or `cancelled`.                                                                                                                                                                                               |
-| name               | Name of the person who made the booking.                                                                                                                                                                                                                 |
-| company            | Company of the person who made the booking.                                                                                                                                                                                                              |
-| street             | Street address of the person who made the booking.                                                                                                                                                                                                       |
-| zipCode            | Zip code of the person who made the booking.                                                                                                                                                                                                             |
-| location           | City or location of the person who made the booking.                                                                                                                                                                                                     |
-| mail               | Email address of the person who made the booking.                                                                                                                                                                                                        |
-| phone              | Phone number of the person who made the booking.                                                                                                                                                                                                         |
-| comment            | Comment or special requests from the customer.                                                                                                                                                                                                           |
-| internalComments   | Internal comments visible only to administrators.                                                                                                                                                                                                        |
-| rejectionReason    | Reason why a booking has been rejected (if applicable).                                                                                                                                                                                                  |
-| cancellationRefund | Persisted refund audit for the latest cancellation while the booking is rejected, plus `cancelledFrom`, the state a cancelled booking was cancelled from (`payment_due` or `confirmed`). Cleared when the cancellation is reverted.                      |
-| attachments        | Attachments related to the booking. Cancellation attachments include the applied refund audit data described below.                                                                                                                                      |
-| lockerInfo         | Read-only. The booking's compartments at locker systems, derived from its `accessInfo` entries of type `locker`; never stored.                                                                                                                           |
-| paymentProvider    | Identifier of the payment provider used (if any).                                                                                                                                                                                                        |
-| paymentMethod      | Human readable payment method (e.g. credit card, invoice).                                                                                                                                                                                               |
-| hooks              | Technical hooks triggered for this booking (e.g. webhooks).                                                                                                                                                                                              |
+| Field              | Description                                                                                                                                                                                                                                                                         |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| id                 | Unique identifier of the booking.                                                                                                                                                                                                                                                   |
+| tenantId           | Tenant to which the booking belongs.                                                                                                                                                                                                                                                |
+| assignedUserId     | ID of the user who made the booking (may be empty for guest bookings).                                                                                                                                                                                                              |
+| timeBegin          | Start timestamp of the booking (epoch millis).                                                                                                                                                                                                                                      |
+| timeEnd            | End timestamp of the booking (epoch millis).                                                                                                                                                                                                                                        |
+| timeCreated        | Timestamp when the booking was created.                                                                                                                                                                                                                                             |
+| timePaid           | Timestamp when the booking was paid (if applicable).                                                                                                                                                                                                                                |
+| bookableItems      | Array of booked items (bookable id, tenant, amount, and snapshot of the used bookable configuration).                                                                                                                                                                               |
+| couponCode         | Coupon code applied to the booking (if any).                                                                                                                                                                                                                                        |
+| \_couponUsed       | Snapshot of the used coupon (id, tenant, discount and validity).                                                                                                                                                                                                                    |
+| priceEur           | Total price in Euro (without additional taxes).                                                                                                                                                                                                                                     |
+| vatIncludedEur     | VAT amount included in `priceEur`.                                                                                                                                                                                                                                                  |
+| status             | The booking state: `requested`, `payment_due`, `confirmed`, `rejected`, `cancelled` or `withdrawn`. The one source of truth; the three flags below are derived from it by the entity and cannot be assigned. Not an input: a value sent in a request body is ignored.               |
+| isCommitted        | Derived. Whether the booking is committed (confirmed) from the system’s perspective: every state but `requested` and `rejected`.                                                                                                                                                    |
+| isPayed            | Derived. Whether nothing is left to pay: a free booking in every state, a priced one once `confirmed` (or `cancelled` from there).                                                                                                                                                  |
+| isRejected         | Derived. Whether the booking is `rejected`, `cancelled` or `withdrawn`.                                                                                                                                                                                                             |
+| name               | Name of the person who made the booking.                                                                                                                                                                                                                                            |
+| company            | Company of the person who made the booking.                                                                                                                                                                                                                                         |
+| isBusiness         | Private (`false`) or business (`true`) booking, as the booker answers it at the checkout; a checkout body without it is read off `company` (a company means business). Missing on bookings from before; those read off `company`. Only a private booking is offered the withdrawal. |
+| street             | Street address of the person who made the booking.                                                                                                                                                                                                                                  |
+| zipCode            | Zip code of the person who made the booking.                                                                                                                                                                                                                                        |
+| location           | City or location of the person who made the booking.                                                                                                                                                                                                                                |
+| mail               | Email address of the person who made the booking.                                                                                                                                                                                                                                   |
+| phone              | Phone number of the person who made the booking.                                                                                                                                                                                                                                    |
+| comment            | Comment or special requests from the customer.                                                                                                                                                                                                                                      |
+| internalComments   | Internal comments visible only to administrators.                                                                                                                                                                                                                                   |
+| rejectionReason    | Reason why a booking has been rejected (if applicable).                                                                                                                                                                                                                             |
+| cancellationRefund | Persisted refund audit for the latest cancellation while the booking is rejected, plus `cancelledFrom`, the state a cancelled booking was cancelled from (`payment_due` or `confirmed`). Cleared when the cancellation is reverted.                                                 |
+| attachments        | Attachments related to the booking. Cancellation attachments include the applied refund audit data described below.                                                                                                                                                                 |
+| lockerInfo         | Read-only. The booking's compartments at locker systems, derived from its `accessInfo` entries of type `locker`; never stored.                                                                                                                                                      |
+| paymentProvider    | Identifier of the payment provider used (if any).                                                                                                                                                                                                                                   |
+| paymentMethod      | Human readable payment method (e.g. credit card, invoice).                                                                                                                                                                                                                          |
+| hooks              | Technical hooks triggered for this booking (e.g. webhooks).                                                                                                                                                                                                                         |
 
 Cancellation attachments may contain a `cancellation` object with:
 
-- `cancelledAt` and `daysBeforeStart`
+- `cancelledAt` and `hoursBeforeStart` (whole hours before the start; audits stored until 4.4 carry calendar days in `daysBeforeStart` instead)
 - original, refunded and retained Euro amounts
 - proposed and applied refund percentages
-- the applied tier threshold
+- the applied tier threshold (`appliedTierHours`; `appliedTierDays` until 4.4)
 - origin (`user`, `admin`, or `system`) and administrator override status
 - the acting administrator ID, when applicable
 - a reference to the original invoice or receipt
@@ -632,7 +635,12 @@ Example:
   "portalUrl": "",
   "branding": {
     "active": false,
-    "theme": { "colors": { "primary": "", "secondary": "" } },
+    "theme": { "colors": { "primary": "", "secondary": "", "accent": "" } },
+    "header": "primary",
+    "authLogoSize": "sm",
+    "logoDark": null,
+    "footerLogos": [],
+    "font": null,
     "logoUrl": "",
     "faviconUrl": ""
   },
@@ -641,6 +649,14 @@ Example:
 ```
 
 > **Note:** `publicOffersEnabled` and `portalUrl` replace the legacy fields `enableCatalog` and `catalogUrl`. Instance-level **branding** (theme, logo) applies to catalogs and the public portal; it is not stored on the Catalog entity itself.
+>
+> The appearance in `branding` (map #510): `theme.colors.accent` is `""` (none) or `#rrggbb`, `header` is `neutral`, `primary` or `secondary`, `authLogoSize` (logo on the sign-in pages) is `sm`, `md` or `lg`. `PUT /api/instances` refuses any other value; a field an instance never stored reads as its default shown above. Defaults and the check live in `src/commons/services/instance/branding-schema.js`.
+>
+> `logoDark` is the variant of the app logo for the dark mode: `null` or `{ "source": "media", "mediaId": "…" }`, a public image of the instance library (refused otherwise: `media_reference_not_public`, `media_reference_wrong_kind`, `media_reference_unknown`, or `400 ValidationError` for any other shape). It goes out with its `url`; the Theme Bundle carries it as `logoDark` with `url`, `width` and `height` while `active` is on, `null` otherwise. A medium held there cannot be deleted or turned internal (`409 media_in_use`).
+>
+> `footerLogos` (ECCdigital/tickets#523) is the sorted list of at most 12 logos of the storefront footer, each `{ "image": { "source": "media", "mediaId": "…" }, "size": "md", "link": "", "imageDark": null }`: `image` required, `imageDark` optional, both public images of the instance library (refused otherwise like `logoDark`: `media_reference_not_public`, `media_reference_wrong_kind`, `media_reference_unknown`); `size` `sm`, `md` or `lg`; `link` `""` or an absolute `http`/`https` URL. A `size` or `link` left out reads as its default (`md`, `""`), `null` is refused. A medium held there is in use and cannot be deleted.
+>
+> The font in `branding.font` (ECCdigital/tickets#524): `null` (system font), `{ "source": "curated", "id": "inter" }` with an id of the curated list (`inter`, `open-sans`, `roboto`, `noto-sans`, `public-sans`, `atkinson-hyperlegible-next`, `ibm-plex-sans`, `figtree`, `noto-serif`), or `{ "source": "media", "reference": { "source": "media", "mediaId": "…" }, "license": { "confirmedAt": "…", "confirmedBy": "<login>" } }` for a public instance medium of kind `font`. The form sends `license: { "confirmed": true }`; person and time come from the session. A confirmation holds while the reference stays the same; `license: { "confirmed": false }` withdraws it. The licence goes out only in `GET /api/instances`; the check lives in `src/commons/services/instance/branding-font.js`.
 
 ### GroupBooking
 

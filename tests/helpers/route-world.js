@@ -44,6 +44,7 @@ const {
 } = require("../../src/commons/data-managers/file-manager");
 const EventManager = require("../../src/commons/data-managers/event-manager");
 const FavoriteManager = require("../../src/commons/data-managers/favorite-manager");
+const BlacklistManager = require("../../src/commons/data-managers/blacklist-manager");
 const GroupBookingManager = require("../../src/commons/data-managers/group-booking-manager");
 const InstanceManager = require("../../src/commons/data-managers/instance-manager");
 const InvitationManager = require("../../src/commons/data-managers/invitation-manager");
@@ -393,6 +394,24 @@ function installRouteWorld({
   restub(BookableManager, "getBookable", (id, tenantId, scope) =>
     oneOffer(Object.values(bookables), "bookable")(id, tenantId, scope),
   );
+  // The same reach, the bookables whole: the projection decides which.
+  restub(
+    BookableManager,
+    "getWholeBookablesByIds",
+    async (tenantId, ids, scope) => {
+      const records = Object.values(bookables).filter(
+        (record) =>
+          ids.includes(record.id) &&
+          reaches(record, "bookable", tenantId, scope),
+      );
+      const reachedIds = new Set(
+        (await projected(records, tenantId, scope, reached)).map(
+          ({ id }) => id,
+        ),
+      );
+      return records.filter(({ id }) => reachedIds.has(id));
+    },
+  );
   restub(UserManager, "getRawUser", async () => ({
     _id: "64f1",
     toEntity: () => user(),
@@ -548,6 +567,8 @@ function installRouteWorld({
       getMediaUsage: async () => [],
     },
   });
+  // The blacklist of the instance: empty.
+  stubManager(BlacklistManager, { one: () => null, many: () => [] });
   // The favorites: an in-memory store with the semantics of the real
   // manager - one entry per user and target, a second store finds it, a
   // remove of nothing is nothing, a read without a reach throws. Empty at
@@ -735,9 +756,11 @@ function installRouteWorld({
   stubManager(RateLimitEventManager, {
     only: {
       record: async () => FIXTURE_ID,
+      recordMany: async (key, at, count) => Array(count).fill(FIXTURE_ID),
       countSince: async () => 1,
       oldestAtWithin: async () => null,
       remove: async () => {},
+      removeMany: async () => {},
     },
   });
   stubManager(WorkflowManager, {

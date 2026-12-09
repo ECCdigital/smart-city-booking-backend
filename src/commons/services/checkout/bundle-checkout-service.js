@@ -1,3 +1,4 @@
+const { randomInt } = require("crypto");
 const { ItemCheckoutService } = require("./item-checkout-service");
 const checkoutPolicy = require("./checkout-policy");
 const { CheckoutPolicy } = checkoutPolicy;
@@ -247,7 +248,7 @@ class BundleCheckoutService {
 
     let text = "";
     for (let i = 0; i < length; i++) {
-      text += possible.charAt(Math.floor(Math.random() * possible.length));
+      text += possible.charAt(randomInt(possible.length));
     }
 
     for (let i = chunkLength; i < text.length; i += chunkLength + 1) {
@@ -613,8 +614,12 @@ class BundleCheckoutService {
 
     if (checkoutPolicy.acceptsAdminOverrides(this.policy)) {
       // The admin books on behalf of the customer: the booking belongs to the
-      // customer's mail address, not to the admin who entered it.
-      booking.assignedUserId = primaryEmailFromMail(this.email);
+      // customer's mail address, not to the admin who entered it. Only when
+      // it is created: an admin edit hands in the owner itself
+      // (`ownerAfterEdit` in booking-checkout.js).
+      if (!this.amendedBookingId) {
+        booking.assignedUserId = primaryEmailFromMail(this.email);
+      }
       booking.internalComments = this.adminOverrides.internalComments || "";
       booking.rejectionReason = this.adminOverrides.rejectionReason || "";
       booking.accessInfo = this.adminOverrides.accessInfo || [];

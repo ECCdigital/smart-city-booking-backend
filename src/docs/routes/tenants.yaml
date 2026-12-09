@@ -3,7 +3,9 @@
 # The tenant API is not documented here in full — only the legal documents a
 # tenant files, since that is the part the media library added. Both operations
 # accept and return the whole tenant; the bodies below name `legalDocuments`
-# alone and leave the remaining tenant fields undocumented.
+# alone and leave the remaining tenant fields undocumented. Of the membership
+# routes only the status update, whose statuses changed with
+# ECCdigital/tickets#633.
 
 /api/tenants:
   post:
@@ -38,6 +40,11 @@
               name:
                 type: string
                 example: Stadthalle
+              description:
+                type: string
+                maxLength: 300
+                description: The short description the storefront shows next to the name; plain text, optional. Longer text is refused with `400`
+                example: Veranstaltungen und Räume im Herzen der Stadt.
               contactName:
                 type: string
                 description: The contact person of the tenant
@@ -88,6 +95,17 @@
       save can be refused for the reference rather than the tenant. The owner
       of a declined tenant is refused, the membership rests:
       `403 tenant_declined` (`TenantDeclinedError`).
+      Stored secrets are write only: `__stored_secret__`, as the answer hands
+      it out, keeps the stored secret; an empty value removes it, any other
+      value replaces it.
+      The marker keeps it only while the fields the secret is bound to stay
+      the stored ones: the mail password `noreplyHost` and `noreplyUser`, the
+      Graph client secret `noreplyGraphTenantId` and `noreplyGraphClientId`,
+      an application's secret its server and account (`secrets` of its
+      class). Otherwise the save is refused, `400 secret_required`, with
+      `params.missing` naming `{ type?, id?, field, reason }` per secret;
+      the secret has to be typed again. A mail secret the body leaves out
+      counts as the marker.
     security:
       - bearerAuth: []
     requestBody:
@@ -133,6 +151,8 @@
           `media_reference_not_public` for an `intern` one. A creation: a
           missing or invalid contact field (see `POST /api/tenants`). An update
           of an existing tenant needs no contact fields.
+          `secret_required`: `__stored_secret__` for a secret whose server or
+          account changed (`params.missing`).
       "403":
         description: Neither owner of the tenant named by `id` nor instance owner, or no right to pick the medium
       "409":
@@ -147,13 +167,13 @@
     description: |
       Every tenant the caller owns, read the same way as a single one — each
       media reference of the legal documents carries the address it resolves
-      to. A declined tenant (glossary "abgewiesen") is not in it: its owner's
+      to, a stored secret is `__stored_secret__`. A declined tenant (glossary "abgewiesen") is not in it: its owner's
       membership rests (glossary "Ruhende Mitgliedschaft") and it appears to
       them, as to every member, in the public export only. With `publicTenants=true` the list switches to the public tenant
       export, which does not carry legal documents at all, but `accessApps`:
       the customer-service contact of every active access application that
-      has one, and nothing else of the application. The full export carries the
-      supervision level (`supervisionLevel`), `supervisionChangedAt` and
+      has one, and nothing else of the application, and `usesDigitalKeys`.
+      The full export carries the supervision level (`supervisionLevel`), `supervisionChangedAt` and
       `supervisionReason` (the reason of the latest level change, `null`
       without one), the public one none of them; `?supervisionLevel=` narrows
       the list to one level (a tenant without a stored level counts as `free`).
@@ -204,6 +224,12 @@
                               type: string
                             email:
                               type: string
+                  usesDigitalKeys:
+                    type: boolean
+                    description: |
+                      Public export only - `true` when the tenant has at least
+                      one active access application, lockers included, with or
+                      without a customer service (ECCdigital/tickets#459)
       "400":
         description: "`invalid_supervision_level`: a level outside the vocabulary"
 
@@ -217,6 +243,9 @@
       documents carries the address it resolves to; nothing is normalised on the
       way in, only on the way out. The answer carries `supervisionLevel`,
       `supervisionChangedAt` and `supervisionReason`.
+      Stored secrets are write only: where one is stored, the answer carries
+      `__stored_secret__` instead (the mail password and Graph client secret,
+      and the secrets of the applications).
     security:
       - bearerAuth: []
     parameters:
@@ -340,3 +369,61 @@
         description: Neither owner of this tenant nor instance owner
       "404":
         description: "Unknown tenant (`code: tenant_not_found`)"
+
+/api/tenants/{tenant}/update-user-status:
+  post:
+    tags:
+      - Tenants
+    summary: Set the status of a membership
+    description: |
+      Sets the status of the user's membership in the tenant. A membership
+      knows `pending`, `active` and `rejected`; the status `suspended` is
+      gone (ECCdigital/tickets#633): a tenant ends a membership and reports
+      the user, a suspension is the instance's alone
+      (`POST /api/users/{id}/suspension`). Needs `tenantUser.manage`.
+    security:
+      - bearerAuth: []
+    parameters:
+      - name: tenant
+        in: path
+        required: true
+        schema:
+          type: string
+        example: tenant1
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [userId, status]
+            properties:
+              userId:
+                type: string
+              status:
+                type: string
+                enum: [pending, active, rejected]
+    responses:
+      "200":
+        description: |
+          The memberships of the tenant (`users`) and their users as public
+          users (`userDetails`), without the record of a suspension
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                users:
+                  type: array
+                  items:
+                    type: object
+                userDetails:
+                  type: array
+                  items:
+                    type: object
+      "400":
+        description: "`membership_status_invalid`: a status the membership does not know, `suspended` too"
+      "401":
+        description: Not signed in
+      "403":
+        description: Not allowed to manage the users of this tenant

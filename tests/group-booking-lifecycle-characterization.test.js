@@ -260,6 +260,32 @@ describe("group booking lifecycle today: what each state change does at the seam
         "store.remove B2",
       ]);
     });
+
+    it("a simulated group checkout stores neither the members nor the group and answers the members it would book; the real one stores the group", async function () {
+      const res = await api()
+        .post(`/api/v2/${TENANT}/checkout/group?simulate=true`)
+        .set(h.as(CUSTOMER))
+        .send({
+          bookableItems: [{ bookableId: "room", amount: 1 }],
+          bookingAttempts: [
+            { timeBegin: TIME_BEGIN, timeEnd: TIME_END },
+            { timeBegin: TIME_BEGIN + DAY, timeEnd: TIME_END + DAY },
+          ],
+          name: "Erika Muster",
+          mail: CUSTOMER,
+          paymentProvider: "giroCockpit",
+        });
+
+      expect(res.status).to.equal(200);
+      expect(res.body.data.groupBooking.bookings).to.have.length(2);
+      expect(h.store.size).to.equal(0);
+      expect(h.groups.size).to.equal(0);
+      expect(h.takeEffects()).to.deep.equal([]);
+
+      const { groupBooking } = (await groupCheckout("room")).data;
+      expect(h.groups.has(groupBooking.id)).to.equal(true);
+      expect(states(groupBooking.id)).to.deep.equal(["requested", "requested"]);
+    });
   });
 
   // -----------------------------------------------------------------------
@@ -684,7 +710,7 @@ describe("group booking lifecycle today: what each state change does at the seam
       ]);
     });
 
-    it("rejects a requested group with the document and the rejection mail", async function () {
+    it("rejects a requested group free of charge: no document, the rejection mail", async function () {
       const id = await groupIn("requested");
 
       const res = await reject(id, { reason: "Kein Platz" });
@@ -696,12 +722,9 @@ describe("group booking lifecycle today: what each state change does at the seam
         "store.save B2 rejected",
         "access.revoke B1",
         "access.revoke B2",
-        "documents.aggregatedCancellation B1,B2",
-        "store.attach B1 cancellation",
-        "store.attach B2 cancellation",
         "workflow.onReject B1",
         "workflow.onReject B2",
-        "mail.BOOKING_REJECTION erika@example.test [ST-1.pdf]",
+        "mail.BOOKING_REJECTION erika@example.test",
       ]);
     });
 

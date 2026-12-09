@@ -19,6 +19,8 @@
       new tenant starts at before it is created, and
       `allowAllUsersToCreateTenant`, so a storefront can show its "offer
       spaces" entry to a visitor who is not signed in.
+      `usesDigitalKeys` tells it whether any tenant the public sees uses
+      digital keys.
     responses:
       "200":
         description: The public instance.
@@ -35,13 +37,23 @@
                     part of the public instance.
                 tenantInitialSupervisionLevel:
                   $ref: "#/components/schemas/TenantInitialSupervisionLevel"
+                usesDigitalKeys:
+                  type: boolean
+                  description: |
+                    `true` as soon as one tenant of the public tenant list
+                    has an active access application (ECCdigital/tickets#459).
+                    Derived on every read, never stored.
 
 /api/instances:
   get:
     tags:
       - Instance
     summary: The instance
-    description: The whole instance. Instance owner only.
+    description: |
+      The whole instance. Instance owner only.
+      Stored secrets are write only: where one is stored, the answer carries
+      `__stored_secret__` instead (the mail password and Graph client secret,
+      and the secrets of the applications).
     security:
       - bearerAuth: []
     responses:
@@ -69,6 +81,21 @@
       is validated against the three levels; a body that does not name it
       keeps the stored one. Changing it is never retroactive: no existing
       tenant changes its level, and nothing promotes a tenant automatically.
+      A font of the library in `branding.font` needs the tick
+      `license: { confirmed: true }` once per file; `confirmedAt` and
+      `confirmedBy` are set from the session, never from the body. Without
+      `license` the stored confirmation of the same file stays;
+      `license: { confirmed: false }` withdraws it.
+      Stored secrets are write only: `__stored_secret__`, as the answer hands
+      it out, keeps the stored secret; an empty value removes it, any other
+      value replaces it.
+      The marker keeps it only while the fields the secret is bound to stay
+      the stored ones: the mail password `noreplyHost` and `noreplyUser`, the
+      Graph client secret `noreplyGraphTenantId` and `noreplyGraphClientId`,
+      an application's secret its server and account (`secrets` of its
+      class). Otherwise the save is refused, `400 secret_required`, with
+      `params.missing` naming `{ type?, id?, field, reason }` per secret;
+      the secret has to be typed again.
     security:
       - bearerAuth: []
     requestBody:
@@ -98,7 +125,13 @@
           of only empty or blank ids; nothing is stored. `invalid_supervision_level` with `params: { field, level, allowed }`
           for a `tenantInitialSupervisionLevel` outside the initial levels
           (`allowed: [free, supervised, pending]`; `declined`, `null` and `""`
-          included); `validation_failed` for the other fields.
+          included); `validation_failed` for the other fields, among them
+          `required` at `branding.font.license` for a new font of the library
+          without the tick, or for any with `license: { confirmed: false }`. A branding medium that is unknown, intern or (for
+          the font) not of kind `font`: `media_reference_unknown`,
+          `media_reference_not_public`, `media_reference_wrong_kind`.
+          `secret_required`: `__stored_secret__` for a secret whose server or
+          account changed (`params.missing`).
       "401":
         description: Not authenticated
       "403":

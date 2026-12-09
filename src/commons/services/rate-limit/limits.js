@@ -1,5 +1,7 @@
 /**
- * The rate limits of the public entry points (spec §6.3), with their
+ * The rate limits of the public entry points (spec §6.3), of the geo
+ * services (map ECCdigital/tickets#372) and of the storefront's search
+ * (ECCdigital/tickets#1254), with their
  * defaults and the environment variables that override them. Each limit is
  * read at call time, so a changed environment counts at once. Every limit
  * has its own key even when two of them guard the same subject: the limiter
@@ -9,6 +11,14 @@
  * window; a value that is not a positive integer falls back to the default.
  */
 
+/**
+ * The environment variable `name` as a positive integer, `fallback` when it
+ * is not one.
+ *
+ * @param {string} name The environment variable
+ * @param {number} fallback The default
+ * @returns {number}
+ */
 function positiveInt(name, fallback) {
   const value = Number(process.env[name]);
   return Number.isInteger(value) && value > 0 ? value : fallback;
@@ -55,6 +65,31 @@ function verificationMailPerIp(ip) {
   };
 }
 
+/**
+ * Forgot-password mails per account: 1 per minute and 5 per hour, both at
+ * once.
+ */
+function forgotPasswordPerAccount(mail) {
+  return [
+    {
+      key: `forgot-password:account:short:${normalizeSubject(mail)}`,
+      ...limitFrom("RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_SHORT", 1, 60),
+    },
+    {
+      key: `forgot-password:account:long:${normalizeSubject(mail)}`,
+      ...limitFrom("RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG", 5, 3600),
+    },
+  ];
+}
+
+/** Forgot-password requests per IP: 30 per hour, on top of the account limits. */
+function forgotPasswordPerIp(ip) {
+  return {
+    key: `forgot-password:ip:${ip}`,
+    ...limitFrom("RATE_LIMIT_FORGOT_PASSWORD_PER_IP", 30, 3600),
+  };
+}
+
 /** Successful tenant self-creations per user: 3 per rolling 24 hours. */
 function tenantSelfCreationPerUser(userId) {
   return {
@@ -63,9 +98,62 @@ function tenantSelfCreationPerUser(userId) {
   };
 }
 
+/**
+ * Search and reverse search per person: 60 per minute, cache hits counted
+ * (map ECCdigital/tickets#372).
+ */
+function geoPerUser(userId) {
+  return {
+    key: `geo:user:${normalizeSubject(userId)}`,
+    ...limitFrom("RATE_LIMIT_GEO_PER_USER", 60, 60),
+  };
+}
+
+/**
+ * Calls of the instance to the search provider: 300 per minute, only the
+ * misses of the cache count.
+ */
+function geoOutbound() {
+  return {
+    key: "geo:outbound",
+    ...limitFrom("RATE_LIMIT_GEO_OUTBOUND", 300, 60),
+  };
+}
+
+/**
+ * Calls of the instance to the tile server: 600 per minute, only the misses
+ * of the tile cache count. No limit per person: one map view loads dozens
+ * of tiles.
+ */
+function geoTilesOutbound() {
+  return {
+    key: "geo:tiles:outbound",
+    ...limitFrom("RATE_LIMIT_GEO_TILES_OUTBOUND", 600, 60),
+  };
+}
+
+/**
+ * Bookables per IP asked by `POST /bookables/occupancy`: 2000 in 5 minutes.
+ * Each bookable of a request is one attempt, as it runs one checkout
+ * (ECCdigital/tickets#1254).
+ */
+function periodOccupancyPerIp(ip) {
+  return {
+    key: `period-occupancy:ip:${ip}`,
+    ...limitFrom("RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP", 2000, 300),
+  };
+}
+
 module.exports = {
   signupPerIp,
   verificationMailPerAccount,
   verificationMailPerIp,
+  forgotPasswordPerAccount,
+  forgotPasswordPerIp,
   tenantSelfCreationPerUser,
+  geoPerUser,
+  geoOutbound,
+  geoTilesOutbound,
+  periodOccupancyPerIp,
+  positiveInt,
 };

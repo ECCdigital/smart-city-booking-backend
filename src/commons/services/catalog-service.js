@@ -1,6 +1,9 @@
 const CatalogManager = require("../data-managers/catalog-manager");
 const TenantManager = require("../data-managers/tenant-manager");
 const InstanceManager = require("../data-managers/instance-manager");
+const { BookableManager } = require("../data-managers/bookable-manager");
+const EventManager = require("../data-managers/event-manager");
+const { BOOKABLE_TYPES } = require("../entities/bookable/bookable");
 const {
   getMemberTenantIds,
   isTenantListedInCatalog,
@@ -21,6 +24,9 @@ const {
   carries,
 } = require("./hero-layout/hero-validation");
 const { portalNameOf } = require("./hero-layout/hero-default-layout");
+const { withBrandingDefaults } = require("./instance/branding-schema");
+const { exportFooterLogos } = require("./instance/footer-logos");
+const { exportFont } = require("./instance/branding-font");
 const SchemaUtils = require("../utilities/schemaUtils");
 const {
   BadRequestError,
@@ -82,6 +88,36 @@ function activeLogo(branding) {
 }
 
 /**
+ * The variant of the app logo for the dark mode the Theme Bundle delivers.
+ * It follows `branding.active` like the logo: a switched-off branding
+ * delivers none, and the stored variant stays.
+ *
+ * @param {?Object} branding - The instance branding, as `getBranding` reads it.
+ * @returns {?Object} The reference of the variant, or null.
+ */
+function activeLogoDark(branding) {
+  return branding?.active ? branding.logoDark ?? null : null;
+}
+
+/**
+ * The appearance settings of the branding the Theme Bundle delivers beside the
+ * theme: the header and the logo size of the sign-in pages. Like the theme
+ * they follow `branding.active`, but where the theme goes out as null these go
+ * out as their defaults, so the storefront always reads a value. The stored
+ * values stay untouched.
+ *
+ * @param {?Object} branding - The instance branding.
+ * @returns {{header: string, authLogoSize: string}} The settings in force.
+ */
+function activeAppearance(branding) {
+  const { header, authLogoSize } = withBrandingDefaults(
+    branding?.active ? branding : null,
+  );
+
+  return { header, authLogoSize };
+}
+
+/**
  * The Theme Bundle of one Catalog (hero-layout spec, Shared contract): the
  * exported branding and, on every bundle, the Portal Name, the Hero Layout
  * (stored or the derived default), the Background and the logo, media
@@ -96,18 +132,30 @@ async function exportTheme(catalog, branding) {
   const name = catalog?.name ?? "";
   const logo = activeLogo(branding);
 
-  const [heroLayout, background, exportedLogo] = await Promise.all([
-    exportHeroLayout(catalog?.heroLayout ?? null, { name, logo }),
-    exportBackground(activeBackground(branding)),
-    enrichHeroMediaReference(logo),
-  ]);
+  const [heroLayout, background, exportedLogo, logoDark, footerLogos, font] =
+    await Promise.all([
+      exportHeroLayout(catalog?.heroLayout ?? null, {
+        name,
+        logo,
+        logoDark: activeLogoDark(branding),
+      }),
+      exportBackground(activeBackground(branding)),
+      enrichHeroMediaReference(logo),
+      enrichHeroMediaReference(activeLogoDark(branding)),
+      exportFooterLogos(branding),
+      exportFont(branding),
+    ]);
 
   return {
     ...exportBranding(branding),
+    ...activeAppearance(branding),
     name,
     heroLayout,
     background,
     logo: exportedLogo,
+    logoDark,
+    footerLogos,
+    font,
     visibility: catalog?.visibility ?? "public",
   };
 }
@@ -184,6 +232,29 @@ async function previewPortalName(body) {
   return catalog?.name ?? "";
 }
 
+/**
+ * The offers of a tenant the storefront counts in „Angebot nach Anbietern“
+ * (ECCdigital/tickets#478): what the public projection lists (ADR 0003),
+ * without tickets - they belong to an event - and without events that have
+ * ended.
+ *
+ * @param {string} tenantId A tenant with a public projection
+ * @returns {Promise<{bookableCount: number, eventCount: number}>}
+ */
+async function listedOfferCounts(tenantId) {
+  const [bookables, events] = await Promise.all([
+    BookableManager.getBookables(tenantId, PUBLIC),
+    EventManager.getEvents(tenantId, PUBLIC),
+  ]);
+  const now = new Date();
+  return {
+    bookableCount: bookables.filter(
+      (bookable) => bookable.type !== BOOKABLE_TYPES.TICKET,
+    ).length,
+    eventCount: events.filter((event) => !event.isPast(now)).length,
+  };
+}
+
 class CatalogService {
   static async getInstanceCatalog() {
     const catalog = await CatalogManager.getInstanceCatalog();
@@ -233,15 +304,17 @@ class CatalogService {
         branding: exportBranding(branding),
         portalUrl: portal.portalUrl,
         catalog: catalog.exportPublic(),
-        tenants: allowedTenants.map((tenant) => {
-          return {
+        tenants: await Promise.all(
+          allowedTenants.map(async (tenant) => ({
             id: tenant.id,
             name: tenant.name,
+            description: tenant.description ?? "",
             contactName: tenant.contactName,
             mail: tenant.mail,
             phone: tenant.phone,
-          };
-        }),
+            ...(await listedOfferCounts(tenant.id)),
+          })),
+        ),
       };
     }
   }
@@ -482,6 +555,7 @@ class CatalogService {
         background,
         name: catalog.name,
         logo: activeLogo(branding),
+        logoDark: activeLogoDark(branding),
       })),
       isDefault: heroLayout === null,
     };
@@ -536,6 +610,7 @@ class CatalogService {
       background,
       name: catalog.name,
       logo: activeLogo(branding),
+      logoDark: activeLogoDark(branding),
     });
   }
 
@@ -565,6 +640,7 @@ class CatalogService {
       background,
       name,
       logo: activeLogo(branding),
+      logoDark: activeLogoDark(branding),
     });
   }
 

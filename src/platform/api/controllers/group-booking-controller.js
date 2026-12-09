@@ -18,13 +18,23 @@ const {
   TRIGGER,
 } = require("../../../commons/services/booking-lifecycle");
 const { answerTransitionError } = require("./transition-error-answer");
-const { ConflictError, NotFoundError } = require("../../../errors/BaseError");
+const {
+  BadRequestError,
+  ConflictError,
+  NotFoundError,
+} = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
+const {
+  findReinstatementConflicts,
+} = require("../../../commons/services/checkout/reinstatement-conflicts");
 
 const logger = bunyan.createLogger({
   name: "group-booking-controller.js",
   level: process.env.LOG_LEVEL,
 });
+
+/** The fields `PUT /group-bookings/:id` writes: the comment alone. */
+const UPDATABLE_FIELDS = ["internalComments"];
 
 class GroupBookingController {
   static async getGroupBookings(req, res) {
@@ -108,12 +118,25 @@ class GroupBookingController {
     }
   }
 
+  /**
+   * Saves the internal comment of a group: `updateData` carries
+   * `internalComments` as a string and nothing else, any other field is a
+   * 400 and nothing is written (ECCdigital/tickets#303).
+   */
   static async updateGroupBooking(req, res) {
     const tenantId = req.params.tenant;
 
     try {
       const groupBookingId = req.params.id;
-      const { updateData } = req.body;
+      const { updateData } = req.body || {};
+      if (!GroupBookingController._isCommentUpdate(updateData)) {
+        return ApiResponse.fail(
+          res,
+          new BadRequestError("invalid_group_booking_update", {
+            allowed: UPDATABLE_FIELDS,
+          }),
+        );
+      }
 
       const groupBooking = await GroupBookingManager.getGroupBooking(
         tenantId,
@@ -128,7 +151,7 @@ class GroupBookingController {
       const updatedGroupBooking = await GroupBookingManager.updateGroupBooking(
         tenantId,
         groupBookingId,
-        updateData,
+        { internalComments: updateData.internalComments },
         scopeOf(req),
       );
 
@@ -140,6 +163,23 @@ class GroupBookingController {
       );
       res.status(500).send({ message: error.message });
     }
+  }
+
+  /** Whether `updateData` is `{ internalComments: <string> }` and no more. */
+  static _isCommentUpdate(updateData) {
+    if (
+      !updateData ||
+      typeof updateData !== "object" ||
+      Array.isArray(updateData)
+    ) {
+      return false;
+    }
+    const fields = Object.keys(updateData);
+    return (
+      fields.length === UPDATABLE_FIELDS.length &&
+      fields.every((field) => UPDATABLE_FIELDS.includes(field)) &&
+      typeof updateData.internalComments === "string"
+    );
   }
 
   /** Answers the 404 of a group that is not there for this request. */
@@ -358,6 +398,87 @@ class GroupBookingController {
     } catch (error) {
       answerTransitionError(error, res, {
         code: "booking_rejection_failed",
+        fallback: (mapped) => ({ message: mapped.message }),
+      });
+    }
+  }
+
+  /**
+   * The reinstatement of a group (glossary "Wiederherstellung"): the
+   * transition `reinstate` of the group lifecycle as the administration,
+   * over the members that are rejected or cancelled; the others stay as
+   * they are. A member whose period other bookings took in the meantime
+   * keeps the group from being reinstated: 409
+   * `group_booking_reinstatement_conflict`, its params naming per member
+   * the positions and the bookings in the way. The body's
+   * `ignoreConflicts: true` reinstates every member anyway,
+   * `skipConflicts: true` only those without a conflict. Answers the
+   * group.
+   */
+  static async reinstateGroupBooking(req, res) {
+    const tenantId = req.params.tenant;
+    try {
+      const groupBookingId = req.params.id;
+      const { ignoreConflicts, skipConflicts } = req.body || {};
+
+      const groupBooking = await GroupBookingController._loadGroup(req, res);
+      if (!groupBooking) {
+        return;
+      }
+
+      // Members not rejected or cancelled are the lifecycle's business: it
+      // leaves them as they are, and refuses a group with none.
+      const candidates = groupBooking.bookings.filter(
+        (booking) => booking.isRejected,
+      );
+      let bookingIds;
+      if (ignoreConflicts !== true && candidates.length > 0) {
+        const conflicts = [];
+        for (const booking of candidates) {
+          const found = await findReinstatementConflicts(booking);
+          if (found.length > 0) {
+            conflicts.push({ bookingId: booking.id, conflicts: found });
+          }
+        }
+        const free = candidates.filter(
+          (booking) => !conflicts.some((c) => c.bookingId === booking.id),
+        );
+        if (conflicts.length > 0 && (skipConflicts !== true || !free.length)) {
+          const error = new ConflictError(
+            "group_booking_reinstatement_conflict",
+            { groupBookingId, conflicts },
+          );
+          logger.info(
+            `${tenantId} -- group-booking ${groupBookingId} not reinstated, periods are taken: ${JSON.stringify(conflicts)}`,
+          );
+          return res.status(error.statusCode).json(error.toJSON());
+        }
+        bookingIds = free.map((booking) => booking.id);
+      }
+
+      logger.info(
+        `${tenantId} -- reinstating group-booking ${groupBookingId} by user ${req.user?.id}`,
+      );
+      await groupBookingLifecycle.reinstate(tenantId, groupBookingId, {
+        trigger: TRIGGER.ADMIN,
+        bookingIds,
+      });
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+
+      return res.status(200).json({
+        success: true,
+        data: updatedGroupBooking,
+        errors: [],
+      });
+    } catch (error) {
+      answerTransitionError(error, res, {
+        code: "booking_reinstatement_failed",
         fallback: (mapped) => ({ message: mapped.message }),
       });
     }

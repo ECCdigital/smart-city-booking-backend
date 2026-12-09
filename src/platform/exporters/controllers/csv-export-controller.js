@@ -17,7 +17,11 @@ class CsvExportController {
 
     const keys = Object.keys(objects[0]);
     const header = keys.map((k) => headerTranslations[k] || k).join(";");
-    const lines = objects.map((o) => keys.map((k) => o[k]).join(";"));
+    const cell = (value) => {
+      const text = String(value ?? "").replace(/\r?\n|\r/g, " ");
+      return /[;"]/.test(text) ? `"${text.replace(/"/g, '""')}"` : text;
+    };
+    const lines = objects.map((o) => keys.map((k) => cell(o[k])).join(";"));
     return [header, ...lines].join("\r\n");
   }
 
@@ -51,6 +55,7 @@ class CsvExportController {
               : "Unbekannt",
           amount: b.bookableItems.length > 0 ? b.bookableItems[0].amount : "0",
           assignedUserId: b.assignedUserId,
+          bookedVia: Formatters.translateBookedVia(b.bookedVia),
           mail: b.mail,
           company: b.company,
           name: b.name,
@@ -75,7 +80,8 @@ class CsvExportController {
           id: "Buchungsnummer",
           ticket: "Ticket",
           amount: "Anzahl",
-          assignedUserId: "Angemeldeter Benutzer",
+          assignedUserId: "Zugewiesener Benutzer",
+          bookedVia: "Buchungsweg",
           mail: "E-Mail Adresse",
           company: "Firma",
           name: "Name",

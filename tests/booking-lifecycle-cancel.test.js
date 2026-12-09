@@ -7,6 +7,9 @@
  * the state cancelled from with the grant or the hold.
  */
 
+process.env.CRYPTO_SECRET =
+  process.env.CRYPTO_SECRET || "0123456789abcdef0123456789abcdef";
+
 const { expect } = require("chai");
 
 const {
@@ -27,6 +30,7 @@ const {
   inMemoryAdapters,
   effectTable,
 } = require("./helpers/in-memory-lifecycle-adapters");
+const { decryptBankDetails } = require("../src/commons/utilities/bank-details");
 
 const TENANT = "tenant-1";
 const NOW = 1_756_800_000_000;
@@ -59,13 +63,13 @@ function cancelled(overrides = {}) {
     rejectionReason: "Irrtum",
     cancellationRefund: {
       cancelledAt: NOW,
-      daysBeforeStart: 10,
+      hoursBeforeStart: 240,
       originalAmountEur: 40,
       suggestedRefundPercentage: 100,
       appliedRefundPercentage: 50,
       refundAmountEur: 20,
       cancellationFeeEur: 20,
-      appliedTierDays: null,
+      appliedTierHours: null,
       origin: "admin",
       adminOverride: true,
       cancelledByUserId: "admin-1",
@@ -264,7 +268,7 @@ describe("booking lifecycle: cancel", function () {
     );
   });
 
-  it("rejects a priced request: rejected, the document and the rejection mail", async function () {
+  it("rejects a priced request: rejected, no document, the rejection mail without attachment", async function () {
     const { adapters, lifecycle } = lifecycleOver({
       bookings: [booking({ status: "requested" })],
     });
@@ -277,7 +281,7 @@ describe("booking lifecycle: cancel", function () {
     expect(effectTable(outcome)).to.deep.equal([
       "persist store.save ok",
       "provision access.revoke ok",
-      "document documents.issue ok",
+      "document documents.issue skipped",
       "notify workflow.emit ok",
       "notify mail.BOOKING_REJECTION ok",
       "notify mail.BOOKING_CANCEL skipped",
@@ -291,9 +295,55 @@ describe("booking lifecycle: cancel", function () {
     expect(stored.cancellationRefund).to.not.have.property("cancelledFrom");
     const [mail] = adapters.mail.calls;
     expect(mail.args[0]).to.equal("BOOKING_REJECTION");
+    expect(mail.args[1].attachments).to.deep.equal([]);
+  });
+
+  it("a request the customer withdraws without a hook reads as a cancellation: the cancel mail, not the rejection", async function () {
+    const { adapters, lifecycle } = lifecycleOver({
+      bookings: [booking({ status: "requested" })],
+    });
+
+    const outcome = await lifecycle.cancel(TENANT, "B-1", {
+      trigger: TRIGGER.CUSTOMER,
+      reason: "Doch nicht",
+      cancelledByUserId: "erika",
+    });
+
+    expect(effectTable(outcome)).to.deep.equal([
+      "persist store.save ok",
+      "provision access.revoke ok",
+      "document documents.issue ok",
+      "notify workflow.emit ok",
+      "notify mail.BOOKING_REJECTION skipped",
+      "notify mail.BOOKING_CANCEL ok",
+    ]);
+    const stored = adapters.store.rows.get("B-1");
+    expect(stored.status).to.equal("rejected");
+    expect(stored.cancellationRefund).to.include({
+      origin: "user",
+      cancelledByUserId: "erika",
+    });
+    const [mail] = adapters.mail.calls;
+    expect(mail.args[0]).to.equal("BOOKING_CANCEL");
+    expect(mail.args[1].reason).to.equal("Doch nicht");
     expect(mail.args[1].attachments.map((f) => f.name)).to.deep.equal([
       "cancellation-1.pdf",
     ]);
+  });
+
+  it("a request turned down by the administration or the system still mails the rejection", async function () {
+    for (const trigger of [TRIGGER.ADMIN, TRIGGER.SYSTEM]) {
+      const { adapters, lifecycle } = lifecycleOver({
+        bookings: [booking({ status: "requested" })],
+      });
+
+      await lifecycle.cancel(TENANT, "B-1", { trigger, reason: "Kein Platz" });
+
+      expect(
+        adapters.mail.calls.map((call) => call.args[0]),
+        trigger,
+      ).to.deep.equal(["BOOKING_REJECTION"]);
+    }
   });
 
   it("cancels a free booking without a document", async function () {
@@ -352,7 +402,9 @@ describe("booking lifecycle: cancel", function () {
       ],
       tenant: {
         id: TENANT,
-        cancellationRefundTiers: [{ daysBeforeStart: 0, refundPercentage: 50 }],
+        cancellationRefundTiers: [
+          { hoursBeforeStart: 0, refundPercentage: 50 },
+        ],
       },
     });
 
@@ -379,6 +431,23 @@ describe("booking lifecycle: cancel", function () {
       appliedRefundPercentage: 50,
       refundAmountEur: 20,
     });
+    // A request is not paid: its bank details are dropped.
+    expect(adapters.documents.calls[0].args[0].options.bankDetails).to.equal(
+      undefined,
+    );
+  });
+
+  it("hands the bank details of a paid booking to the document, sanitized", async function () {
+    const { adapters, lifecycle } = lifecycleOver({
+      bookings: [booking()],
+    });
+
+    await lifecycle.cancel(TENANT, "B-1", {
+      trigger: TRIGGER.CUSTOMER,
+      reason: "Krank",
+      bankDetails: { accountHolder: " Erika ", iban: "de12 3456", bic: "" },
+    });
+
     expect(
       adapters.documents.calls[0].args[0].options.bankDetails,
     ).to.deep.equal({
@@ -392,7 +461,7 @@ describe("booking lifecycle: cancel", function () {
   it("an admin refund percentage overrides the tiers; a system trigger refunds in full", async function () {
     const tenant = {
       id: TENANT,
-      cancellationRefundTiers: [{ daysBeforeStart: 0, refundPercentage: 50 }],
+      cancellationRefundTiers: [{ hoursBeforeStart: 0, refundPercentage: 50 }],
     };
     const admin = lifecycleOver({ bookings: [booking()], tenant });
     await admin.lifecycle.cancel(TENANT, "B-1", {
@@ -411,6 +480,49 @@ describe("booking lifecycle: cancel", function () {
     expect(system.adapters.store.rows.get("B-1").cancellationRefund).to.include(
       { origin: "system", appliedRefundPercentage: 100 },
     );
+  });
+
+  it("rejects a request free of charge, whatever the tiers or an admin override say; a customer withdrawing it pays the tiers", async function () {
+    const tenant = {
+      id: TENANT,
+      cancellationRefundTiers: [{ hoursBeforeStart: 0, refundPercentage: 50 }],
+    };
+    for (const trigger of [TRIGGER.ADMIN, TRIGGER.SYSTEM]) {
+      const { adapters, lifecycle } = lifecycleOver({
+        bookings: [booking({ status: "requested" })],
+        tenant,
+      });
+      await lifecycle.cancel(TENANT, "B-1", {
+        trigger,
+        reason: "Kein Platz",
+        refundPercentage: 25,
+      });
+      const { cancellationRefund } = adapters.store.rows.get("B-1");
+      expect(cancellationRefund, trigger).to.include({
+        rejection: true,
+        suggestedRefundPercentage: 100,
+        appliedRefundPercentage: 100,
+        refundAmountEur: 40,
+        cancellationFeeEur: 0,
+        adminOverride: false,
+      });
+      expect(adapters.documents.calls, trigger).to.deep.equal([]);
+    }
+
+    const customer = lifecycleOver({
+      bookings: [booking({ status: "requested" })],
+      tenant,
+    });
+    await customer.lifecycle.cancel(TENANT, "B-1", {
+      trigger: TRIGGER.CUSTOMER,
+    });
+    expect(
+      customer.adapters.store.rows.get("B-1").cancellationRefund,
+    ).to.include({
+      rejection: false,
+      appliedRefundPercentage: 50,
+      cancellationFeeEur: 20,
+    });
   });
 
   it("leaves the workflow event out when a workflow action triggered the cancellation, and refunds in full", async function () {
@@ -614,7 +726,9 @@ describe("booking lifecycle: requestCancel", function () {
       bookings: [booking()],
       tenant: {
         id: TENANT,
-        cancellationRefundTiers: [{ daysBeforeStart: 0, refundPercentage: 50 }],
+        cancellationRefundTiers: [
+          { hoursBeforeStart: 0, refundPercentage: 50 },
+        ],
       },
     });
 
@@ -637,14 +751,14 @@ describe("booking lifecycle: requestCancel", function () {
     expect(stored.status).to.equal("confirmed");
     expect(stored.hooks).to.have.length(1);
     expect(stored.hooks[0]).to.include({ type: "REJECT" });
-    expect(stored.hooks[0].payload).to.deep.equal({
-      reason: "Krank",
-      bankDetails: {
-        accountHolder: "Erika",
-        bankName: "",
-        iban: "DE123456",
-        bic: "ABC",
-      },
+    expect(stored.hooks[0].payload.reason).to.equal("Krank");
+    expect(
+      decryptBankDetails(stored.hooks[0].payload.bankDetails),
+    ).to.deep.equal({
+      accountHolder: "Erika",
+      bankName: "",
+      iban: "DE123456",
+      bic: "ABC",
     });
     expect(adapters.store.calls).to.deep.equal([
       { op: "save", args: ["B-1", "confirmed"] },
@@ -663,8 +777,8 @@ describe("booking lifecycle: requestCancel", function () {
       cancellationFeeEur: 20,
       suggestedRefundPercentage: 50,
       appliedRefundPercentage: 50,
-      daysBeforeStart: 10,
-      appliedTierDays: 0,
+      hoursBeforeStart: 240,
+      appliedTierHours: 0,
     });
     expect(adapters.access.calls).to.deep.equal([]);
     expect(adapters.documents.calls).to.deep.equal([]);
@@ -858,7 +972,31 @@ describe("booking lifecycle: reinstate", function () {
     });
   });
 
-  it("a hold that fails aborts: the booking is cancelled again, with its refund audit", async function () {
+  it("drops an open cancellation request: its old link no longer cancels the reinstated booking", async function () {
+    const { adapters, lifecycle } = lifecycleOver({ bookings: [booking()] });
+    await lifecycle.requestCancel(TENANT, "B-1", {
+      trigger: TRIGGER.CUSTOMER,
+      reason: "Krank",
+    });
+    const hookId = adapters.store.rows.get("B-1").hooks[0].id;
+    await lifecycle.cancel(TENANT, "B-1", {
+      trigger: TRIGGER.CUSTOMER,
+      reason: "Verhindert",
+    });
+    expect(adapters.store.rows.get("B-1").hooks).to.have.length(1);
+
+    await lifecycle.reinstate(TENANT, "B-1", { trigger: TRIGGER.ADMIN });
+
+    expect(adapters.store.rows.get("B-1")).to.include({ status: "confirmed" });
+    expect(adapters.store.rows.get("B-1").hooks).to.deep.equal([]);
+    const error = await failing(
+      lifecycle.cancel(TENANT, "B-1", { trigger: TRIGGER.CUSTOMER, hookId }),
+    );
+    expect(error.message).to.equal(`Hook with ID ${hookId} not found`);
+    expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
+  });
+
+  it("a hold that fails aborts: the booking is cancelled again, with its refund audit and its open cancellation request", async function () {
     const { adapters, lifecycle } = lifecycleOver({
       bookings: [
         cancelled({
@@ -866,6 +1004,7 @@ describe("booking lifecycle: reinstate", function () {
             ...cancelled().cancellationRefund,
             cancelledFrom: "payment_due",
           },
+          hooks: [{ id: "H-1", type: "REJECT", payload: { reason: "Krank" } }],
         }),
       ],
       failOn: { access: ["hold"] },
@@ -887,6 +1026,7 @@ describe("booking lifecycle: reinstate", function () {
     expect(stored.cancellationRefund).to.include({
       cancelledFrom: "payment_due",
     });
+    expect(stored.hooks.map((hook) => hook.id)).to.deep.equal(["H-1"]);
     expect(adapters.store.writes).to.deep.equal([
       { id: "B-1", status: "payment_due" },
       { id: "B-1", status: "cancelled", restored: true },

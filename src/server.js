@@ -15,10 +15,9 @@ const {
 } = require("./commons/utilities/migration-state");
 const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
-const { requestLogger } = require("./middleware/logger.js");
+const { requestLogger, startHeartbeat } = require("./middleware/logger.js");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
-const GrantCleanupService = require("./commons/services/access/grant-cleanup-service");
 const { assertStorageConfig } = require("./commons/services/storage");
 const {
   uploadBackstopBytes,
@@ -30,9 +29,13 @@ const {
   warnIfImportPending,
 } = require("./commons/services/media/media-import-status");
 const { applyTrustedProxies } = require("./commons/utilities/trusted-proxies");
+const { warnIfContactMissing } = require("./commons/services/geo/user-agent");
 
 // Fail fast when the explicitly chosen storage provider is misconfigured.
 assertStorageConfig();
+
+// The geo services work without a contact mail, but say so once.
+warnIfContactMissing();
 
 // Size the libvips thread pool to the container, not to the detected cores.
 applySharpConcurrency();
@@ -166,6 +169,7 @@ dbm.connect().then(() => {
   const port = process.env.PORT;
   server = app.listen(port, async () => {
     logger.info(`App listening at ${port}`);
+    startHeartbeat();
     app.emit("app_started");
     try {
       await seed(dbm.dbClient.connection);
@@ -175,12 +179,6 @@ dbm.connect().then(() => {
       await warnIfImportPending();
       if (process.env.RULE_ENGINE_ENABLED === "true") {
         await RuleEngine.initEngine();
-      }
-      if (
-        (process.env.GRANT_CLEANUP_ENABLED ??
-          process.env.SALTO_KS_CLEANUP_ENABLED) !== "false"
-      ) {
-        GrantCleanupService.start();
       }
     } catch (err) {
       logger.error("Error during application initialization steps", err);
@@ -212,7 +210,6 @@ async function gracefulShutdown(signal) {
     }
 
     logger.info("Closing browser instance...");
-    GrantCleanupService.stop();
     await lazyBrowser.cleanup();
     logger.info("Browser closed successfully");
 

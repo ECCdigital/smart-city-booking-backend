@@ -33,6 +33,8 @@ Each tenant carries `accessApps[]`: the customer-service contact of every active
 ]
 ```
 
+Each tenant also carries `usesDigitalKeys`: `true` when it has at least one active access application, lockers included, whether or not it has a customer-service contact. The public instance (`GET /api/instances/public`) carries the same field, `true` as soon as one public tenant has it.
+
 ### GET /api/tenants
 
 Returns tenants visible to the authenticated user. **Requires JWT.**
@@ -51,7 +53,7 @@ A tenant can only be created if one of the following conditions is met:
 - The user is included in `instance.allowedUsersToCreateTenant`, or
 - The user is listed in `instance.ownerUserIds`.
 
-The body needs `name`, `contactName` and a formally valid `mail` (the tenant's contact, not the creator's account address); `phone`, `website` and `location` are optional. Answers `201` with an empty body, or:
+The body needs `name`, `contactName` and a formally valid `mail` (the tenant's contact, not the creator's account address); `phone`, `website`, `location` and `description` (the short description, plain text, at most 300 characters) are optional. Answers `201` with an empty body, or:
 
 | Status | `code`                                                 | When                                                                                                                                                                                                                                                   |
 | ------ | ------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -256,13 +258,13 @@ Removes a booking for good: its access is taken back, its documents removed, the
 
 ## Cancellation refunds
 
-Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API. An empty array means a full refund.
+Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API: a list of `{ hoursBeforeStart, refundPercentage }`, the threshold in whole hours before the start, unique. An empty array means a full refund.
 
 Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenant/bookables/:id` (including nested `relatedBookables` and event tickets) include the tenant’s `cancellationRefundTiers` so storefronts can show the refund policy without an extra tenant request.
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview
 
-Returns the current policy proposal for an administrator. **Requires JWT and booking update permission.**
+Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the public and the hook preview answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview/public?name=
 
@@ -279,6 +281,10 @@ Cancels or rejects a booking. Administrators may send an integer `refundPercenta
 ### GET /api/:tenant/group-bookings/:id/cancellation-refund-preview
 
 Returns per-booking calculations and aggregate amounts for a group booking. **Requires JWT and booking update permission.**
+
+### PUT /api/:tenant/group-bookings/:id
+
+Saves the internal comment of a group booking: `{ "updateData": { "internalComments": "…" } }`, a string and nothing else. Any other field, a missing or empty `updateData` and a comment that is not a string answer `400 invalid_group_booking_update` and write nothing. **Requires JWT and booking update permission.**
 
 ### POST /api/:tenant/group-bookings/:id/reject
 

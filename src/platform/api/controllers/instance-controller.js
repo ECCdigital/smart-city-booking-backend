@@ -1,7 +1,12 @@
 const InstanceManger = require("../../../commons/data-managers/instance-manager");
+const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
-const { reachesOf } = require("../../../commons/services/authorization");
+const {
+  PUBLIC,
+  reachesOf,
+} = require("../../../commons/services/authorization");
 const KeycloakCheckService = require("../../../commons/services/keycloak-check/keycloak-check-service");
+const StoredSecretService = require("../../../commons/services/stored-secret-service");
 const JwtHelper = require("../../../commons/utilities/jwt-helper");
 const { BaseError, BadRequestError } = require("../../../errors/BaseError");
 
@@ -13,7 +18,11 @@ class InstanceController {
   static async getInstance(request, response) {
     try {
       const instance = await InstanceManger.getInstance();
-      response.status(200).send(instance?.exportWithMedia() ?? instance);
+      response
+        .status(200)
+        .send(
+          StoredSecretService.mask(instance?.exportWithMedia() ?? instance),
+        );
     } catch (error) {
       response.status(500).send({ message: error.message });
     }
@@ -23,7 +32,12 @@ class InstanceController {
     try {
       const instance = await InstanceManger.getInstance();
       instance.removePrivateData();
-      response.status(200).send(instance.exportWithMedia());
+
+      const usesDigitalKeys =
+        await TenantManager.hasTenantWithDigitalKeys(PUBLIC);
+      response
+        .status(200)
+        .send({ ...instance.exportWithMedia(), usesDigitalKeys });
     } catch (error) {
       response.status(500).send({ message: error.message });
     }
@@ -34,7 +48,7 @@ class InstanceController {
       const { body } = request;
 
       // The body is stored as the whole instance: one without owners would
-      // leave the instance without an instance owner (ECCdigital/tickets#105).
+      // leave the instance without an instance owner.
       // Empty or blank ids name nobody, so a list of only those counts as none.
       const namesAnOwner =
         Array.isArray(body?.ownerUserIds) &&
@@ -52,10 +66,20 @@ class InstanceController {
         reachesOf(request),
       );
 
-      const updatedInstance = await InstanceManger.updateInstance(body);
+      // A secret the answer masked comes back as the marker: it stays.
+      StoredSecretService.restore(await InstanceManger.getInstance(), body);
+
+      // The person of the session confirms the licence of a new font.
+      const updatedInstance = await InstanceManger.updateInstance(body, {
+        userId: request.user?.id ?? null,
+      });
       response
         .status(200)
-        .send(updatedInstance?.exportWithMedia() ?? updatedInstance);
+        .send(
+          StoredSecretService.mask(
+            updatedInstance?.exportWithMedia() ?? updatedInstance,
+          ),
+        );
     } catch (error) {
       // A refused body (no owners, a rejected media reference) has to reach
       // the admin UI with its code — the blanket 500 below would hide why the

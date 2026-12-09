@@ -6,6 +6,8 @@ const {
   getAccessProviderCapabilities,
 } = require("./providers/access-provider-registry");
 const { DOMAIN } = require("../authorization/reach");
+const StoredSecretService = require("../stored-secret-service");
+const { STORED_SECRET } = StoredSecretService;
 
 require("./clients");
 require("./providers/register-access-providers");
@@ -13,6 +15,7 @@ require("./providers/register-access-providers");
 const APP_TYPE = "access";
 const LIST_ACCESS_POINTS_CAPABILITY = "listAccessPoints";
 const VALIDATE_ACCESS_POINT_CAPABILITY = "validateAccessPoint";
+const VALIDATE_WITHOUT_LISTING_CAPABILITY = "validateAccessPointWithoutListing";
 
 class AccessInfoService {
   /**
@@ -160,8 +163,62 @@ class AccessInfoService {
     );
   }
 
+  /**
+   * Let the provider refuse an access point by a rule that needs no
+   * listing, before the listing is fetched: the rule holds when the
+   * provider cannot be asked. Optional capability, like
+   * {@link validateAccessPoint}.
+   *
+   * @param {Object} accessPoint The access point as it would be stored
+   * @returns {void}
+   * @throws {ValidationError} What the provider will not store
+   */
+  static validateAccessPointWithoutListing(accessPoint) {
+    const capabilities = getAccessProviderCapabilities(accessPoint.provider);
+
+    if (!capabilities.includes(VALIDATE_WITHOUT_LISTING_CAPABILITY)) {
+      return;
+    }
+
+    getAccessProvider(accessPoint.provider).validateAccessPointWithoutListing(
+      accessPoint,
+    );
+  }
+
+  /**
+   * Tests a provider configuration as the admin form sent it. A secret the
+   * form only knows as stored (the marker) is tested with the stored one,
+   * by the rule of a save: only while the server and account it is bound to
+   * are the stored ones (`StoredSecretService.completeSecrets`). The test
+   * gets what could not be taken as `context.secrets`.
+   *
+   * @param {string} provider
+   * @param {Object} config
+   * @param {Object} [context] `{ tenantId }`
+   * @returns {Promise<Object>} The provider's test result
+   */
   static async testConnection(provider, config, context = {}) {
-    return testProvider(provider, config, context);
+    const form = config || {};
+    const stored = Object.values(form).includes(STORED_SECRET)
+      ? await AccessInfoService._storedApp(context.tenantId, provider)
+      : null;
+    const { config: completed, ...secrets } =
+      StoredSecretService.completeSecrets(provider, form, stored);
+    return testProvider(provider, completed, { ...context, secrets });
+  }
+
+  /**
+   * @private
+   * The tenant's stored application of a provider, active or not.
+   */
+  static async _storedApp(tenantId, provider) {
+    if (!tenantId) return null;
+    const tenant = await TenantManager.getTenant(tenantId, DOMAIN);
+    return (
+      (tenant?.applications || []).find(
+        (app) => app.type === "access" && app.id === provider,
+      ) || null
+    );
   }
 
   static async registerWebhook(tenantId, provider, callbackUrl) {

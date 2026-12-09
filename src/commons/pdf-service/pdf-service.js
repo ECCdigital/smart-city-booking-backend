@@ -16,6 +16,9 @@ const {
   buildCompactMetaHtml,
 } = require("./pdf-booking-table-meta");
 const { DOMAIN } = require("../services/authorization/reach");
+const {
+  CancellationRefundService,
+} = require("../services/payment/cancellation-refund-service");
 
 const logger = bunyan.createLogger({
   name: "pdf-service.js",
@@ -209,6 +212,7 @@ const DEFAULT_TEMPLATES = {
   receipt: "default-receipt-template.temp.html",
   invoice: "default-invoice-template.temp.html",
   cancellation: "default-cancellation-receipt.temp.html",
+  withdrawal: "default-withdrawal-receipt.temp.html",
 };
 
 // Keep in sync with MAX_PDF_TEMPLATE_SIZE_BYTES in the vue app
@@ -584,13 +588,13 @@ class PdfService {
 
     const calculation = refundCalculation || {
       cancelledAt: Date.now(),
-      daysBeforeStart: null,
+      hoursBeforeStart: null,
       originalAmountEur: booking.priceEur,
       suggestedRefundPercentage: 100,
       appliedRefundPercentage: 100,
       refundAmountEur: booking.priceEur,
       cancellationFeeEur: 0,
-      appliedTierDays: null,
+      appliedTierHours: null,
       origin: "system",
       adminOverride: false,
     };
@@ -669,6 +673,104 @@ class PdfService {
     return await PdfService.convertToPdf(renderedHtml, filename);
   }
 
+  /**
+   * The withdrawal receipt (glossary "Widerrufbeleg"): the confirmation of a
+   * private customer's withdrawal the staff accepted. A withdrawal costs
+   * nothing, so the positions are credited in full - refunded where the
+   * booking was paid, the invoiced amount lapsing otherwise - with no fee
+   * and no tier calculation. Rendered from the tenant's withdrawal template
+   * where it has one, the default otherwise; its cancellation template does
+   * not apply.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {string} withdrawalNumber The full document number
+   * @param {string|null} originalInvoiceNumber The invoice or receipt the
+   *   withdrawal annuls, `null` where the booking had none
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculation?: Object }} [options]
+   * @returns {Promise<{ buffer: Buffer, name: string }>}
+   */
+  static async generateWithdrawalReceipt(
+    tenantId,
+    bookingId,
+    withdrawalNumber,
+    originalInvoiceNumber,
+    options = {},
+  ) {
+    const {
+      alreadyPaid = false,
+      originalInvoiceDate,
+      refundCalculation,
+    } = options;
+
+    const [tenant, booking, allBookables] = await Promise.all([
+      TenantManager.getTenant(tenantId, DOMAIN),
+      BookingManager.getBooking(bookingId, tenantId, DOMAIN),
+      BookableManager.getBookables(tenantId, DOMAIN),
+    ]);
+
+    const withdrawnAt = refundCalculation?.cancelledAt ?? Date.now();
+    const amountEur = refundCalculation?.refundAmountEur ?? booking.priceEur;
+    const documentOptions = {
+      negative: true,
+      scale: 1,
+      targetBruttoEur: amountEur,
+      targetVatEur: booking.vatIncludedEur,
+    };
+    const items = PdfService._buildItems(
+      booking,
+      allBookables,
+      documentOptions,
+    );
+    const coupon = PdfService._buildCoupon(booking, documentOptions);
+    const totals = PdfService._buildTableTotals(booking, documentOptions);
+
+    const bookingContext = PdfService._buildBookingContext(
+      booking,
+      allBookables,
+      { includePayment: false },
+    );
+
+    const mainContent = PdfService._renderBookingItemsTable(tenant, {
+      tableClass: "booked-items",
+      items,
+      coupon,
+      totals,
+      booking: bookingContext,
+    });
+
+    const data = {
+      title: "Widerrufbeleg",
+      withdrawalNumber,
+      hasOriginalDocument: Boolean(originalInvoiceNumber),
+      originalInvoiceNumber,
+      originalInvoiceDate: originalInvoiceDate
+        ? formatters.formatDate(originalInvoiceDate)
+        : formatters.formatDate(new Date(booking.timeCreated)),
+      withdrawalDate: formatters.formatDateTime(withdrawnAt),
+      alreadyPaid,
+      refundAmount: formatters.formatCurrency(amountEur),
+      invoiceAddress: PdfService._buildAddressHtml(booking),
+      mainContent,
+      location: tenant.location,
+      totalAmount: formatters.formatNegativeCurrency(amountEur),
+      bookingId: booking.id,
+      items,
+      coupon,
+      totals,
+    };
+
+    const template = PdfService._loadTemplate(
+      tenant.withdrawalTemplate,
+      DEFAULT_TEMPLATES.withdrawal,
+    );
+
+    return await PdfService.convertToPdf(
+      template(data),
+      `Widerrufbeleg-${withdrawalNumber}.pdf`,
+    );
+  }
+
   static async generateAggregatedCancellationReceipt(
     tenantId,
     bookingIds,
@@ -696,13 +798,13 @@ class PdfService {
       bookings.map((booking) => ({
         bookingId: booking.id,
         cancelledAt: Date.now(),
-        daysBeforeStart: null,
+        hoursBeforeStart: null,
         originalAmountEur: booking.priceEur,
         suggestedRefundPercentage: 100,
         appliedRefundPercentage: 100,
         refundAmountEur: booking.priceEur,
         cancellationFeeEur: 0,
-        appliedTierDays: null,
+        appliedTierHours: null,
         origin: "system",
         adminOverride: false,
       }));
@@ -803,6 +905,7 @@ class PdfService {
       receipt: tenant.receiptTemplate,
       invoice: tenant.invoiceTemplate,
       cancellation: tenant.cancellationTemplate,
+      withdrawal: tenant.withdrawalTemplate,
     };
 
     const template = PdfService._loadTemplate(
@@ -1367,6 +1470,8 @@ class PdfService {
           : "-";
       const tableTotals = PdfService._buildTableTotals(booking, bookingOptions);
       const coupon = PdfService._buildCoupon(booking, bookingOptions);
+      const timeBeforeStart =
+        CancellationRefundService.describeTimeBeforeStart(refundCalculation);
       bruttoEur += tableTotals.bruttoEur;
       vatEur += tableTotals.vatEur;
 
@@ -1382,7 +1487,8 @@ class PdfService {
         brutto: tableTotals.brutto,
         bruttoEur: tableTotals.bruttoEur,
         refundPercentage: refundCalculation?.appliedRefundPercentage,
-        daysBeforeStart: refundCalculation?.daysBeforeStart,
+        hoursBeforeStart: timeBeforeStart.hoursBeforeStart,
+        daysBeforeStart: timeBeforeStart.daysBeforeStart,
         coupon,
         items: PdfService._buildItems(booking, allBookables, bookingOptions),
         summaryItems: PdfService._buildSummaryItems(booking, allBookables),
@@ -1406,15 +1512,25 @@ class PdfService {
       calculationMode = "Manuell durch Administration";
     }
 
+    const timeBeforeStart =
+      CancellationRefundService.describeTimeBeforeStart(calculation);
+    const appliedTier =
+      CancellationRefundService.describeAppliedTier(calculation);
+
     return {
-      daysBeforeStart: calculation.daysBeforeStart,
+      hoursBeforeStart: timeBeforeStart.hoursBeforeStart,
+      daysBeforeStart: timeBeforeStart.daysBeforeStart,
       daysBeforeStartLabel:
-        calculation.daysBeforeStart === null
+        timeBeforeStart.daysBeforeStart === null
           ? "nicht verfügbar"
-          : String(calculation.daysBeforeStart),
+          : String(timeBeforeStart.daysBeforeStart),
+      timeBeforeStartLabel: timeBeforeStart.label ?? "nicht verfügbar",
+      timeBeforeStartText: timeBeforeStart.detailedLabel,
+      appliedTierLabel: appliedTier.label,
       suggestedRefundPercentage: calculation.suggestedRefundPercentage,
       refundPercentage: calculation.appliedRefundPercentage,
-      appliedTierDays: calculation.appliedTierDays,
+      appliedTierHours: appliedTier.appliedTierHours,
+      appliedTierDays: appliedTier.appliedTierDays,
       calculationMode,
       adminOverride: calculation.adminOverride,
       isFullRefund: calculation.appliedRefundPercentage === 100,

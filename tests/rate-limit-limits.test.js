@@ -11,8 +11,22 @@ const ENV_KEYS = [
   "RATE_LIMIT_VERIFICATION_MAIL_PER_ACCOUNT_LONG_WINDOW_SECONDS",
   "RATE_LIMIT_VERIFICATION_MAIL_PER_IP",
   "RATE_LIMIT_VERIFICATION_MAIL_PER_IP_WINDOW_SECONDS",
+  "RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_SHORT",
+  "RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_SHORT_WINDOW_SECONDS",
+  "RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG",
+  "RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG_WINDOW_SECONDS",
+  "RATE_LIMIT_FORGOT_PASSWORD_PER_IP",
+  "RATE_LIMIT_FORGOT_PASSWORD_PER_IP_WINDOW_SECONDS",
   "RATE_LIMIT_TENANT_SELF_CREATION_PER_USER",
   "RATE_LIMIT_TENANT_SELF_CREATION_PER_USER_WINDOW_SECONDS",
+  "RATE_LIMIT_GEO_PER_USER",
+  "RATE_LIMIT_GEO_PER_USER_WINDOW_SECONDS",
+  "RATE_LIMIT_GEO_OUTBOUND",
+  "RATE_LIMIT_GEO_OUTBOUND_WINDOW_SECONDS",
+  "RATE_LIMIT_GEO_TILES_OUTBOUND",
+  "RATE_LIMIT_GEO_TILES_OUTBOUND_WINDOW_SECONDS",
+  "RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP",
+  "RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP_WINDOW_SECONDS",
 ];
 
 describe("rate-limit limits", function () {
@@ -64,6 +78,92 @@ describe("rate-limit limits", function () {
         windowMs: 86_400_000,
       },
     );
+  });
+
+  it("carries the geo defaults: 60 per person and 300 towards the provider per minute", function () {
+    assert.deepStrictEqual(limits.geoPerUser("Max@Example.test"), {
+      key: "geo:user:max@example.test",
+      limit: 60,
+      windowMs: 60_000,
+    });
+    assert.deepStrictEqual(limits.geoOutbound(), {
+      key: "geo:outbound",
+      limit: 300,
+      windowMs: 60_000,
+    });
+  });
+
+  it("carries the forgot-password defaults, those of the verification mail on keys of their own", function () {
+    assert.deepStrictEqual(
+      limits.forgotPasswordPerAccount("Max@Example.test"),
+      [
+        {
+          key: "forgot-password:account:short:max@example.test",
+          limit: 1,
+          windowMs: 60_000,
+        },
+        {
+          key: "forgot-password:account:long:max@example.test",
+          limit: 5,
+          windowMs: 3_600_000,
+        },
+      ],
+    );
+    assert.deepStrictEqual(limits.forgotPasswordPerIp("203.0.113.7"), {
+      key: "forgot-password:ip:203.0.113.7",
+      limit: 30,
+      windowMs: 3_600_000,
+    });
+  });
+
+  it("reads the forgot-password limits from the environment", function () {
+    process.env.RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG = "7";
+    process.env.RATE_LIMIT_FORGOT_PASSWORD_PER_IP_WINDOW_SECONDS = "120";
+
+    assert.strictEqual(limits.forgotPasswordPerAccount("a@b.c")[1].limit, 7);
+    assert.strictEqual(limits.forgotPasswordPerIp("1.1.1.1").windowMs, 120_000);
+  });
+
+  it("reads the geo limits from the environment", function () {
+    process.env.RATE_LIMIT_GEO_PER_USER = "10";
+    process.env.RATE_LIMIT_GEO_OUTBOUND_WINDOW_SECONDS = "30";
+
+    assert.strictEqual(limits.geoPerUser("a@b.c").limit, 10);
+    assert.strictEqual(limits.geoOutbound().windowMs, 30_000);
+  });
+
+  it("carries the tile default, 600 towards the tile server per minute, on its own key", function () {
+    assert.deepStrictEqual(limits.geoTilesOutbound(), {
+      key: "geo:tiles:outbound",
+      limit: 600,
+      windowMs: 60_000,
+    });
+
+    process.env.RATE_LIMIT_GEO_TILES_OUTBOUND = "20";
+    process.env.RATE_LIMIT_GEO_TILES_OUTBOUND_WINDOW_SECONDS = "10";
+
+    assert.deepStrictEqual(limits.geoTilesOutbound(), {
+      key: "geo:tiles:outbound",
+      limit: 20,
+      windowMs: 10_000,
+    });
+  });
+
+  it("carries the occupancy default, 2000 bookables per IP in 5 minutes, and reads the environment", function () {
+    assert.deepStrictEqual(limits.periodOccupancyPerIp("203.0.113.7"), {
+      key: "period-occupancy:ip:203.0.113.7",
+      limit: 2000,
+      windowMs: 300_000,
+    });
+
+    process.env.RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP = "150";
+    process.env.RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP_WINDOW_SECONDS = "60";
+
+    assert.deepStrictEqual(limits.periodOccupancyPerIp("203.0.113.7"), {
+      key: "period-occupancy:ip:203.0.113.7",
+      limit: 150,
+      windowMs: 60_000,
+    });
   });
 
   it("reads a differing configuration from the environment", function () {

@@ -30,8 +30,6 @@ process.env.JWT_SECRET = process.env.JWT_SECRET || "account-oracle-secret";
 const { errorHandler } = require("../src/middleware/error-handler");
 const authenticationRouter = require("../src/platform/authentication/authentication-router");
 const UserManager = require("../src/commons/data-managers/user-manager");
-const UserModel = require("../src/commons/data-managers/models/userModel");
-const { User } = require("../src/commons/entities/user/user");
 const { USER_HOOK_TYPES } = require("../src/commons/entities/user/userHook");
 const UserService = require("../src/commons/services/user-service");
 const MailerService = require("../src/commons/mail-service/mail-service");
@@ -41,6 +39,13 @@ const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
 const { installMailStackStore } = require("./helpers/mail-stack-fixtures");
+const {
+  installBlacklistCollection,
+} = require("./helpers/blacklist-collection");
+const {
+  account: storedAccount,
+  installUserCollection,
+} = require("./helpers/auth-user-collection");
 
 const OWNER = "owner@example.test";
 const UNVERIFIED = "pending@example.test";
@@ -52,6 +57,8 @@ const WRONG = "falsch-1234";
 
 const VERIFICATION_SUBJECT = "Bestätigen Sie Ihre E-Mail-Adresse";
 const RESET_SUBJECT = "Kennwort zurücksetzen";
+const ACCOUNT_EXISTS_SUBJECT =
+  "Mit Ihrer E-Mail-Adresse besteht bereits ein Konto";
 
 function createApp() {
   const app = express();
@@ -62,90 +69,9 @@ function createApp() {
   return app;
 }
 
-/** A stored account as a plain document. */
+/** A stored account as a plain document, with the password `PASSWORD`. */
 function account(id, fields = {}) {
-  const user = new User({
-    id,
-    firstName: "Konto",
-    lastName: id.split("@")[0],
-    isVerified: true,
-    hooks: [],
-    ...fields,
-  });
-  if (fields.authType === undefined || fields.authType === "local") {
-    user.setPassword(PASSWORD);
-  }
-  return JSON.parse(JSON.stringify(user));
-}
-
-/**
- * The user collection in memory, behind `UserModel`. It answers the two
- * forms of an id condition MongoDB would - an exact value and `$regex` with
- * `$options` - and refuses every other filter, so a lookup it does not know
- * fails loudly instead of matching by accident.
- */
-function installUserCollection(documents) {
-  const docs = documents.map((doc) => ({ ...doc }));
-
-  const matchesId = (stored, condition) => {
-    if (typeof condition === "string") return stored === condition;
-    if (
-      condition &&
-      typeof condition === "object" &&
-      Object.keys(condition).every((key) =>
-        ["$regex", "$options"].includes(key),
-      )
-    ) {
-      return new RegExp(condition.$regex, condition.$options).test(stored);
-    }
-    throw new Error(`user collection: unsupported id condition ${condition}`);
-  };
-  const matches = (doc, filter) => {
-    const keys = Object.keys(filter);
-    if (keys.length !== 1 || keys[0] !== "id") {
-      throw new Error(
-        `user collection: unsupported filter ${JSON.stringify(filter)}`,
-      );
-    }
-    return matchesId(doc.id, filter.id);
-  };
-  const asDocument = (doc) =>
-    doc && {
-      ...doc,
-      toObject: () => JSON.parse(JSON.stringify(doc)),
-      toEntity: () => new User(JSON.parse(JSON.stringify(doc))),
-    };
-  const plain = (user) => JSON.parse(JSON.stringify(user));
-
-  sinon
-    .stub(UserModel, "find")
-    .callsFake(async (filter) =>
-      docs.filter((doc) => matches(doc, filter)).map(asDocument),
-    );
-  // `findOne` answers what `find` answers, and the hook lookup of the
-  // verification by `hooks.id`.
-  sinon.stub(UserModel, "findOne").callsFake(async (filter) => {
-    if (Object.keys(filter).length === 1 && "hooks.id" in filter) {
-      return asDocument(
-        docs.find((doc) =>
-          (doc.hooks ?? []).some((hook) => hook.id === filter["hooks.id"]),
-        ),
-      );
-    }
-    return asDocument(docs.find((doc) => matches(doc, filter)));
-  });
-  sinon.stub(UserModel, "create").callsFake(async (user) => {
-    docs.push(plain(user));
-    return asDocument(docs[docs.length - 1]);
-  });
-  sinon.stub(UserModel, "findOneAndUpdate").callsFake(async (filter, user) => {
-    const index = docs.findIndex((doc) => matches(doc, filter));
-    if (index === -1) docs.push(plain(user));
-    else docs[index] = plain(user);
-    return asDocument(plain(user));
-  });
-
-  return docs;
+  return storedAccount(id, PASSWORD, fields);
 }
 
 /**
@@ -197,6 +123,8 @@ describe("auth: no account oracle (ECCdigital/tickets#259)", function () {
   beforeEach(function () {
     installInMemoryRateLimitEvents();
     installMailStackStore();
+    // An empty blacklist: the signup asks it.
+    installBlacklistCollection();
     // The mail stack fixture answers `getUser` itself; the store below the
     // manager answers it here.
     UserManager.getUser.restore();
@@ -420,6 +348,9 @@ describe("auth: no account oracle (ECCdigital/tickets#259)", function () {
       assert.strictEqual(mailsTo(UNKNOWN, VERIFICATION_SUBJECT).length, 1);
       assert.strictEqual(mailsTo(UNVERIFIED, VERIFICATION_SUBJECT).length, 1);
       assert.strictEqual(mailsTo(OWNER, VERIFICATION_SUBJECT).length, 0);
+      assert.strictEqual(mailsTo(OWNER, ACCOUNT_EXISTS_SUBJECT).length, 1);
+      assert.strictEqual(mailsTo(UNKNOWN, ACCOUNT_EXISTS_SUBJECT).length, 0);
+      assert.strictEqual(mailsTo(UNVERIFIED, ACCOUNT_EXISTS_SUBJECT).length, 0);
     });
 
     it("resend answers at once and alike for an unknown, an unverified and a verified address", async function () {
@@ -490,6 +421,29 @@ describe("auth: no account oracle (ECCdigital/tickets#259)", function () {
 
       assert.strictEqual(res.status, 400);
       assert.strictEqual(unverified().isVerified, false);
+    });
+
+    it("answers a wrong token alike for a verified, an unverified and an unknown account (ECCdigital/tickets#301)", async function () {
+      const verified = await verify("hook-falsch", OWNER);
+      const answers = [
+        await verify("hook-falsch", UNVERIFIED),
+        await verify("hook-falsch", UNKNOWN),
+        await verify("hook-pending", OWNER),
+      ];
+
+      assert.strictEqual(verified.status, 400);
+      for (const res of answers) {
+        assert.strictEqual(res.status, verified.status);
+        assert.strictEqual(res.text, verified.text);
+      }
+      assert.strictEqual(unverified().isVerified, false);
+    });
+
+    it("still tells the holder of a used link that it is used", async function () {
+      await verify("hook-pending", UNVERIFIED);
+      const again = await verify("hook-pending", UNVERIFIED);
+
+      assert.strictEqual(again.status, 410);
     });
   });
 

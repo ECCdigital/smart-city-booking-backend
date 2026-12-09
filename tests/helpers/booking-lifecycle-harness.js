@@ -80,11 +80,13 @@ const AccessService = require("../../src/commons/services/access/access-service"
 const AccessLogService = require("../../src/commons/services/access/access-log-service");
 const ReceiptService = require("../../src/commons/services/payment/receipt-service");
 const CancellationService = require("../../src/commons/services/payment/cancellation-service");
+const WithdrawalService = require("../../src/commons/services/payment/withdrawal-service");
 const InvoiceService = require("../../src/commons/services/payment/invoice-service");
 const MediaService = require("../../src/commons/services/media/media-service");
 const IdGenerator = require("../../src/commons/utilities/id-generator");
 const PaymentService = require("../../src/commons/services/payment/providers/payment-service");
 const { Bookable } = require("../../src/commons/entities/bookable/bookable");
+const BookableModel = require("../../src/commons/data-managers/models/bookableModel");
 const { Role } = require("../../src/commons/entities/role/role");
 const Instance = require("../../src/commons/entities/instance/instance");
 const ApplicationFactory = require("../../src/commons/entities/application/applicationFactory");
@@ -104,6 +106,8 @@ const {
 const {
   reached,
 } = require("../../src/commons/services/supervision/public-projection");
+const { installBlacklistCollection } = require("./blacklist-collection");
+const { installReportCollection } = require("./report-collection");
 const {
   isTenantPubliclyVisible,
 } = require("../../src/commons/services/supervision/offer-gate");
@@ -216,6 +220,17 @@ function stateOf(booking) {
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * A booking entity as `updateOne` stores it: the own fields of its hooks,
+ * not their API form (`BookingHook#toJSON` masks the bank details).
+ */
+function toDocument(entity) {
+  return clone({
+    ...entity,
+    hooks: (entity.hooks || []).map((hook) => ({ ...hook })),
+  });
 }
 
 function bookable(overrides = {}) {
@@ -461,11 +476,15 @@ function instanceOf(record) {
  * @param {Object} [options.bookables] - Additional or replaced bookables.
  * @param {Object} [options.instance] - Overrides of the stored instance,
  *   e.g. `{ applications: [keycloakApp] }`.
+ * @param {boolean} [options.bookablesFromModel] - Reads the bookables by
+ *   their ids through the real manager, from the catalogue behind
+ *   `BookableModel.find`, so a test counts what the database is asked.
  */
 async function installHarness({
   tenant: tenantOverrides,
   bookables,
   instance: instanceOverrides,
+  bookablesFromModel = false,
 } = {}) {
   const store = new Map();
   const groups = new Map();
@@ -473,7 +492,7 @@ async function installHarness({
   const effects = [];
   /** Effect names that throw when called, e.g. "access.provision". */
   const failing = new Set();
-  const counters = { receipt: 0, cancellation: 0, invoice: 0 };
+  const counters = { receipt: 0, cancellation: 0, invoice: 0, withdrawal: 0 };
   const catalogue = { ...defaultBookables(), ...(bookables || {}) };
   const tenantRecord = tenant(tenantOverrides);
   const tenantBRecord = tenant({
@@ -555,7 +574,7 @@ async function installHarness({
       }
       // `updateOne(filter, document)` is a `$set` of the document's fields:
       // what the document does not carry stays as it was.
-      const merged = { ...(store.get(entity.id) || {}), ...clone(entity) };
+      const merged = { ...(store.get(entity.id) || {}), ...toDocument(entity) };
       for (const field of unset) {
         delete merged[field];
       }
@@ -593,7 +612,7 @@ async function installHarness({
       if (shouldFail("store.save", label(entity.id))) {
         record("store.save", label(entity.id));
       }
-      const merged = { ...previous, ...clone(entity) };
+      const merged = { ...previous, ...toDocument(entity) };
       for (const field of unset) {
         delete merged[field];
       }
@@ -750,16 +769,41 @@ async function installHarness({
       );
       return bookable;
     });
-  sinon
-    .stub(BookableManager, "getBookablesByIds")
-    .callsFake(async (tenantId, ids, scope) =>
-      projected(
-        ids.map((id) => catalogue[id]).filter(Boolean),
-        tenantId,
-        scope,
-        reached,
-      ),
+  if (bookablesFromModel) {
+    // Every field of the filter has to match, `id` by `$in`.
+    sinon.stub(BookableModel, "find").callsFake(async (filter) =>
+      Object.values(catalogue)
+        .filter((doc) =>
+          Object.entries(filter).every(([field, value]) =>
+            field === "id" ? value.$in.includes(doc.id) : doc[field] === value,
+          ),
+        )
+        .map((doc) => ({ toEntity: () => doc })),
     );
+  } else {
+    // The whole bookables within the reach: the projection decides which.
+    sinon
+      .stub(BookableManager, "getWholeBookablesByIds")
+      .callsFake(async (tenantId, ids, scope) => {
+        const whole = ids.map((id) => catalogue[id]).filter(Boolean);
+        const reachedIds = new Set(
+          (await projected(whole, tenantId, scope, reached)).map(
+            ({ id }) => id,
+          ),
+        );
+        return whole.filter(({ id }) => reachedIds.has(id));
+      });
+    sinon
+      .stub(BookableManager, "getBookablesByIds")
+      .callsFake(async (tenantId, ids, scope) =>
+        projected(
+          ids.map((id) => catalogue[id]).filter(Boolean),
+          tenantId,
+          scope,
+          reached,
+        ),
+      );
+  }
   sinon.stub(BookableManager, "getAncestorBookables").resolves([]);
   sinon.stub(BookableManager, "getAllParentBookables").resolves([]);
   sinon.stub(BookableManager, "getRelatedBookables").resolves([]);
@@ -824,6 +868,14 @@ async function installHarness({
     .stub(RoleManager, "getRolesByIds")
     .callsFake(async (ids) => ids.map((id) => ROLES[id]?.()).filter(Boolean));
   sinon.stub(MembershipManager, "getMembershipsByTenantAndRoles").resolves([]);
+  // The owners of a tenant, the audience of a tenant owner notice.
+  sinon
+    .stub(MembershipManager, "getOwnerMembershipsByTenantID")
+    .callsFake(async (tenantId) =>
+      [OWNER, OWNER_B]
+        .map((userId) => membershipOf(userId, tenantId))
+        .filter((membership) => membership.owner),
+    );
   // The event of the ticket, with what the organizer's notice prints -
   // as the manager answers it: projected under `public`.
   const eventOfTicket = () => ({
@@ -853,6 +905,11 @@ async function installHarness({
   sinon.stub(OpeningHoursManager, "hasOpeningHoursConflict").resolves(false);
   sinon.stub(AccessPointManager, "getAccessPointsByIds").resolves([]);
   sinon.stub(MediaManager, "getBookingDocuments").resolves([]);
+  // The blacklist of the instance, empty: the
+  // checkout asks it for every address.
+  const blacklist = installBlacklistCollection();
+  // The reports to the instance, none yet.
+  const reports = installReportCollection();
   sinon.stub(MediaManager, "getMedia").resolves({
     id: "M1",
     tenantId: TENANT,
@@ -936,7 +993,12 @@ async function installHarness({
 
   const pdf = (name) => ({ name, buffer: Buffer.from(`%PDF-${name}`) });
   /** The number draw: `RE-1`, `RG-2`, `ST-1`, ... per type. */
-  const PREFIX = { receipt: "RE", invoice: "RG", cancellation: "ST" };
+  const PREFIX = {
+    receipt: "RE",
+    invoice: "RG",
+    cancellation: "ST",
+    withdrawal: "WB",
+  };
   sinon
     .stub(IdGenerator, "next")
     .callsFake(
@@ -961,6 +1023,15 @@ async function installHarness({
     };
   sinon.stub(ReceiptService, "render").callsFake(renderer("Receipt"));
   sinon.stub(InvoiceService, "render").callsFake(renderer("Invoice"));
+  sinon.stub(WithdrawalService, "render").callsFake(async (input) => {
+    const rendered = await renderer("Withdrawal")(input);
+    const withdrawnAt = input.options?.refundCalculation?.cancelledAt;
+    return {
+      ...rendered,
+      attachmentFields:
+        withdrawnAt !== undefined ? { timeCreated: withdrawnAt } : {},
+    };
+  });
   sinon.stub(CancellationService, "render").callsFake(async (input) => {
     const rendered = await renderer("Cancellation")(input);
     const { options = {} } = input;
@@ -1072,6 +1143,10 @@ async function installHarness({
      * may change it (`h.instance.applications`, `h.instance.portalUrl`).
      */
     instance: storedInstance,
+    /** The entries of the blacklist; a test pushes what it needs. */
+    blacklist,
+    /** The reports to the instance, as stored. */
+    reports,
     bookables: catalogue,
     as,
     manualBooking,
