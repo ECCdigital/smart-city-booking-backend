@@ -2,7 +2,6 @@ const {
   BookableManager,
 } = require("../../../commons/data-managers/bookable-manager");
 const BookingManager = require("../../../commons/data-managers/booking-manager");
-const { Bookable } = require("../../../commons/entities/bookable/bookable");
 const {
   Booking,
   BOOKING_HOOK_TYPES,
@@ -1008,7 +1007,7 @@ class BookingController {
       params: { tenant: tenantId, id: eventId },
     } = request;
     try {
-      const bookings = await BookingService.getEventBookings(
+      const bookings = await BookingService.getEventBookingsWithPublicTickets(
         tenantId,
         eventId,
         scopeOf(request),
@@ -1021,21 +1020,6 @@ class BookingController {
         bookings,
         customerUploadScopeOf(request),
       );
-
-      // The ticket as booked is stored whole; the route answers it as the
-      // public bookable, so no person, discount or provider configuration
-      // of another member's ticket leaves (ECCdigital/tickets#1308).
-      bookings.forEach((booking) => {
-        if (!Array.isArray(booking.bookableItems)) return;
-        booking.bookableItems = booking.bookableItems.map((item) =>
-          item._bookableUsed
-            ? {
-                ...item,
-                _bookableUsed: new Bookable(item._bookableUsed).exportPublic(),
-              }
-            : item,
-        );
-      });
 
       response.status(200).send(bookings);
     } catch (err) {

@@ -137,7 +137,6 @@ class EventController {
       );
 
       logger.info(`${tenant} -- created event ${created.id}`);
-      // The created event, so the client knows its id.
       response.status(201).send(created);
     } catch (err) {
       if (err instanceof BaseError) {
