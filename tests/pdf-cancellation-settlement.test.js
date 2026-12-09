@@ -370,6 +370,14 @@ describe("cancellation receipt template variables", () => {
       assert.match(html, /Verbleibende Erstattung \(brutto\)/);
     });
 
+    it("keeps the coupon row out of the reach of a template's coupon styles", async () => {
+      const html = await table(cancellation, "detailed");
+
+      // Older templates right-align `.booked-items .coupon td:last-child`.
+      assert.match(html, /<tr class="position position-coupon">/);
+      assert.doesNotMatch(html, /class="(?:[^"]* )?coupon(?: [^"]*)?"/);
+    });
+
     it("lists the positions of a withdrawal receipt too", async () => {
       const html = await table(withdrawal, "detailed");
 

@@ -79,7 +79,7 @@
       <td class="bi-title sub" colspan="2">{{title}} ({{amount}}x {{price}}{{#if priceBasis}} {{priceBasis}}{{/if}})</td>
     </tr>
     {{/each}} {{#if ../originalCoupon}}
-    <tr class="position coupon">
+    <tr class="position position-coupon">
       <td class="bi-title sub" colspan="2">{{../originalCoupon.description}}: {{../originalCoupon.discountLabel}}</td>
     </tr>
     {{/if}} {{/if}}
@@ -128,7 +128,7 @@
       <td class="bi-title sub" colspan="4">{{title}} ({{amount}}x {{price}}{{#if priceBasis}} {{priceBasis}}{{/if}})</td>
     </tr>
     {{/each}} {{#if ../originalCoupon}}
-    <tr class="position coupon">
+    <tr class="position position-coupon">
       <td class="bi-title sub" colspan="4">{{../originalCoupon.description}}: {{../originalCoupon.discountLabel}}</td>
     </tr>
     {{/if}} {{/if}}
