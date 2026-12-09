@@ -49,7 +49,7 @@ const SECOND_DECISIONS = {};
  */
 const REACH_BRANCHES = {
   platform: {
-    "api/controllers/booking-controller.js": { reach: 4 }, // stays: ?public=true, refund preview
+    "api/controllers/booking-controller.js": { reach: 3 }, // stays: ?public=true, refund preview
     // stays: the customer uploads of the own bookings
     // (`readCustomerUploads`), and the reviewer's
     // name for the reach `any` alone

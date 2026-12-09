@@ -993,34 +993,70 @@ class BookingController {
     }
   }
 
+  /**
+   * GET /api/:tenant/events/:id/bookings
+   *
+   * The bookings of an event, for whoever may change it (`event.bookings`),
+   * as its attendee list (`GET /csv/:tenant/events/:id/bookings`): the reach
+   * applies to the event - under `own` only the events the caller owns, one
+   * out of reach is a 404 - and its bookings the domain reads whole (ADR
+   * 0002), whoever they are assigned to.
+   */
   static async getEventBookings(request, response) {
+    const {
+      params: { tenant: tenantId, id: eventId },
+    } = request;
     try {
-      const tenantId = request.params.tenant;
-      const eventId = request.params.id;
-
-      // The public sees no bookings of an event; the rest is the reach's
-      // (glossary "Reichweite").
-      const allowedBookings =
-        request.reach === "public"
-          ? []
-          : await BookingManager.getEventBookings(
-              tenantId,
-              eventId,
-              scopeOf(request),
-            );
+      const bookings = await BookingService.getEventBookingsWithPublicTickets(
+        tenantId,
+        eventId,
+        scopeOf(request),
+      );
 
       // The references of customer uploads never leave; the route reads no
       // state of them.
       await withCustomerUploadState(
-        allowedBookings,
-        allowedBookings,
+        bookings,
+        bookings,
         customerUploadScopeOf(request),
       );
 
-      response.status(200).send(allowedBookings);
+      response.status(200).send(bookings);
     } catch (err) {
+      if (err instanceof BaseError) {
+        return ApiResponse.fail(response, err);
+      }
       failRequestWith(response, err);
       response.status(500).send("Could not get event bookings");
+    }
+  }
+
+  /**
+   * GET /api/:tenant/events/:id/tickets
+   *
+   * The tickets of an event, at the levels of its bookings (`event.tickets`,
+   * ECCdigital/tickets#1312): the reach applies to the event, its tickets
+   * the domain reads whole - a ticket another user owns too. Each in its
+   * public form plus its owner, so the admin interface can tell which
+   * ticket the caller may change.
+   */
+  static async getEventTickets(request, response) {
+    const {
+      params: { tenant: tenantId, id: eventId },
+    } = request;
+    try {
+      const tickets = await BookingService.getEventTickets(
+        tenantId,
+        eventId,
+        scopeOf(request),
+      );
+      response.status(200).send(tickets);
+    } catch (err) {
+      if (err instanceof BaseError) {
+        return ApiResponse.fail(response, err);
+      }
+      failRequestWith(response, err);
+      response.status(500).send("Could not get event tickets");
     }
   }
 

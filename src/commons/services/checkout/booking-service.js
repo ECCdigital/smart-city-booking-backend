@@ -9,10 +9,12 @@
  */
 
 const createComponentLogger = require("../../../middleware/logger");
+const { BookableManager } = require("../../data-managers/bookable-manager");
 const BookingManager = require("../../data-managers/booking-manager");
 const EventManager = require("../../data-managers/event-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
+const { Bookable } = require("../../entities/bookable/bookable");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const {
   BookingConsistencyService,
@@ -37,6 +39,13 @@ const {
   UnauthorizedError,
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
+
+/**
+ * A ticket as the public bookable: no permitted persons or roles, no
+ * discounts, no configuration of the providers, no owner. Takes the entity
+ * or the copy a booking stores (`_bookableUsed`).
+ */
+const publicTicket = (ticket) => new Bookable(ticket).exportPublic();
 
 const logger = createComponentLogger("booking-service");
 const { logIntervention } = require("../booking-lifecycle/booking-log");
@@ -378,6 +387,36 @@ class BookingService {
     return await BookingManager.getEventBookings(tenantId, eventId, DOMAIN);
   }
 
+  /**
+   * The bookings of an event as `GET /api/:tenant/events/:id/bookings`
+   * answers them (ECCdigital/tickets#1308): as `getEventBookings`, but the
+   * ticket of each item (`_bookableUsed`, stored whole) as the public
+   * bookable, so no person, discount or provider configuration of another
+   * member's ticket leaves. The attendee list keeps the stored copy.
+   *
+   * @param {string} tenantId
+   * @param {string} eventId
+   * @param {{reach: string, userId?: string|null}} scope
+   * @returns {Promise<Booking[]>}
+   * @throws {NotFoundError} `event_not_found` for an event out of reach
+   */
+  static async getEventBookingsWithPublicTickets(tenantId, eventId, scope) {
+    const bookings = await BookingService.getEventBookings(
+      tenantId,
+      eventId,
+      scope,
+    );
+    bookings.forEach((booking) => {
+      if (!Array.isArray(booking.bookableItems)) return;
+      booking.bookableItems = booking.bookableItems.map((item) =>
+        item._bookableUsed
+          ? { ...item, _bookableUsed: publicTicket(item._bookableUsed) }
+          : item,
+      );
+    });
+    return bookings;
+  }
+
   /** The event within the reach, or the 404 that names no reason. */
   static async _eventWithinReach(tenantId, eventId, scope) {
     const event = await EventManager.getEvent(eventId, tenantId, scope);
@@ -385,6 +424,35 @@ class BookingService {
       throw new NotFoundError("event_not_found", { eventId });
     }
     return event;
+  }
+
+  /**
+   * The tickets of an event within the reach of the route (`event.tickets`,
+   * ECCdigital/tickets#1312): the event has to be within reach, its tickets
+   * are then the domain's to read - a ticket another user owns too. Only
+   * bookables of the type `ticket`, each in its public form plus its owner;
+   * the permitted persons, the discounts and the providers' configuration
+   * stay behind.
+   *
+   * @param {string} tenantId
+   * @param {string} eventId
+   * @param {{reach: string, userId?: string|null}} scope
+   * @returns {Promise<Object[]>}
+   * @throws {NotFoundError} `event_not_found` for an event out of reach
+   */
+  static async getEventTickets(tenantId, eventId, scope) {
+    await BookingService._eventWithinReach(tenantId, eventId, scope);
+    const bookables = await BookableManager.getEventBookables(
+      tenantId,
+      eventId,
+      DOMAIN,
+    );
+    return bookables
+      .filter((bookable) => bookable.type === "ticket")
+      .map((ticket) => ({
+        ...publicTicket(ticket),
+        ownerUserId: ticket.ownerUserId,
+      }));
   }
 
   /**

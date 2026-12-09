@@ -104,6 +104,18 @@ const TABLE = {
       own: "manageBookables.readOwn",
       any: "manageBookables.readAny",
     },
+    // The bookings of the event, whole, for whoever may change it - the
+    // levels of its attendee list (`exporter.export`).
+    bookings: {
+      own: "manageBookables.updateOwn",
+      any: "manageBookables.updateAny",
+    },
+    // The tickets of the event, whole, at the same levels: whoever sees
+    // its attendee list sees the tickets they booked (tickets#1312).
+    tickets: {
+      own: "manageBookables.updateOwn",
+      any: "manageBookables.updateAny",
+    },
     meta: { public: true, any: "manageBookables.readAny" },
     reviewSubmit: { own: "tenantOwner", any: "instanceOwner" },
     reviewDecide: { any: "instanceOwner" },
