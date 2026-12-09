@@ -91,9 +91,6 @@ const unsetOf = (unsetFields) =>
     : { $unset: Object.fromEntries(unsetFields.map((field) => [field, ""])) };
 
 /**
- * Data Manager for Booking objects.
- */
-/**
  * The filter of `storeBookingIfStatus` with `expectHook`: the hook of the
  * type by its id, or none of the type where the id is `null`; nothing
  * without a condition.
@@ -105,6 +102,9 @@ function hookConditionOf(expectHook) {
     : { hooks: { $elemMatch: { type: expectHook.type, id: expectHook.id } } };
 }
 
+/**
+ * Data Manager for Booking objects.
+ */
 class BookingManager {
   /**
    * The public's view of a tenant's bookings (ADR 0003): the bookings of

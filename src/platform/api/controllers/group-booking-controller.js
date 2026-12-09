@@ -505,10 +505,9 @@ class GroupBookingController {
         return GroupBookingController._notFound(res, groupBookingId);
       }
 
-      const errors = BookingService.reprintErrors(
-        "receipt",
-        groupBooking.bookings,
-      );
+      // A withdrawn date no longer counts for its series (ticket 1559).
+      const members = countingMembersOf(groupBooking.bookings);
+      const errors = BookingService.reprintErrors("receipt", members);
       if (errors.length > 0) {
         return res.status(200).json({ success: false, data: null, errors });
       }
@@ -518,7 +517,7 @@ class GroupBookingController {
       await issueByAdministration(
         {
           tenantId,
-          bookingIds: groupBooking.bookingIds,
+          bookingIds: members.map((booking) => booking.id),
           type: "receipt",
           groupBookingId,
         },
@@ -566,10 +565,10 @@ class GroupBookingController {
         });
       }
 
-      const errors = BookingService.reprintErrors(
-        "invoice",
-        groupBooking.bookings,
-      );
+      // A withdrawn date no longer counts for its series (ticket 1559).
+      const members = countingMembersOf(groupBooking.bookings);
+      const bookingIds = members.map((booking) => booking.id);
+      const errors = BookingService.reprintErrors("invoice", members);
       if (errors.length > 0) {
         return res.status(200).json({ success: false, data: null, errors });
       }
@@ -577,7 +576,7 @@ class GroupBookingController {
       const { file } = await issueByAdministration(
         {
           tenantId,
-          bookingIds: groupBooking.bookingIds,
+          bookingIds,
           type: "invoice",
           groupBookingId,
         },
@@ -590,7 +589,7 @@ class GroupBookingController {
         try {
           await mailService.notify("INVOICE", {
             tenantId,
-            bookingIds: groupBooking.bookingIds,
+            bookingIds,
             groupBookingId,
             attachments: [file],
           });

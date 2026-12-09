@@ -34,7 +34,7 @@ describe("a series with a withdrawn date", function () {
   const api = () => h.api();
 
   /** A series of two dates awaiting payment, A and B, effects forgotten. */
-  async function seriesAwaitingPayment() {
+  async function seriesAwaitingPayment(paymentProvider = "giroCockpit") {
     const res = await api()
       .post(`/api/v2/${TENANT}/checkout/group`)
       .set(h.as(CUSTOMER))
@@ -46,7 +46,7 @@ describe("a series with a withdrawn date", function () {
         ],
         name: "Erika Muster",
         mail: CUSTOMER,
-        paymentProvider: "giroCockpit",
+        paymentProvider,
       });
     expect(res.status).to.equal(200);
     const groupId = res.body.data.groupBooking.id;
@@ -150,5 +150,41 @@ describe("a series with a withdrawn date", function () {
 
     expect(res.status).to.equal(200);
     expect(h.takeEffects()).to.include("documents.aggregatedCancellation B2");
+  });
+
+  it("reprints the receipt of the other dates without the withdrawn A", async function () {
+    const { groupId, a } = await seriesAwaitingPayment();
+    await withdraw(a);
+    await api()
+      .post(`/api/${TENANT}/group-bookings/${groupId}/pay`)
+      .set(h.as(ADMIN));
+    h.clearEffects();
+
+    const res = await api()
+      .post(`/api/${TENANT}/group-bookings/${groupId}/receipt`)
+      .set(h.as(ADMIN));
+
+    expect(res.status).to.equal(200);
+    expect(res.body.success).to.equal(true);
+    expect(h.takeEffects()).to.deep.equal([
+      "documents.aggregatedReceipt B2",
+      "store.attach B2 receipt",
+    ]);
+  });
+
+  it("issues the invoice of the other dates without the withdrawn A", async function () {
+    const { groupId, a } = await seriesAwaitingPayment("invoice");
+    await withdraw(a);
+
+    const res = await api()
+      .post(`/api/${TENANT}/group-bookings/${groupId}/invoice?sendEmail=false`)
+      .set(h.as(ADMIN));
+
+    expect(res.status).to.equal(200);
+    expect(res.body.success).to.equal(true);
+    expect(h.takeEffects()).to.deep.equal([
+      "documents.aggregatedInvoice B2",
+      "store.attach B2 invoice",
+    ]);
   });
 });

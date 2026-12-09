@@ -27,8 +27,7 @@ const LEGAL_DOCUMENT_TYPES = Object.values(LEGAL_DOCUMENT_TYPE);
  * two `other` documents may not share a title.
  *
  * A present `reference` is checked with the same rule the media reference
- * schema enforces (§2.1), an external one besides for an address that can
- * be followed (`isAddressableUrl`). The schema hook only guards the Mongoose path, and
+ * schema enforces (§2.1). The schema hook only guards the Mongoose path, and
  * `SchemaUtils.validate` does not descend into subdocuments — without this the
  * entity would accept a reference the model rejects.
  *
@@ -64,13 +63,6 @@ function getLegalDocumentsError(documents) {
       return "reference must carry exactly one of mediaId (source: media) or url (source: external)";
     }
 
-    if (
-      legalDocument.reference?.source === MEDIA_REFERENCE_SOURCE.EXTERNAL &&
-      !isAddressableUrl(legalDocument.reference.url)
-    ) {
-      return "reference url must start with http://, https:// or /";
-    }
-
     if (legalDocument.type === LEGAL_DOCUMENT_TYPE.OTHER) {
       if (
         typeof legalDocument.title !== "string" ||
@@ -100,8 +92,30 @@ function getLegalDocumentsError(documents) {
   return null;
 }
 
+/**
+ * The address of an external legal document a save brings (ticket 1559):
+ * one without a scheme (`stadt.de/widerruf.pdf`) would read as relative
+ * to whatever page links it (`isAddressableUrl`). Checked on what a
+ * request brings only - an address stored before makes no stored tenant
+ * invalid, the public export leaves it out.
+ *
+ * @param {Array} documents - The legal documents of the request.
+ * @returns {string|null} The violation, or null.
+ */
+function getLegalDocumentAddressError(documents) {
+  const unaddressable = (Array.isArray(documents) ? documents : []).some(
+    (legalDocument) =>
+      legalDocument?.reference?.source === MEDIA_REFERENCE_SOURCE.EXTERNAL &&
+      !isAddressableUrl(legalDocument.reference.url),
+  );
+  return unaddressable
+    ? "reference url must start with http://, https:// or /"
+    : null;
+}
+
 module.exports = {
   LEGAL_DOCUMENT_TYPE,
   LEGAL_DOCUMENT_TYPES,
+  getLegalDocumentAddressError,
   getLegalDocumentsError,
 };

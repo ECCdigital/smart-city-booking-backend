@@ -34,6 +34,7 @@ const {
   getRefundPercentageWithoutTimeSpanError,
 } = require("../../../commons/utilities/cancellation-refund-tiers");
 const {
+  getLegalDocumentAddressError,
   getLegalDocumentsError,
 } = require("../../../commons/utilities/legal-documents");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
@@ -161,7 +162,10 @@ function validateLegalDocumentsField(body) {
   if (!Object.prototype.hasOwnProperty.call(body, "legalDocuments")) {
     return null;
   }
-  return getLegalDocumentsError(body.legalDocuments);
+  return (
+    getLegalDocumentsError(body.legalDocuments) ||
+    getLegalDocumentAddressError(body.legalDocuments)
+  );
 }
 
 const logger = createComponentLogger("tenant-controller");
