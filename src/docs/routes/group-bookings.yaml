@@ -154,14 +154,35 @@
       refund, way and account; otherwise accept them one by one at
       `POST /api/{tenant}/bookings/{bookingId}/accept-withdrawal`. Needs the
       right to cancel a group booking.
+
+      The body names the requests the staff saw (ECCdigital/tickets#1559);
+      each date is written only while it still carries its request.
     security:
       - bearerAuth: []
     parameters:
       - $ref: "#/components/parameters/GroupBookingTenantParam"
       - $ref: "#/components/parameters/GroupBookingIdParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - withdrawalRequestIds
+            properties:
+              withdrawalRequestIds:
+                type: array
+                items:
+                  type: string
+                description: >-
+                  The hook ids of the open withdrawal requests the staff saw,
+                  one per date
     responses:
       "200":
         description: Requests accepted
+      "400":
+        description: "`withdrawal_request_ids_required` - the body names no `withdrawalRequestIds`"
       "401":
         description: Not authenticated
       "403":
@@ -176,7 +197,9 @@
         description: >-
           `invalid_transition` - the dates with a request are not in one
           state; or `withdrawal_requests_differ` - they ask for different
-          refunds (params carry `groupBookingId` and `bookingIds`)
+          refunds (params carry `groupBookingId` and `bookingIds`); or
+          `withdrawal_request_changed` - the requests open now are not the
+          ones named, nothing written
       "500":
         description: The plain text `Could not accept the withdrawal requests`
 

@@ -278,7 +278,7 @@ Der Lebenszyklus-Übergang, der den Inhalt einer Buchung ändert — Zeiten, Pos
 _Avoid_: Update (als Übergangsname), Bearbeiten, Flag-Kombination speichern
 
 **Gruppenzustand**:
-Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
+Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein widerrufener Termin zählt nicht mehr mit: Zahlung, Storno und Sammelbetrag der Serie umfassen nur die übrigen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
 _Avoid_: Gruppenstatus (als gespeicherter Wert — den gibt es nicht), allCommitted/allPaid (das sind Ableitungen über die Flags), Sammelstatus
 
 **Fehlerpolitik (eines Effekts)**:

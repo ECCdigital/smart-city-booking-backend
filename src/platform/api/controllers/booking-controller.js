@@ -645,7 +645,11 @@ class BookingController {
   /**
    * The acceptance of a private customer's withdrawal:
    * the lifecycle transition `acceptWithdrawal` by the administration, for
-   * good. Answer and errors as `reinstate`.
+   * good. Body: `{ withdrawalRequestId }`, the id of the request the staff
+   * saw, `null` for a withdrawal by mail; 400
+   * `withdrawal_request_id_required` without it, 409
+   * `withdrawal_request_changed` where another request is open now.
+   * Answer and errors otherwise as `reinstate`.
    */
   static async acceptWithdrawal(request, response) {
     try {
@@ -655,6 +659,7 @@ class BookingController {
       await bookingLifecycle.acceptWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
         actorId: user?.id,
+        withdrawalRequestId: request.body?.withdrawalRequestId,
         cancelledByUserId: user?.id || null,
       });
       return response.status(200).send({

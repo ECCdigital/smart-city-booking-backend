@@ -2,8 +2,11 @@ const tenantSchemaDefinition = require("../../schemas/tenantSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
 const { exportTenantMedia } = require("../../services/media/tenant-media");
 const {
+  MEDIA_REFERENCE_SOURCE,
   absoluteMediaReferenceUrl,
+  toMediaReference,
 } = require("../../services/media/media-reference");
+const { isAddressableUrl } = require("../../schemas/mediaSchema");
 const { LEGAL_DOCUMENT_TYPE } = require("../../utilities/legal-documents");
 /**
  * Represents a tenant in the system.
@@ -60,7 +63,9 @@ class Tenant {
    * legal document the public export carries: the storefront checkout links
    * it for every customer, signed in or not. Absolute, since the link leaves
    * the platform. Only the address goes out, nothing else of
-   * `legalDocuments`.
+   * `legalDocuments`. An external address stored without a scheme
+   * (`stadt.de/widerruf.pdf`, from before the save refused it) stays home:
+   * the storefront would read it relative to its own page.
    *
    * @returns {string|null} The address, or null without such a document.
    */
@@ -69,7 +74,14 @@ class Tenant {
       (legalDocument) =>
         legalDocument?.type === LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL,
     );
-    return absoluteMediaReferenceUrl(document?.reference, this.id);
+    const reference = toMediaReference(document?.reference);
+    if (
+      reference?.source === MEDIA_REFERENCE_SOURCE.EXTERNAL &&
+      !isAddressableUrl(reference.url)
+    ) {
+      return null;
+    }
+    return absoluteMediaReferenceUrl(reference, this.id);
   }
 
   /**

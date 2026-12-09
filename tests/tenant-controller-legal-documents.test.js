@@ -119,6 +119,24 @@ describe("TenantController legal documents", function () {
       expect(storeStub.called).to.be.false;
     });
 
+    it("answers 400 for an external address without a scheme the request brings", async function () {
+      const storeStub = sandbox.stub(TenantManager, "storeTenant");
+      sandbox.stub(MediaReferenceGuard, "assertTenantStorable").resolves();
+
+      req.body.legalDocuments = [
+        {
+          type: "rightOfWithdrawal",
+          title: "",
+          reference: { source: "external", url: "stadt.de/widerruf.pdf" },
+        },
+      ];
+
+      await TenantController.updateTenant(req, res);
+
+      expect(res.status.calledWith(400)).to.be.true;
+      expect(storeStub.called).to.be.false;
+    });
+
     it("checks every referenced medium in the scope of the stored tenant", async function () {
       sandbox.stub(TenantManager, "storeTenant").callsFake(async (t) => t);
       const guardStub = sandbox

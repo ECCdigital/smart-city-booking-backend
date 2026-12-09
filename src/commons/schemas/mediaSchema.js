@@ -66,6 +66,20 @@ function validateMediaReference(reference) {
   return false;
 }
 
+/**
+ * Whether an external address can be followed from anywhere it is shown
+ * (ticket 1559): absolute over http(s), scheme-relative (`//host/…`) or a
+ * path on the backend's host (`/…`). One without a scheme
+ * (`stadt.de/widerruf.pdf`) would read as relative to whatever page links
+ * it.
+ *
+ * @param {*} url The address
+ * @returns {boolean}
+ */
+function isAddressableUrl(url) {
+  return typeof url === "string" && /^(https?:\/\/|\/)/i.test(url);
+}
+
 const mediaReferenceSchema = new Schema(mediaReferenceSchemaDefinition, {
   _id: false,
 });
@@ -170,6 +184,7 @@ module.exports = {
   mediaVariantSchema,
   storageLocationSchema,
   validateMediaReference,
+  isAddressableUrl,
   MEDIA_KIND,
   MEDIA_VISIBILITY,
   MEDIA_REFERENCE_SOURCE,

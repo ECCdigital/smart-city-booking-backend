@@ -117,6 +117,13 @@ function requestHookOf(row) {
   return row.hooks.find((hook) => hook.type === "WITHDRAWAL_REQUEST");
 }
 
+/** The ids of the requests open at the stored rows, as the staff see them. */
+function openRequestIds(adapters) {
+  return [...adapters.store.rows.values()]
+    .map((row) => openWithdrawalRequestOf(row)?.id)
+    .filter(Boolean);
+}
+
 describe("withdrawal request", function () {
   let secret;
   let storeFrontUrl;
@@ -193,6 +200,44 @@ describe("withdrawal request", function () {
       );
       expect(codeOf(bank({ bic: "COBA" }))).to.equal("bic_invalid");
       expect(codeOf(bank({}, { consent: false }))).to.equal("consent_required");
+    });
+  });
+
+  describe("checkWithdrawalRequest: fields that are no text", function () {
+    const codeOf = (details) => {
+      try {
+        checkWithdrawalRequest(
+          {
+            ...BANK_REQUEST,
+            bankDetails: { ...BANK_REQUEST.bankDetails, ...details },
+          },
+          { paid: true },
+        );
+      } catch (err) {
+        expect(err).to.be.instanceOf(BadRequestError);
+        return err.code;
+      }
+      return null;
+    };
+
+    it("refuses an account holder that is an object, with or without toString", function () {
+      expect(codeOf({ accountHolder: {} })).to.equal("account_holder_required");
+      expect(codeOf({ accountHolder: Object.create(null) })).to.equal(
+        "account_holder_required",
+      );
+      expect(codeOf({ accountHolder: ["Erika"] })).to.equal(
+        "account_holder_required",
+      );
+      expect(codeOf({ accountHolder: 42 })).to.equal("account_holder_required");
+    });
+
+    it("refuses an IBAN or a BIC that is no text", function () {
+      expect(codeOf({ iban: Object.create(null) })).to.equal("iban_invalid");
+      expect(codeOf({ iban: ["DE89370400440532013000"] })).to.equal(
+        "iban_invalid",
+      );
+      expect(codeOf({ bic: Object.create(null) })).to.equal("bic_invalid");
+      expect(codeOf({ bic: ["COBADEFFXXX"] })).to.equal("bic_invalid");
     });
   });
 
@@ -558,6 +603,7 @@ describe("withdrawal request", function () {
       const { adapters, single } = await requested();
       await single.acceptWithdrawal(TENANT, "B-1", {
         trigger: TRIGGER.ADMIN,
+        withdrawalRequestId: requestHookOf(adapters.store.rows.get("B-1")).id,
         cancelledByUserId: "admin-1",
       });
       const row = adapters.store.rows.get("B-1");
@@ -578,6 +624,59 @@ describe("withdrawal request", function () {
       expect(mails(adapters).map((m) => m.type)).to.deep.equal([
         "BOOKING_WITHDRAWAL",
       ]);
+    });
+
+    it("accepts only the request the staff saw: another one meanwhile is 409, nothing written", async function () {
+      const { adapters, single } = await requested();
+      const seen = requestHookOf(adapters.store.rows.get("B-1")).id;
+      // R1 rejected meanwhile, the customer sends R2.
+      await single.rejectWithdrawal(TENANT, "B-1", {
+        trigger: TRIGGER.ADMIN,
+        reason: "Nicht zulässig",
+      });
+      await single.requestWithdrawal(TENANT, "B-1", {
+        trigger: TRIGGER.CUSTOMER,
+        refundMethod: "ORIGINAL_PAYMENT",
+      });
+      const writes = adapters.store.writes.length;
+
+      const err = await failing(
+        single.acceptWithdrawal(TENANT, "B-1", {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestId: seen,
+        }),
+      );
+
+      expect(err).to.be.instanceOf(ConflictError);
+      expect(err.code).to.equal("withdrawal_request_changed");
+      expect(adapters.store.writes).to.have.length(writes);
+      expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
+    });
+
+    it("an acceptance by mail, seen without a request, is 409 where one came in meanwhile", async function () {
+      const { adapters, single } = await requested();
+
+      const err = await failing(
+        single.acceptWithdrawal(TENANT, "B-1", {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestId: null,
+        }),
+      );
+
+      expect(err.code).to.equal("withdrawal_request_changed");
+      expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
+    });
+
+    it("asks which request the staff saw: 400 without it", async function () {
+      const { adapters, single } = await requested();
+
+      const err = await failing(
+        single.acceptWithdrawal(TENANT, "B-1", { trigger: TRIGGER.ADMIN }),
+      );
+
+      expect(err).to.be.instanceOf(BadRequestError);
+      expect(err.code).to.equal("withdrawal_request_id_required");
+      expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
     });
 
     it("cancelling ends the open request with its bank details", async function () {
@@ -685,6 +784,7 @@ describe("withdrawal request", function () {
 
       await group.acceptWithdrawal(TENANT, GROUP, {
         trigger: TRIGGER.ADMIN,
+        withdrawalRequestIds: openRequestIds(adapters),
         cancelledByUserId: "admin-1",
       });
 
@@ -719,7 +819,10 @@ describe("withdrawal request", function () {
         trigger: TRIGGER.CUSTOMER,
         ...BANK_REQUEST,
       });
-      await group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN });
+      await group.acceptWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.ADMIN,
+        withdrawalRequestIds: openRequestIds(adapters),
+      });
       const [{ args }] = adapters.documents.calls.filter(
         (call) => call.op === "issue",
       );
@@ -743,7 +846,10 @@ describe("withdrawal request", function () {
         },
       });
       const err = await failing(
-        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+        group.acceptWithdrawal(TENANT, GROUP, {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestIds: openRequestIds(adapters),
+        }),
       );
       expect(err).to.be.instanceOf(ConflictError);
       expect(err.code).to.equal("withdrawal_requests_differ");
@@ -752,7 +858,10 @@ describe("withdrawal request", function () {
       }
 
       // One by one, each date keeps its own account.
-      await single.acceptWithdrawal(TENANT, "B-2", { trigger: TRIGGER.ADMIN });
+      await single.acceptWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.ADMIN,
+        withdrawalRequestId: requestHookOf(adapters.store.rows.get("B-2")).id,
+      });
       const [{ args }] = adapters.documents.calls.filter(
         (call) => call.op === "issue",
       );
@@ -779,7 +888,10 @@ describe("withdrawal request", function () {
         ...BANK_REQUEST,
       });
       const err = await failing(
-        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+        group.acceptWithdrawal(TENANT, GROUP, {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestIds: openRequestIds(adapters),
+        }),
       );
       expect(err).to.be.instanceOf(ConflictError);
       expect(err.code).to.equal("withdrawal_requests_differ");
@@ -799,16 +911,69 @@ describe("withdrawal request", function () {
           iban: IBAN.replace(/\s/g, ""),
         },
       });
-      await group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN });
+      await group.acceptWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.ADMIN,
+        withdrawalRequestIds: openRequestIds(adapters),
+      });
       for (const id of ["B-1", "B-2"]) {
         expect(adapters.store.rows.get(id).status).to.equal("withdrawn");
       }
     });
 
+    it("accepts only the requests the staff saw: a request rejected and sent again meanwhile is 409, nothing written", async function () {
+      const { adapters, single, group } = lifecycleOver(members(), [groupRow]);
+      await group.requestWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+      const seen = ["B-1", "B-2"].map(
+        (id) => requestHookOf(adapters.store.rows.get(id)).id,
+      );
+      await single.rejectWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.ADMIN,
+        reason: "Nicht zulässig",
+      });
+      await single.requestWithdrawal(TENANT, "B-2", {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+
+      const err = await failing(
+        group.acceptWithdrawal(TENANT, GROUP, {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestIds: seen,
+        }),
+      );
+
+      expect(err).to.be.instanceOf(ConflictError);
+      expect(err.code).to.equal("withdrawal_request_changed");
+      for (const id of ["B-1", "B-2"]) {
+        expect(adapters.store.rows.get(id).status).to.equal("confirmed");
+      }
+    });
+
+    it("asks which requests the staff saw: 400 without them", async function () {
+      const { group } = lifecycleOver(members(), [groupRow]);
+      await group.requestWithdrawal(TENANT, GROUP, {
+        trigger: TRIGGER.CUSTOMER,
+        ...BANK_REQUEST,
+      });
+
+      const err = await failing(
+        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+      );
+
+      expect(err).to.be.instanceOf(BadRequestError);
+      expect(err.code).to.equal("withdrawal_request_ids_required");
+    });
+
     it("refuses an acceptance without an open request", async function () {
       const { group } = lifecycleOver(members(), [groupRow]);
       const err = await failing(
-        group.acceptWithdrawal(TENANT, GROUP, { trigger: TRIGGER.ADMIN }),
+        group.acceptWithdrawal(TENANT, GROUP, {
+          trigger: TRIGGER.ADMIN,
+          withdrawalRequestIds: [],
+        }),
       );
       expect(err).to.be.instanceOf(NotFoundError);
       expect(err.code).to.equal("withdrawal_request_not_found");

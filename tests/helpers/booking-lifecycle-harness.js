@@ -616,6 +616,18 @@ async function installHarness({
       if (!previous || previous.status !== expectStatus) {
         return null;
       }
+      // The hook the stored booking must carry (`expectHook`).
+      const expected = options.expectHook;
+      if (expected) {
+        const hooks = (previous.hooks || []).filter(
+          (hook) => hook.type === expected.type,
+        );
+        const fits =
+          expected.id === null
+            ? hooks.length === 0
+            : hooks.some((hook) => hook.id === expected.id);
+        if (!fits) return null;
+      }
       if (shouldFail("store.save", label(entity.id))) {
         record("store.save", label(entity.id));
       }
@@ -778,6 +790,20 @@ async function installHarness({
       if (!groupWithinReach(doc, scope)) return null;
       return populate ? populated(doc) : new GroupBooking(clone(doc));
     });
+  sinon
+    .stub(GroupBookingManager, "getGroupBookingsByBookingIds")
+    .callsFake(async (tenantId, bookingIds, populate = false, scope) =>
+      [...groups.values()]
+        .filter(
+          (group) =>
+            ofTenant(group, tenantId) &&
+            group.bookingIds.some((id) => bookingIds.includes(id)) &&
+            groupWithinReach(group, scope),
+        )
+        .map((doc) =>
+          populate ? populated(doc) : new GroupBooking(clone(doc)),
+        ),
+    );
   sinon
     .stub(GroupBookingManager, "storeGroupBooking")
     .callsFake(async (groupBooking) => {
