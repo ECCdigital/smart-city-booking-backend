@@ -779,6 +779,20 @@ async function installHarness({
       return populate ? populated(doc) : new GroupBooking(clone(doc));
     });
   sinon
+    .stub(GroupBookingManager, "getGroupBookingsByBookingIds")
+    .callsFake(async (tenantId, bookingIds, populate = false, scope) =>
+      [...groups.values()]
+        .filter(
+          (group) =>
+            ofTenant(group, tenantId) &&
+            group.bookingIds.some((id) => bookingIds.includes(id)) &&
+            groupWithinReach(group, scope),
+        )
+        .map((doc) =>
+          populate ? populated(doc) : new GroupBooking(clone(doc)),
+        ),
+    );
+  sinon
     .stub(GroupBookingManager, "storeGroupBooking")
     .callsFake(async (groupBooking) => {
       const entity =

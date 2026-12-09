@@ -24,6 +24,7 @@ const {
   STATUS,
   TRANSITION,
   nextState,
+  countingMembersOf,
   groupStateOf,
 } = require("./booking-state");
 const {
@@ -218,15 +219,14 @@ function createGroupBookingLifecycle(adapters) {
 
   /**
    * The group and its members in the group's order, the members in one
-   * shared state.
+   * shared state. A withdrawn member does not count (`countingMembersOf`):
+   * the group is narrowed to the others, which the transition works on.
    */
   async function load(run) {
-    const { group, bookings } = await loadMembers(
-      run.tenantId,
-      run.groupBookingId,
-    );
+    const loaded = await loadMembers(run.tenantId, run.groupBookingId);
+    const bookings = countingMembersOf(loaded.bookings);
     const from = sharedStatusOf(run, bookings);
-    return { group, bookings, from };
+    return { group: narrowed(loaded.group, bookings), bookings, from };
   }
 
   /** The group and its members in the group's order, in whatever state. */
@@ -1039,7 +1039,8 @@ function createGroupBookingLifecycle(adapters) {
   /**
    * „Geänderten Link versenden“ for a series: the aggregated payment link
    * of a group whose members all await payment goes to the booker again,
-   * for the total the members have now, as the group's approval sends it.
+   * for the total the members have now - a withdrawn date left out - as
+   * the group's approval sends it.
    * Then `paymentLinkSentAt` is stamped on every member. No state changes.
    * A mail that fails is the error of the call, nothing stamped; a stamp
    * that fails after the mail is logged, the call succeeds.
@@ -1052,7 +1053,10 @@ function createGroupBookingLifecycle(adapters) {
    *   `payment_link_not_sent` (see `sendLinkAgain`)
    */
   async function sendPaymentLink(tenantId, groupBookingId) {
-    const { group, bookings } = await loadMembers(tenantId, groupBookingId);
+    const loaded = await loadMembers(tenantId, groupBookingId);
+    // A withdrawn date is no longer paid for.
+    const bookings = countingMembersOf(loaded.bookings);
+    const group = narrowed(loaded.group, bookings);
     await sendLinkAgain(payment, mail, {
       tenantId,
       bookings,
