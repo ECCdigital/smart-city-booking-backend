@@ -134,4 +134,21 @@ describe("a series with a withdrawn date", function () {
       "cancelled",
     ]);
   });
+
+  it("reprints the cancellation of the other dates without the withdrawn A", async function () {
+    const { groupId, a } = await seriesAwaitingPayment();
+    await withdraw(a);
+    await api()
+      .post(`/api/${TENANT}/group-bookings/${groupId}/reject`)
+      .set(h.as(ADMIN))
+      .send({ reason: "Halle gesperrt" });
+    h.clearEffects();
+
+    const res = await api()
+      .post(`/api/${TENANT}/group-bookings/${groupId}/cancellation-receipt`)
+      .set(h.as(ADMIN));
+
+    expect(res.status).to.equal(200);
+    expect(h.takeEffects()).to.include("documents.aggregatedCancellation B2");
+  });
 });
