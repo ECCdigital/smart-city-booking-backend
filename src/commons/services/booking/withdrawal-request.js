@@ -46,6 +46,16 @@ function compact(value) {
     .toUpperCase();
 }
 
+/**
+ * A field of the form as text: itself where it is a string, "" where it is
+ * missing, `null` where it is anything else - an object, an array, a
+ * number - which the check refuses.
+ */
+function textOf(value) {
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" ? value : null;
+}
+
 /** ISO 13616: the shape, then the mod-97 remainder of 1. */
 function isValidIban(value) {
   const iban = compact(value);
@@ -69,7 +79,8 @@ function isValidBic(value) {
  * The fields of a withdrawal request as the backend keeps them, checked:
  * nothing for an unpaid booking; for a paid one the refund, and with the
  * transfer the account holder, a valid IBAN, a valid BIC where one is given
- * and the customer's consent.
+ * and the customer's consent. A bank field that is no text is refused with
+ * its code.
  *
  * @param {{ refundMethod?: string, bankDetails?: Object, consent?: boolean }} input
  * @param {{ paid: boolean }} options
@@ -91,15 +102,21 @@ function checkWithdrawalRequest(input = {}, { paid }) {
   }
 
   const details = input.bankDetails || {};
-  const accountHolder = String(details.accountHolder ?? "").trim();
+  // A field that is no text is wrong as it is, not turned into one.
+  const accountHolder = textOf(details.accountHolder)?.trim();
   if (!accountHolder) {
     throw new BadRequestError("account_holder_required");
   }
-  const iban = compact(details.iban);
-  if (!isValidIban(iban)) {
+  const ibanText = textOf(details.iban);
+  if (ibanText === null || !isValidIban(ibanText)) {
     throw new BadRequestError("iban_invalid");
   }
-  const bic = compact(details.bic);
+  const iban = compact(ibanText);
+  const bicText = textOf(details.bic);
+  if (bicText === null) {
+    throw new BadRequestError("bic_invalid");
+  }
+  const bic = compact(bicText);
   if (bic && !isValidBic(bic)) {
     throw new BadRequestError("bic_invalid");
   }

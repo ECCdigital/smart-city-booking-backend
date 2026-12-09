@@ -203,6 +203,44 @@ describe("withdrawal request", function () {
     });
   });
 
+  describe("checkWithdrawalRequest: fields that are no text", function () {
+    const codeOf = (details) => {
+      try {
+        checkWithdrawalRequest(
+          {
+            ...BANK_REQUEST,
+            bankDetails: { ...BANK_REQUEST.bankDetails, ...details },
+          },
+          { paid: true },
+        );
+      } catch (err) {
+        expect(err).to.be.instanceOf(BadRequestError);
+        return err.code;
+      }
+      return null;
+    };
+
+    it("refuses an account holder that is an object, with or without toString", function () {
+      expect(codeOf({ accountHolder: {} })).to.equal("account_holder_required");
+      expect(codeOf({ accountHolder: Object.create(null) })).to.equal(
+        "account_holder_required",
+      );
+      expect(codeOf({ accountHolder: ["Erika"] })).to.equal(
+        "account_holder_required",
+      );
+      expect(codeOf({ accountHolder: 42 })).to.equal("account_holder_required");
+    });
+
+    it("refuses an IBAN or a BIC that is no text", function () {
+      expect(codeOf({ iban: Object.create(null) })).to.equal("iban_invalid");
+      expect(codeOf({ iban: ["DE89370400440532013000"] })).to.equal(
+        "iban_invalid",
+      );
+      expect(codeOf({ bic: Object.create(null) })).to.equal("bic_invalid");
+      expect(codeOf({ bic: ["COBADEFFXXX"] })).to.equal("bic_invalid");
+    });
+  });
+
   describe("the token of the mail link", function () {
     it("is valid for the booking or the group it was signed for, at its tenant", function () {
       const forBooking = signWithdrawalToken({
