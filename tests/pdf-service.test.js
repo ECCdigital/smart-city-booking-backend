@@ -7,7 +7,6 @@ const PdfService = require("../src/commons/pdf-service/pdf-service");
 const formatters = require("../src/commons/pdf-service/pdf-formatters");
 const {
   buildSampleData,
-  SAMPLE_REFUND_CALCULATIONS,
 } = require("../src/commons/pdf-service/pdf-sample-data");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
@@ -1200,46 +1199,58 @@ describe("pdf sample data", () => {
     assert.ok(data.booking.paymentDate);
   });
 
-  it("cancellation sample data carries every refund field of a receipt, per date", () => {
+  it("previews the cancellation of a single booking, refund fields at the top", () => {
     const sample = buildSampleData("cancellation");
 
-    assert.strictEqual(
-      sample.refundCalculations.length,
-      SAMPLE_REFUND_CALCULATIONS.length,
-    );
-    SAMPLE_REFUND_CALCULATIONS.forEach((calculation, index) => {
-      const fields = PdfService._buildCancellationCalculationData(calculation);
-      for (const [field, value] of Object.entries(fields)) {
-        assert.deepStrictEqual(
-          sample.refundCalculations[index][field],
-          value,
-          `${calculation.bookingId}.${field}`,
-        );
-      }
-    });
+    assert.strictEqual(sample.title, "Stornorechnung");
+    assert.strictEqual(sample.bookingId, "BK-2026-0042");
+    assert.strictEqual(sample.refundCalculations, undefined);
+    assert.strictEqual(sample.bookings, undefined);
+    assert.strictEqual(sample.refundPercentage, 50);
+    assert.strictEqual(sample.appliedTierLabel, "bis 2 Tage vor Beginn");
+    assert.strictEqual(sample.coupon.discountLabel, "+5,00 €");
   });
 
-  it("previews the cancellation of a series: group head and one row per tier", () => {
-    const sample = buildSampleData("cancellation");
-    const text = sample.mainContent
-      .replace(/<[^>]+>/g, " ")
-      .replace(/\s+/g, " ");
+  it("previews the settlement of the single booking with its positions and coupon", () => {
+    const text = (html) =>
+      html
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ");
+    const detailed = text(buildSampleData("cancellation").mainContent);
 
-    assert.strictEqual(sample.title, "Sammel-Stornorechnung");
-    assert.match(text, /Gruppennummer: G-2026-0042/);
+    assert.match(detailed, /Buchungsnummer: BK-2026-0042/);
+    assert.doesNotMatch(detailed, /Gruppennummer/);
     assert.match(
-      text,
-      /Buchungszeitraum: 03\.08\.2026, 09:00 – 17\.08\.2026, 17:00/,
+      detailed,
+      /Ursprünglicher Rechnungsbetrag 2\.714,29 € 515,71 € 3\.230,00 € Sitzungsraum Rathaus – Position 1 \(1x 12,50 € brutto\)/,
     );
     assert.match(
-      text,
-      /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(0 %, 2 Termine\)/,
+      detailed,
+      /Position 60 \(3x 41,50 € brutto\) Rabatt \(Sommeraktion\): -10,00 € Stornierung/,
     );
-    assert.match(text, /Verbleibende Erstattung -250,00 € -47,50 € -297,50 €/);
+    assert.match(
+      detailed,
+      /Einbehalt nach Erstattungsstufe \(50 %\) 1\.357,15 € 257,85 € 1\.615,00 €/,
+    );
+    assert.match(
+      detailed,
+      /Verbleibende Erstattung -1\.357,14 € -257,86 € -1\.615,00 €/,
+    );
+
+    assert.match(
+      buildSampleData("cancellation", "compact").mainContent,
+      /pdf-items--compact/,
+    );
+    const summary = buildSampleData("cancellation", "summary").mainContent;
+    assert.match(summary, /pdf-items--summary/);
+    assert.doesNotMatch(summary, /class="position/);
 
     const headless = buildSampleData("cancellation", "detailed", {
       showBookingId: false,
       showBookingPeriod: false,
+      showPaymentDate: false,
+      showPaymentMethod: false,
     });
     assert.ok(!headless.mainContent.includes("pdf-booking-meta"));
   });

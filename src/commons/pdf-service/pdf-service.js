@@ -149,6 +149,11 @@ const PRINT_CSS = `
     border-bottom: 1px solid #ddd;
     background: #fafafa;
   }
+  table.pdf-items tr.position td.sub {
+    padding-left: 18px;
+    border-bottom: none;
+    background: none;
+  }
   table.pdf-items--detailed ul.item-list {
     margin: 4px 0 0;
     padding-left: 18px;
@@ -670,6 +675,8 @@ class PdfService {
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
       settlement,
       booking: bookingContext,
+      positions: PdfService._buildOriginalPositions(booking, allBookables),
+      originalCoupon: PdfService._buildCoupon(booking),
     });
 
     const data = {
@@ -784,6 +791,8 @@ class PdfService {
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
       settlement,
       booking: bookingContext,
+      positions: PdfService._buildOriginalPositions(booking, allBookables),
+      originalCoupon: PdfService._buildCoupon(booking),
     });
 
     const data = {
@@ -1224,17 +1233,37 @@ class PdfService {
   /**
    * The settlement table of a cancellation receipt; see
    * `buildCancellationSettlement`. Headed by the booking where `booking` is
-   * given, by the group where `group` is (`_buildGroupContext`).
+   * given, by the group where `group` is (`_buildGroupContext`), and laid
+   * out as the tenant's booking table: summary, compact or detailed. The
+   * compact and detailed layouts list the original invoice's `positions`
+   * and `originalCoupon` under its row where they are given
+   * (`_buildOriginalPositions`).
    */
   static _renderCancellationSettlementTable(tenant, data) {
     const tableMeta = resolveBookingTableMeta(tenant, data.tableMeta);
     return PdfService._renderPartial("pdfCancellationSettlementTable", {
       ...data,
+      layout: resolveBookingLayout(tenant, data.layout),
       tableMeta,
+      compactMetaHtml: buildCompactMetaHtml(data.booking, tableMeta),
       showGroupHeader:
         !!data.group &&
         (tableMeta.showBookingId || tableMeta.showBookingPeriod),
     });
+  }
+
+  /**
+   * The positions of a booking's original invoice, as the settlement table
+   * lists them: title, amount and unit price, net and before the coupon,
+   * which the table names in a row of its own (`_buildCoupon`).
+   */
+  static _buildOriginalPositions(booking, allBookables) {
+    return PdfService._buildItems(booking, allBookables).map((item) => ({
+      title: item.title,
+      amount: item.amount,
+      price: item.unitPrice,
+      priceBasis: "netto",
+    }));
   }
 
   /**

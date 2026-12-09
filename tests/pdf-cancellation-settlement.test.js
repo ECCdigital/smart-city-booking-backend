@@ -292,6 +292,94 @@ describe("cancellation receipt template variables", () => {
     assert.strictEqual(rendered(await receipt([0, 50])), "238,00 €|some");
   });
 
+  /**
+   * The settlement table of a single booking's receipt follows the tenant's
+   * booking layout and lists the original invoice's positions, net, and its
+   * coupon under its row in the compact and detailed layouts.
+   */
+  describe("the table of a single booking's receipt", () => {
+    const priced = {
+      ...booking("bk-1"),
+      bookableItems: [
+        {
+          bookableId: "room",
+          amount: 2,
+          userPriceEur: 45,
+          regularPriceEur: 50,
+        },
+      ],
+      _couponUsed: { type: "fixed", discount: 10, description: "Sommer" },
+    };
+
+    /** The table of a tenant template that sets `{{{mainContent}}}`. */
+    const table = async (generate, pdfBookingLayout) => {
+      const template = "<html><body>{{{mainContent}}}</body></html>";
+      TenantManager.getTenant.resolves({
+        id: "tenant-1",
+        cancellationTemplate: template,
+        withdrawalTemplate: template,
+        pdfBookingLayout,
+      });
+      BookableManager.getBookables.resolves([
+        { id: "room", title: "Sitzungsraum" },
+      ]);
+      const result = await generate();
+      return result.buffer.toString().replace(/\s+/g, " ");
+    };
+    const cancellation = () =>
+      PdfService.generateSingleCancellationReceipt(
+        "tenant-1",
+        "bk-1",
+        "ST-4",
+        "RE-4",
+        { refundCalculation: calculation("bk-1", 50), alreadyPaid: true },
+      );
+    const withdrawal = () =>
+      PdfService.generateWithdrawalReceipt("tenant-1", "bk-1", "WB-4", "RE-4", {
+        alreadyPaid: true,
+      });
+
+    beforeEach(() => {
+      sinon.stub(BookingManager, "getBooking").resolves(priced);
+    });
+
+    it("lists the positions, net and before the coupon, then the coupon", async () => {
+      const html = await table(cancellation, "detailed");
+
+      assert.match(html, /pdf-items--detailed/);
+      assert.match(
+        html,
+        /Ursprünglicher Rechnungsbetrag[\s\S]*Sitzungsraum \(2x 50,00 € netto\)[\s\S]*Rabatt \(Sommer\): -10,00 €[\s\S]*Stornierung/,
+      );
+    });
+
+    it("heads the compact table with the booking and lists the positions", async () => {
+      const html = await table(cancellation, "compact");
+
+      assert.match(html, /pdf-items--compact/);
+      assert.match(html, /Buchung <strong>bk-1<\/strong>/);
+      assert.match(html, /Sitzungsraum \(2x 50,00 € netto\)/);
+      assert.match(html, /zzgl\. MwSt\./);
+    });
+
+    it("lists label and gross amount in the summary, without positions", async () => {
+      const html = await table(cancellation, "summary");
+
+      assert.match(html, /pdf-items--summary/);
+      assert.doesNotMatch(html, /class="position/);
+      assert.match(html, /Verbleibende Erstattung \(brutto\)/);
+    });
+
+    it("lists the positions of a withdrawal receipt too", async () => {
+      const html = await table(withdrawal, "detailed");
+
+      assert.match(
+        html,
+        /Ursprünglicher Rechnungsbetrag[\s\S]*Sitzungsraum \(2x 50,00 € netto\)[\s\S]*Rabatt \(Sommer\): -10,00 €[\s\S]*Widerruf/,
+      );
+    });
+  });
+
   describe("the table of a group's receipt", () => {
     const dated = (id, day) => ({
       ...booking(id),
@@ -354,6 +442,29 @@ describe("cancellation receipt template variables", () => {
       const noId = await table(calculations, { showBookingId: false });
       assert.doesNotMatch(noId, /Gruppennummer/);
       assert.match(noId, /Buchungszeitraum/);
+    });
+
+    it("follows the tenant's layout, the compact one headed by the group", async () => {
+      TenantManager.getTenant.resolves({
+        id: "tenant-1",
+        cancellationTemplate: "<html><body>{{{mainContent}}}</body></html>",
+        pdfBookingLayout: "compact",
+      });
+      const result = await PdfService.generateAggregatedCancellationReceipt(
+        "tenant-1",
+        ["bk-1", "bk-2", "bk-3"],
+        "ST-3",
+        "RE-3",
+        {
+          groupBookingId: "grp-1",
+          refundCalculations: [calculation("bk-1", 50)],
+        },
+      );
+      const html = result.buffer.toString().replace(/\s+/g, " ");
+
+      assert.match(html, /pdf-items--compact/);
+      assert.match(html, /Gruppe <strong>grp-1<\/strong>/);
+      assert.doesNotMatch(html, /class="position/);
     });
 
     it("has no head where neither number nor span is shown", async () => {
