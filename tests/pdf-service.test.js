@@ -423,6 +423,116 @@ describe("PdfService document generation (rendering only)", () => {
     assert.match(html, /Verbleibende Erstattung[\s\S]*?-59,50/);
   });
 
+  /** The text of the refund note above the settlement table, without tags. */
+  function refundNote(html) {
+    const match = html.match(/<div class="refund-note">([\s\S]*?)<\/div>/);
+    return match
+      ? match[1]
+          .replace(/<[^>]+>/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+      : null;
+  }
+
+  /** A paid booking of 119 € cancelled with the given percentage refunded. */
+  function paidCalculation(percentage, bookingId) {
+    const refundAmountEur = Math.round(119 * percentage) / 100;
+    return {
+      bookingId,
+      cancelledAt: Date.parse("2026-07-20T12:00:00+02:00"),
+      hoursBeforeStart: 290,
+      originalAmountEur: 119,
+      suggestedRefundPercentage: percentage,
+      appliedRefundPercentage: percentage,
+      refundAmountEur,
+      cancellationFeeEur: Math.round((119 - refundAmountEur) * 100) / 100,
+      appliedTierHours: 0,
+      origin: "user",
+      adminOverride: false,
+    };
+  }
+
+  it("names the amount paid and the share refunded of a paid booking refunded in part", async () => {
+    const html = await renderSingleCancellation(paidCalculation(50));
+
+    assert.strictEqual(
+      refundNote(html),
+      "Von dem gezahlten Betrag in Höhe von 119,00 € werden Ihnen 59,50 € erstattet. Der einbehaltene Betrag beläuft sich auf 59,50 €.",
+    );
+    assert.ok(!html.includes("Der bereits gezahlte Betrag"));
+  });
+
+  it("keeps the sentence of a full refund of a paid booking", async () => {
+    const html = await renderSingleCancellation(paidCalculation(100));
+
+    assert.strictEqual(
+      refundNote(html),
+      "Der bereits gezahlte Betrag in Höhe von 119,00 € wird Ihnen erstattet.",
+    );
+  });
+
+  it("promises no refund of a paid booking refunded with 0 %", async () => {
+    const html = await renderSingleCancellation(paidCalculation(0));
+
+    assert.strictEqual(
+      refundNote(html),
+      "Eine Erstattung erfolgt nicht. Der einbehaltene Betrag beläuft sich auf 119,00 €.",
+    );
+    assert.ok(!/wird Ihnen erstattet|werden Ihnen .* erstattet/.test(html));
+  });
+
+  it("names the sums of a series paid in full and refunded in part", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      cancellationTemplate: "",
+      location: "Musterstadt",
+    });
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+    const result = await PdfService.generateAggregatedCancellationReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "2026-0017-1",
+      "RE-1-1",
+      {
+        alreadyPaid: true,
+        groupBookingId: "group-1",
+        refundCalculations: [
+          paidCalculation(50, "booking-1"),
+          paidCalculation(50, "booking-2"),
+        ],
+      },
+    );
+
+    assert.strictEqual(
+      refundNote(result.buffer.toString()),
+      "Von dem gezahlten Betrag in Höhe von 238,00 € werden Ihnen 119,00 € erstattet. Der einbehaltene Betrag beläuft sich auf 119,00 €.",
+    );
+  });
+
+  it("gives the visual editor the refund note the default cancellation template renders", () => {
+    // The Admin UI rebuilds a template it opens visually from the block list
+    // in its first line, so a sentence missing there is lost on saving.
+    const template = loadDefaultTemplate(
+      "default-cancellation-receipt.temp.html",
+    );
+    const [marker, ...body] = template.split("\n");
+    const blocks = JSON.parse(
+      Buffer.from(
+        marker.match(/^<!--MAILBLOCKS:v=1;b64=([A-Za-z0-9+/=]+)-->$/)[1],
+        "base64",
+      ).toString(),
+    );
+    const refundBlock = blocks[0].columns[0].blocks.find((block) =>
+      block.html?.includes('class="refund-note"'),
+    );
+
+    assert.ok(body.includes(refundBlock.html));
+  });
+
   /** Renders the default single cancellation receipt; without a calculation the fallback one. */
   function renderSingleCancellation(refundCalculation) {
     sinon.stub(TenantManager, "getTenant").resolves({
