@@ -330,6 +330,16 @@ describe("readiness check", function () {
       expect(payment.hint).to.contain("IBAN");
     });
 
+    it("counts an IBAN of only blanks as missing", function () {
+      const result = evaluate({
+        tenant: tenant({ applications: [{ ...invoice, iban: "   " }] }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("missing");
+      expect(payment.hint).to.contain("IBAN");
+    });
+
     it("still lets an invoice without an IBAN take the payment, giving only the IBAN hint", function () {
       const result = evaluate({
         tenant: tenant({ applications: [{ ...invoice, iban: "" }] }),

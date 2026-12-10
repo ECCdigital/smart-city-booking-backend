@@ -305,7 +305,7 @@ function completePaymentApps(tenant) {
  */
 const invoiceLacksBankAccount = (tenant) =>
   activePaymentApps(tenant).some(
-    (app) => app.id === INVOICE_APP_ID && !app.iban,
+    (app) => app.id === INVOICE_APP_ID && !hasText(app.iban),
   );
 
 /**
