@@ -23,7 +23,12 @@ class ReceiptService {
    */
   static async render({ tenantId, bookingIds, number, groupBookingId }) {
     const pdf = groupBookingId
-      ? await PdfService.generateAggregatedReceipt(tenantId, bookingIds, number)
+      ? await PdfService.generateAggregatedReceipt(
+          tenantId,
+          bookingIds,
+          number,
+          { groupBookingId },
+        )
       : await PdfService.generateSingleReceipt(tenantId, bookingIds[0], number);
 
     return { name: pdf.name, buffer: pdf.buffer };

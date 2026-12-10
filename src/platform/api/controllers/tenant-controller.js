@@ -76,14 +76,22 @@ const PDF_TEMPLATE_FIELDS = {
  * Validates all PDF templates contained in a request body. Returns an error
  * message or null when all provided templates are valid. Empty templates are
  * allowed (the default template is used in that case).
+ *
+ * A template the tenant already stores unchanged is checked only for its
+ * frame, not for the content its type requires, so a tenant with an older
+ * template can still be saved.
  */
-function validatePdfTemplates(body) {
-  for (const field of Object.keys(PDF_TEMPLATE_FIELDS)) {
+function validatePdfTemplates(body, storedTenant = null) {
+  for (const [field, templateType] of Object.entries(PDF_TEMPLATE_FIELDS)) {
     if (!Object.prototype.hasOwnProperty.call(body, field)) continue;
     const template = body[field];
     if (!template) continue;
 
-    const errors = PdfService.validateTemplate(template);
+    const unchanged = !!storedTenant && storedTenant[field] === template;
+    const errors = PdfService.validateTemplate(
+      template,
+      unchanged ? null : templateType,
+    );
     if (errors.length) {
       return `Invalid PDF template "${field}": ${errors.join("; ")}`;
     }
@@ -538,7 +546,7 @@ class TenantController {
         }
       }
 
-      const templateError = validatePdfTemplates(request.body);
+      const templateError = validatePdfTemplates(request.body, tenant);
       if (templateError) {
         return response.status(400).send(templateError);
       }

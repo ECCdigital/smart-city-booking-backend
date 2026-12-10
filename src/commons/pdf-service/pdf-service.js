@@ -19,6 +19,7 @@ const { resolveBookingLayout } = require("./pdf-booking-layout");
 const {
   resolveBookingTableMeta,
   buildCompactMetaHtml,
+  HIDDEN_PDF_BOOKING_TABLE_META,
 } = require("./pdf-booking-table-meta");
 const { DOMAIN } = require("../services/authorization/reach");
 const {
@@ -210,6 +211,23 @@ const TEMPLATE_REQUIRED_PATTERNS = [
   { pattern: /<\/body>/i, label: "</body>" },
 ];
 
+// The table a receipt template must carry. Keep in sync with the receipt's
+// requiredVariables in the vue app (src/components/PDF/pdfTemplateCatalog.js).
+const RECEIPT_TABLE_VARIABLE = "bookingEntries";
+const RECEIPT_TABLE_PARTIALS = [
+  "pdfBookingItemsTable",
+  "pdfAggregatedReceiptTable",
+];
+// `bookingItemsTable` leaves out the booking's meta, so the template has to
+// place it itself.
+const RECEIPT_ITEMS_TABLE_VARIABLE = "bookingItemsTable";
+const RECEIPT_ITEMS_TABLE_REQUIRES = [
+  "booking.id",
+  "booking.period",
+  "booking.paymentDate",
+  "booking.paymentMethod",
+];
+
 const DEFAULT_TEMPLATES = {
   receipt: "default-receipt-template.temp.html",
   invoice: "default-invoice-template.temp.html",
@@ -376,20 +394,45 @@ class PdfService {
       },
     );
 
-    const bookingEntries = PdfService._renderBookingItemsTable(tenant, {
+    const tableData = {
       tableClass: "booking-detail",
       items,
       coupon,
       totals,
       booking: bookingContext,
-    });
+    };
+    const bookingEntries = PdfService._renderBookingItemsTable(
+      tenant,
+      tableData,
+    );
+    // The same table without the booking's meta, which the template then
+    // places itself with booking.id, booking.period, booking.paymentDate
+    // and booking.paymentMethod.
+    const bookingItemsTable = PdfService._renderBookingItemsTable(
+      tenant,
+      tableData,
+      null,
+      HIDDEN_PDF_BOOKING_TABLE_META,
+    );
 
+    const partialContext = PdfService._tablePartialContext(tenant);
+    const today = formatters.formatDate(new Date());
     const data = {
       isAggregated: false,
       receiptNumber,
-      bookingDate: formatters.formatDate(new Date()),
+      ...partialContext,
+      // For `{{> pdfBookingItemsTable}}` in the template, whose compact
+      // layout shows the meta line only from here.
+      compactMetaHtml: buildCompactMetaHtml(
+        bookingContext,
+        partialContext.tableMeta,
+      ),
+      bookingDate: today,
+      issueDate: today,
+      bookingCount: 1,
       receiptAddress: PdfService._buildAddressHtml(booking),
       bookingEntries,
+      bookingItemsTable,
       booking: bookingContext,
       items,
       coupon,
@@ -407,7 +450,13 @@ class PdfService {
     return await PdfService.convertToPdf(renderedHtml, filename);
   }
 
-  static async generateAggregatedReceipt(tenantId, bookingIds, receiptNumber) {
+  static async generateAggregatedReceipt(
+    tenantId,
+    bookingIds,
+    receiptNumber,
+    options = {},
+  ) {
+    const { groupBookingId = null } = options;
     try {
       const [tenant, bookings, allBookables] = await Promise.all([
         TenantManager.getTenant(tenantId, DOMAIN),
@@ -428,9 +477,16 @@ class PdfService {
       const data = {
         isAggregated: true,
         receiptNumber,
-        bookingDate: formatters.formatDate(bookings[0].timeCreated),
+        ...PdfService._tablePartialContext(tenant),
+        bookingDate: PdfService._firstBookingDate(bookings),
+        issueDate: formatters.formatDate(new Date()),
+        // The bookings of the series on this receipt.
+        bookingCount: bookings.length,
+        groupBookingId,
         receiptAddress: PdfService._buildAddressHtml(bookings[0]),
         bookingEntries,
+        // An aggregated receipt has no table of its own without the meta.
+        bookingItemsTable: bookingEntries,
         bookings: bookingRows,
         totals,
       };
@@ -543,6 +599,7 @@ class PdfService {
       title: "Ihre Sammelrechnung",
       invoiceNumber,
       invoiceDate: formatters.formatDate(new Date()),
+      bookingDate: PdfService._firstBookingDate(bookings),
       daysUntilPaymentDue: invoiceApp.daysUntilPaymentDue,
       purposeOfPayment: `${invoiceNumber} ${tenant.paymentPurposeSuffix}`,
       bank: invoiceApp.bank,
@@ -1105,10 +1162,15 @@ class PdfService {
    * Validates a PDF template. Returns a list of human-readable problems;
    * an empty list means the template is valid.
    *
+   * With `templateType` "receipt" the template must also carry the booking
+   * table: `bookingEntries`, a table partial, or `bookingItemsTable` together
+   * with the booking's meta it leaves out.
+   *
    * @param {string} template
+   * @param {string|null} [templateType]
    * @returns {string[]}
    */
-  static validateTemplate(template) {
+  static validateTemplate(template, templateType = null) {
     const errors = [];
     const source = String(template || "");
 
@@ -1124,13 +1186,96 @@ class PdfService {
       }
     }
 
+    let ast = null;
     try {
-      Handlebars.parse(source);
+      ast = Handlebars.parse(source);
     } catch (err) {
       errors.push(`Invalid Handlebars syntax: ${err.message}`);
     }
 
+    if (ast && templateType === "receipt") {
+      errors.push(...PdfService._missingReceiptTable(ast));
+    }
+
     return errors;
+  }
+
+  /**
+   * The expressions a parsed template renders: its mustaches (path and
+   * whether they escape) and the partials it calls, in blocks too. Comments
+   * render nothing and are left out; whitespace control does not matter.
+   */
+  static _collectTemplateExpressions(ast) {
+    const mustaches = [];
+    const partials = new Set();
+    const visit = (node) => {
+      if (!node) return;
+      switch (node.type) {
+        case "Program":
+          node.body.forEach(visit);
+          break;
+        case "MustacheStatement":
+          if (node.path && node.path.type === "PathExpression") {
+            mustaches.push({
+              path: node.path.original,
+              escaped: node.escaped,
+            });
+          }
+          break;
+        case "PartialStatement":
+          partials.add(node.name.original);
+          break;
+        case "PartialBlockStatement":
+          partials.add(node.name.original);
+          visit(node.program);
+          break;
+        case "BlockStatement":
+        case "DecoratorBlock":
+          visit(node.program);
+          visit(node.inverse);
+          break;
+        default:
+          break;
+      }
+    };
+    visit(ast);
+    return { mustaches, partials };
+  }
+
+  /**
+   * What a parsed receipt template lacks of its booking table, as messages;
+   * empty when it has one. The two tables are HTML and count only unescaped
+   * (`{{{…}}}`); with `bookingItemsTable` it names each meta tag missing.
+   */
+  static _missingReceiptTable(ast) {
+    const { mustaches, partials } = PdfService._collectTemplateExpressions(ast);
+    const hasHtml = (name) =>
+      mustaches.some((m) => m.path === name && m.escaped === false);
+    const hasVariable = (name) => mustaches.some((m) => m.path === name);
+
+    if (
+      hasHtml(RECEIPT_TABLE_VARIABLE) ||
+      RECEIPT_TABLE_PARTIALS.some((name) => partials.has(name))
+    ) {
+      return [];
+    }
+    if (hasHtml(RECEIPT_ITEMS_TABLE_VARIABLE)) {
+      return RECEIPT_ITEMS_TABLE_REQUIRES.filter(
+        (name) => !hasVariable(name),
+      ).map(
+        (name) =>
+          `Missing required element: {{${name}}} (required with {{{${RECEIPT_ITEMS_TABLE_VARIABLE}}}})`,
+      );
+    }
+    const metaTags = RECEIPT_ITEMS_TABLE_REQUIRES.map(
+      (name) => `{{${name}}}`,
+    ).join(", ");
+    const partialTags = RECEIPT_TABLE_PARTIALS.map((name) => `{{> ${name}}}`);
+    return [
+      `Missing required element: {{{${RECEIPT_TABLE_VARIABLE}}}}, ` +
+        `a table partial (${partialTags.join(", ")}) ` +
+        `or {{{${RECEIPT_ITEMS_TABLE_VARIABLE}}}} with ${metaTags}`,
+    ];
   }
 
   static isValidTemplate(template) {
@@ -1163,6 +1308,25 @@ class PdfService {
     lines.push(esc(booking.street || ""));
     lines.push(`${esc(booking.zipCode || "")} ${esc(booking.location || "")}`);
     return lines.join("<br/>\n");
+  }
+
+  /** The creation date of the series' earliest booking, as `TT.MM.JJJJ`. */
+  static _firstBookingDate(bookings) {
+    const first = Math.min(
+      ...bookings.map((booking) => new Date(booking.timeCreated).getTime()),
+    );
+    return formatters.formatDate(new Date(first));
+  }
+
+  /**
+   * `layout` and `tableMeta` of the tenant, for templates that call the
+   * table partials themselves (`{{> pdfAggregatedReceiptTable … tableMeta=tableMeta}}`).
+   */
+  static _tablePartialContext(tenant) {
+    return {
+      layout: resolveBookingLayout(tenant),
+      tableMeta: resolveBookingTableMeta(tenant),
+    };
   }
 
   static _renderBookingItemsTable(

@@ -8,6 +8,7 @@ const {
 const {
   resolveBookingTableMeta,
   buildCompactMetaHtml,
+  HIDDEN_PDF_BOOKING_TABLE_META,
 } = require("./pdf-booking-table-meta");
 
 /**
@@ -88,6 +89,14 @@ const SAMPLE_BOOKING = {
   hasPayment: true,
 };
 
+function renderItemsTable(tableData, tableMeta) {
+  return renderPartial("pdfBookingItemsTable", {
+    ...tableData,
+    tableMeta,
+    compactMetaHtml: buildCompactMetaHtml(tableData.booking, tableMeta),
+  });
+}
+
 function buildBaseSampleData(
   layout,
   tableMeta,
@@ -121,18 +130,11 @@ function buildBaseSampleData(
     tableMeta && tableMeta.aggregatedReceiptColumnCount != null
       ? tableMeta
       : resolveBookingTableMeta(null, tableMeta);
-  const renderedTable = renderPartial("pdfBookingItemsTable", {
-    layout,
-    tableClass,
-    items,
-    coupon,
-    totals,
-    booking,
-    tableMeta: resolvedTableMeta,
-    compactMetaHtml: buildCompactMetaHtml(booking, resolvedTableMeta),
-  });
+  const tableData = { layout, tableClass, items, coupon, totals, booking };
+  const renderedTable = renderItemsTable(tableData, resolvedTableMeta);
 
   return {
+    tableData,
     items,
     totals,
     coupon,
@@ -147,22 +149,38 @@ function buildReceiptSampleData(
   layout = DEFAULT_PDF_BOOKING_LAYOUT,
   tableMeta = null,
 ) {
-  const { items, totals, coupon, booking, renderedTable } = buildBaseSampleData(
-    layout,
-    tableMeta,
-    {
-      tableClass: "booking-detail",
-      includePayment: true,
-      bookingOverrides: { ...SAMPLE_BOOKING },
-    },
-  );
+  const {
+    items,
+    totals,
+    coupon,
+    booking,
+    renderedTable,
+    tableData,
+    tableMeta: resolvedTableMeta,
+  } = buildBaseSampleData(layout, tableMeta, {
+    tableClass: "booking-detail",
+    includePayment: true,
+    bookingOverrides: { ...SAMPLE_BOOKING },
+  });
+  const today = formatters.formatDate(new Date());
 
   return {
     isAggregated: false,
     receiptNumber: "BLG-1042-1",
-    bookingDate: formatters.formatDate(new Date()),
+    layout,
+    tableMeta: resolvedTableMeta,
+    // For `{{> pdfBookingItemsTable}}` in the template, as on a real receipt.
+    compactMetaHtml: buildCompactMetaHtml(booking, resolvedTableMeta),
+    bookingDate: today,
+    issueDate: today,
+    bookingCount: 1,
+    groupBookingId: null,
     receiptAddress: SAMPLE_ADDRESS,
     bookingEntries: renderedTable,
+    bookingItemsTable: renderItemsTable(
+      tableData,
+      resolveBookingTableMeta(null, HIDDEN_PDF_BOOKING_TABLE_META),
+    ),
     booking,
     items,
     coupon,

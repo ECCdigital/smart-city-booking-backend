@@ -252,6 +252,40 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("238,00"));
   });
 
+  it("fills bookingDate of an aggregated invoice with the first booking's date", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      invoiceTemplate:
+        "<!DOCTYPE html><html><head></head><body>BOOKED[{{bookingDate}}]</body></html>",
+      paymentPurposeSuffix: "Musterstadt",
+      location: "Musterstadt",
+    });
+    sinon.stub(TenantManager, "getTenantApp").resolves({
+      daysUntilPaymentDue: 14,
+      bank: "Musterbank",
+      iban: "DE00",
+      bic: "XXX",
+    });
+    // Out of order, as the database may hand them back.
+    sinon.stub(BookingManager, "getBookings").resolves([
+      makeBooking({
+        id: "booking-2",
+        timeCreated: Date.parse("2026-07-03T08:00:00+02:00"),
+      }),
+      makeBooking(),
+    ]);
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+    const result = await PdfService.generateAggregatedInvoice(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "RE-1-1",
+      { groupBookingId: "group-1" },
+    );
+
+    assert.ok(result.buffer.toString().includes("BOOKED[01.07.2026]"));
+  });
+
   it("renders a cancellation receipt with negative amounts", async () => {
     sinon.stub(TenantManager, "getTenant").resolves({
       id: "tenant-1",
@@ -1262,5 +1296,409 @@ describe("pdf sample data", () => {
           : "Position 1";
       assert.ok(html.includes(content), `${type} renders its table`);
     }
+  });
+});
+
+describe("receipt variables issueDate, bookingCount, groupBookingId and bookingItemsTable", () => {
+  const BOOKING_META = [
+    "BK-2026-0042",
+    "01.08.2026, 09:00",
+    "15.07.2026, 10:24",
+    "Überweisung",
+  ];
+  const TEMPLATE =
+    "<!DOCTYPE html><html><head></head><body>" +
+    "ISSUE[{{issueDate}}] BOOKED[{{bookingDate}}] COUNT[{{bookingCount}}] GROUP[{{groupBookingId}}]" +
+    "<div>ITEMS[{{{bookingItemsTable}}}]</div>" +
+    "<div>ENTRIES[{{{bookingEntries}}}]</div>" +
+    "</body></html>";
+
+  function between(html, start) {
+    const from = html.indexOf(`${start}[`) + start.length + 1;
+    return html.slice(from, html.indexOf("]", from));
+  }
+
+  function section(html, start) {
+    const from = html.indexOf(`${start}[`) + start.length + 1;
+    return html.slice(from, html.indexOf("]</div>", from));
+  }
+
+  beforeEach(() => {
+    sinon.useFakeTimers({
+      now: Date.parse("2026-12-04T10:00:00+01:00"),
+      toFake: ["Date"],
+    });
+    sinon
+      .stub(PdfService, "convertToPdf")
+      .callsFake(async (html, filename) => ({
+        buffer: Buffer.from(html),
+        name: filename,
+      }));
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  for (const layout of ["detailed", "compact", "summary"]) {
+    it(`sample data in layout ${layout} leaves the booking fields out of bookingItemsTable`, () => {
+      const data = buildSampleData("receipt", layout);
+
+      assert.strictEqual(data.issueDate, "04.12.2026");
+      assert.strictEqual(data.bookingCount, 1);
+      assert.ok(data.bookingItemsTable.includes("Position 1"));
+      assert.ok(data.bookingItemsTable.includes("Gesamt (brutto)"));
+      for (const value of BOOKING_META) {
+        assert.ok(!data.bookingItemsTable.includes(value), value);
+        assert.ok(data.bookingEntries.includes(value), value);
+      }
+    });
+
+    it(`a single receipt in layout ${layout} carries issueDate and bookingItemsTable`, async () => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        receiptTemplate: TEMPLATE,
+        pdfBookingLayout: layout,
+      });
+      sinon.stub(BookingManager, "getBooking").resolves(makeBooking());
+
+      const result = await PdfService.generateSingleReceipt(
+        "tenant-1",
+        "booking-1",
+        "BLG-1-1",
+      );
+      const html = result.buffer.toString();
+      const items = section(html, "ITEMS");
+      const entries = section(html, "ENTRIES");
+
+      assert.strictEqual(between(html, "ISSUE"), "04.12.2026");
+      assert.strictEqual(between(html, "COUNT"), "1");
+      assert.strictEqual(between(html, "GROUP"), "");
+      assert.ok(items.includes("Sitzungsraum"));
+      assert.ok(items.includes("119,00"));
+      for (const value of ["booking-1", "01.08.2026", "15.07.2026"]) {
+        assert.ok(!items.includes(value), value);
+        assert.ok(entries.includes(value), value);
+      }
+    });
+  }
+
+  it("an aggregated receipt keeps bookingDate, names its series and repeats bookingEntries as bookingItemsTable", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      receiptTemplate: TEMPLATE,
+    });
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+
+    const result = await PdfService.generateAggregatedReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "BLG-1-1",
+      { groupBookingId: "group-1" },
+    );
+    const html = result.buffer.toString();
+
+    assert.strictEqual(between(html, "ISSUE"), "04.12.2026");
+    assert.strictEqual(between(html, "BOOKED"), "01.07.2026");
+    assert.strictEqual(between(html, "COUNT"), "2");
+    assert.strictEqual(between(html, "GROUP"), "group-1");
+    assert.strictEqual(section(html, "ITEMS"), section(html, "ENTRIES"));
+    assert.ok(section(html, "ITEMS").includes("booking-2"));
+  });
+
+  it("an aggregated receipt takes bookingDate from the earliest booking, whatever the order", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      receiptTemplate: TEMPLATE,
+    });
+    sinon.stub(BookingManager, "getBookings").resolves([
+      makeBooking({
+        id: "booking-2",
+        timeCreated: Date.parse("2026-07-03T08:00:00+02:00"),
+      }),
+      makeBooking(),
+    ]);
+
+    const result = await PdfService.generateAggregatedReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "BLG-1-1",
+      { groupBookingId: "group-1" },
+    );
+
+    assert.strictEqual(
+      between(result.buffer.toString(), "BOOKED"),
+      "01.07.2026",
+    );
+  });
+});
+
+/**
+ * A single receipt's template may call `{{> pdfBookingItemsTable}}` itself.
+ * In the compact layout the partial shows the booking's meta line only from
+ * `compactMetaHtml`, so the receipt and its preview hand it over as well.
+ */
+describe("receipt templates calling the booking items table", () => {
+  const TEMPLATE =
+    "<!DOCTYPE html><html><head></head><body>" +
+    "{{> pdfBookingItemsTable}}" +
+    "</body></html>";
+
+  beforeEach(() => {
+    sinon
+      .stub(PdfService, "convertToPdf")
+      .callsFake(async (html, filename) => ({
+        buffer: Buffer.from(html),
+        name: filename,
+      }));
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  for (const layout of ["detailed", "compact"]) {
+    it(`shows the booking's meta in layout ${layout}`, async () => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        receiptTemplate: TEMPLATE,
+        pdfBookingLayout: layout,
+      });
+      sinon.stub(BookingManager, "getBooking").resolves(makeBooking());
+
+      const result = await PdfService.generateSingleReceipt(
+        "tenant-1",
+        "booking-1",
+        "BLG-1-1",
+      );
+      const html = result.buffer.toString();
+
+      for (const value of ["booking-1", "01.08.2026", "15.07.2026"]) {
+        assert.ok(html.includes(value), value);
+      }
+    });
+
+    it(`shows the booking's meta in the preview's sample data in layout ${layout}`, () => {
+      const data = buildSampleData("receipt", layout);
+      const html = Handlebars.compile(TEMPLATE)(data);
+
+      for (const value of [
+        "BK-2026-0042",
+        "01.08.2026, 09:00",
+        "Überweisung",
+      ]) {
+        assert.ok(html.includes(value), value);
+      }
+    });
+  }
+});
+
+describe("PdfService.validateTemplate for receipts", () => {
+  function receipt(body) {
+    return `<!DOCTYPE html><html><head></head><body>${body}</body></html>`;
+  }
+  const META =
+    "{{booking.id}} {{booking.period}} {{booking.paymentDate}} {{ booking.paymentMethod }}";
+
+  it("accepts the default receipt template", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(
+        loadDefaultTemplate("default-receipt-template.temp.html"),
+        "receipt",
+      ),
+      [],
+    );
+  });
+
+  it("accepts a template with bookingEntries", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(receipt("{{{bookingEntries}}}"), "receipt"),
+      [],
+    );
+  });
+
+  it("accepts a template with a table partial", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(
+        receipt("{{> pdfAggregatedReceiptTable bookings=bookings}}"),
+        "receipt",
+      ),
+      [],
+    );
+  });
+
+  it("accepts a template with bookingItemsTable and all four booking tags", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(
+        receipt(`{{{bookingItemsTable}}} ${META}`),
+        "receipt",
+      ),
+      [],
+    );
+  });
+
+  it("rejects bookingItemsTable without booking.paymentMethod and names the tag", () => {
+    const errors = PdfService.validateTemplate(
+      receipt(
+        "{{{bookingItemsTable}}} {{booking.id}} {{booking.period}} {{booking.paymentDate}}",
+      ),
+      "receipt",
+    );
+
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes("{{booking.paymentMethod}}"), errors[0]);
+  });
+
+  it("rejects a template without any booking table", () => {
+    const errors = PdfService.validateTemplate(
+      receipt("{{receiptNumber}}"),
+      "receipt",
+    );
+
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes("{{{bookingEntries}}}"), errors[0]);
+  });
+
+  it("rejects an escaped {{bookingEntries}}, which prints the table's markup", () => {
+    const errors = PdfService.validateTemplate(
+      receipt("{{bookingEntries}}"),
+      "receipt",
+    );
+
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes("{{{bookingEntries}}}"), errors[0]);
+  });
+
+  it("accepts the table with whitespace control", () => {
+    for (const body of [
+      "{{~{bookingEntries}~}}",
+      "{{~> pdfBookingItemsTable}}",
+      `{{~{bookingItemsTable}~}} ${META}`,
+    ]) {
+      assert.deepStrictEqual(
+        PdfService.validateTemplate(receipt(body), "receipt"),
+        [],
+        body,
+      );
+    }
+  });
+
+  it("does not count a table inside a comment", () => {
+    const errors = PdfService.validateTemplate(
+      receipt("{{!-- {{{bookingEntries}}} --}}"),
+      "receipt",
+    );
+
+    assert.strictEqual(errors.length, 1);
+  });
+
+  it("counts the booking tags inside blocks", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(
+        receipt(
+          "{{{bookingItemsTable}}} {{booking.id}} {{booking.period}}" +
+            "{{#if booking.paymentDate}}{{booking.paymentDate}}{{/if}}" +
+            "{{#if booking.paymentMethod}}{{booking.paymentMethod}}{{else}}-{{/if}}",
+        ),
+        "receipt",
+      ),
+      [],
+    );
+  });
+
+  it("checks no booking table without a template type", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(receipt("{{receiptNumber}}")),
+      [],
+    );
+  });
+});
+
+/**
+ * A template may call the table partials itself, as the Admin UI's variable
+ * offers them: `{{> pdfAggregatedReceiptTable bookings=bookings totals=totals
+ * tableMeta=tableMeta}}`. The receipt hands it the tenant's tableMeta and
+ * layout, so payment and discounts show as in {{{bookingEntries}}}.
+ */
+describe("receipt templates calling the aggregated receipt table", () => {
+  const TEMPLATE =
+    "<!DOCTYPE html><html><head></head><body>" +
+    "{{> pdfAggregatedReceiptTable bookings=bookings totals=totals tableMeta=tableMeta}}" +
+    "</body></html>";
+
+  beforeEach(() => {
+    sinon
+      .stub(PdfService, "convertToPdf")
+      .callsFake(async (html, filename) => ({
+        buffer: Buffer.from(html),
+        name: filename,
+      }));
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+  });
+
+  afterEach(() => {
+    sinon.restore();
+  });
+
+  it("shows payment date, payment method and the coupon of a series booking", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      receiptTemplate: TEMPLATE,
+    });
+    sinon.stub(BookingManager, "getBookings").resolves([
+      makeBooking({
+        _couponUsed: {
+          description: "Sommeraktion",
+          type: "fixed",
+          discount: 10,
+        },
+      }),
+      makeBooking({ id: "booking-2" }),
+    ]);
+
+    const result = await PdfService.generateAggregatedReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "BLG-1-1",
+      { groupBookingId: "group-1" },
+    );
+    const html = result.buffer.toString();
+
+    assert.ok(html.includes("<th>Zahlungsdatum</th>"));
+    assert.ok(html.includes("<th>Bezahlmethode</th>"));
+    assert.ok(html.includes("15.07.2026, 10:24"));
+    assert.ok(html.includes("Überweisung"));
+    assert.ok(html.includes("Rabatt (Sommeraktion)"));
+  });
+
+  it("follows the tenant's layout", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      receiptTemplate: TEMPLATE,
+      pdfBookingLayout: "summary",
+    });
+    sinon.stub(BookingManager, "getBookings").resolves([makeBooking()]);
+
+    const result = await PdfService.generateAggregatedReceipt(
+      "tenant-1",
+      ["booking-1"],
+      "BLG-1-1",
+      { groupBookingId: "group-1" },
+    );
+
+    assert.ok(result.buffer.toString().includes("pdf-items--summary"));
+  });
+
+  it("stays empty in the preview, as on a single receipt", () => {
+    const data = buildSampleData("receipt", "detailed");
+    const html = Handlebars.compile(TEMPLATE)(data);
+
+    assert.strictEqual(data.isAggregated, false);
+    assert.strictEqual(data.bookings, undefined);
+    assert.ok(!html.includes("BK-2026-0042"));
   });
 });

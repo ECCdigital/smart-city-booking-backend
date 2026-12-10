@@ -138,8 +138,17 @@ function buildCompactMetaHtml(booking, tableMeta) {
   return parts.length ? parts.join(" &nbsp;·&nbsp; ") : null;
 }
 
+/**
+ * Every switch off: the item table without booking number, period and
+ * payment, as `bookingItemsTable` of a receipt renders it.
+ */
+const HIDDEN_PDF_BOOKING_TABLE_META = Object.fromEntries(
+  PDF_BOOKING_TABLE_META_KEYS.map((key) => [key, false]),
+);
+
 module.exports = {
   DEFAULT_PDF_BOOKING_TABLE_META,
+  HIDDEN_PDF_BOOKING_TABLE_META,
   PDF_BOOKING_TABLE_META_KEYS,
   resolveBookingTableMeta,
   enrichBookingTableMeta,

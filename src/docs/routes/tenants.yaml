@@ -153,6 +153,14 @@
           of an existing tenant needs no contact fields.
           `secret_required`: `__stored_secret__` for a secret whose server or
           account changed (`params.missing`).
+          `Invalid PDF template "receiptTemplate": …`: a receipt template that
+          is new or differs from the stored one lacks its booking table.
+          Accepted are `{{{bookingEntries}}}`, a table partial
+          (`{{> pdfBookingItemsTable}}`, `{{> pdfAggregatedReceiptTable}}`), or
+          `{{{bookingItemsTable}}}` together with `{{booking.id}}`,
+          `{{booking.period}}`, `{{booking.paymentDate}}` and
+          `{{booking.paymentMethod}}`; the message names what is missing. A
+          template stored unchanged is not checked for it.
       "403":
         description: Neither owner of the tenant named by `id` nor instance owner, or no right to pick the medium
       "409":
