@@ -449,6 +449,7 @@ const CATALOG_ORDER = [
   "hasCancellationFee",
   "alreadyPaid",
   "timeBeforeStartLabel",
+  "appliedTierLabel",
   "hoursBeforeStart",
   "daysBeforeStart",
   "bookingId",
@@ -704,6 +705,17 @@ describe("Variablenkatalog: templateVariableCatalog", function () {
     expect(byName.groupBookingId.sampleAggregated).to.equal("GB-123456");
     expect(byName.isAggregated.sample).to.equal(false);
     expect(byName.isAggregated.sampleAggregated).to.equal(true);
+  });
+
+  it("lists appliedTierLabel for the cancellation mail, the tier the mail already gets", function () {
+    const entry = catalog().find((e) => e.name === "appliedTierLabel");
+
+    expect(entry, "appliedTierLabel").to.exist;
+    expect(entry.snippets).to.deep.equal(["booking-cancel"]);
+    expect(entry.label).to.equal("Angewandte Erstattungsstufe");
+    expect(entry.kind).to.equal("text");
+    expect(entry.description).to.be.a("string").and.not.equal("");
+    expect(entry.sample).to.equal("bis 14 Tage vor Beginn");
   });
 
   it("scopes the cancellation and payment variables to their snippets", function () {
