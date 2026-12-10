@@ -434,7 +434,7 @@ describe("Mail-Variable: filled by the booking state over compose", function () 
  * `templateVariableCatalog`, and over the lifecycle harness with a snapshot.
  */
 
-/** The 19 entries of spec 2.3 and the withdrawal link, in picker order. */
+/** The 24 entries of the catalog in picker order: spec 2.3, its later additions and the withdrawal link. */
 const CATALOG_ORDER = [
   "tenantName",
   "supportEmail",
@@ -660,7 +660,7 @@ describe("Withdrawal hint under the booking details", function () {
 describe("Variablenkatalog: templateVariableCatalog", function () {
   const catalog = () => templateVariableCatalog({ tenantId: "stadthalle" });
 
-  it("lists the 20 entries in the order of the spec", function () {
+  it("lists the 24 entries in the order of the spec", function () {
     expect(catalog().map((entry) => entry.name)).to.deep.equal(CATALOG_ORDER);
   });
 
