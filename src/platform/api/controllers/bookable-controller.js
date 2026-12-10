@@ -302,6 +302,7 @@ class BookableController {
       }
 
       // A copy is compared with its original's location (`duplicateOf`).
+      // `getBookable` reads `this`, so it is not handed over bare.
       bookable.location = LocationGuard.storable(
         bookable.location,
         await originalLocation(request, (id, tenantId, scope) =>

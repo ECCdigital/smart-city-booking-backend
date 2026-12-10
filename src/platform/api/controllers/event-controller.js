@@ -132,9 +132,7 @@ class EventController {
       // original's (`duplicateOf`).
       event.location = LocationGuard.storable(
         event.location,
-        await originalLocation(request, (id, tenantId, scope) =>
-          EventManager.getEvent(id, tenantId, scope),
-        ),
+        await originalLocation(request, EventManager.getEvent),
       );
       await MediaReferenceGuard.assertEventStorable(
         event,
