@@ -145,4 +145,33 @@ describe("Tarif on the bound of two Tarifs", function () {
     );
     assert.strictEqual(tarif, 5);
   });
+
+  it("keeps the start of a Tarif before a Tarif without bounds (1 item of 1 to 5 items)", async function () {
+    const tarif = await tarifOf(
+      bookable("per-item", [category(5, 1, 5), category(10, null, null)]),
+      { ...sixToEight, amount: 1 },
+    );
+    assert.strictEqual(tarif, 5);
+  });
+
+  it("keeps the start of a Tarif before an open Tarif (exactly 2 hours of 2 to 3 hours)", async function () {
+    const tarif = await tarifOf(
+      bookable("per-hour", [category(12, 2, 3), category(20, 0, null)]),
+      sixToEight,
+    );
+    assert.strictEqual(tarif, 12);
+  });
+
+  it("gives a Tarif for exactly one amount its amount (5 of 5 to 5 and 1 to 5 items)", async function () {
+    for (const categories of [
+      [category(4, 5, 5), category(5, 1, 5)],
+      [category(5, 1, 5), category(4, 5, 5)],
+    ]) {
+      const tarif = await tarifOf(bookable("per-item", categories), {
+        ...sixToEight,
+        amount: 5,
+      });
+      assert.strictEqual(tarif, 4);
+    }
+  });
 });
