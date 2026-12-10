@@ -10,6 +10,10 @@ const LocationGuard = require("../../../commons/services/location/location-guard
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const { answerMetaValues } = require("./meta-values-answer");
 const {
+  wantsPublication,
+  settledCatalogSwitch,
+} = require("../../../commons/services/supervision/offer-gate");
+const {
   scopeOf,
   reachesOf,
 } = require("../../../commons/services/authorization");
@@ -114,10 +118,11 @@ class EventController {
       } = request;
 
       const withTicketsBoolean = withTickets === "true";
+      event.isListedInCatalog = settledCatalogSwitch(event);
 
       if (
         (await EventManager.checkPublicEventCount(tenant)) === false &&
-        event.isPublic
+        wantsPublication(event)
       ) {
         throw new Error(`Maximum number of  public  events reached.`);
       }
@@ -170,7 +175,12 @@ class EventController {
         event.ownerUserId = existingEvent.ownerUserId;
       }
 
-      if (!existingEvent.isPublic && event.isPublic) {
+      event.isListedInCatalog = settledCatalogSwitch(
+        request.body,
+        existingEvent,
+      );
+
+      if (!wantsPublication(existingEvent) && wantsPublication(event)) {
         if ((await EventManager.checkPublicEventCount(tenant)) === false) {
           throw new Error(`Maximum number of public events reached.`);
         }

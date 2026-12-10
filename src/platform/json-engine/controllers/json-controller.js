@@ -16,6 +16,10 @@ const {
 const {
   GroupBookingPermissions,
 } = require("../../../commons/utilities/group-booking-permissions");
+const {
+  asksToBeListed,
+  listingChannelOf,
+} = require("../../../commons/services/supervision/offer-gate");
 const { NotFoundError } = require("../../../errors/BaseError");
 const { failRequestWith } = require("../../../middleware/logger");
 
@@ -27,6 +31,10 @@ const { failRequestWith } = require("../../../middleware/logger");
  * event what is listed of them, a tenant without a public projection a
  * 404. On top of it the tenant's own catalog participation and the
  * bookable's own permissions (`hasAccess`), which are no supervision.
+ *
+ * Its lists are the websites' unless the query names `channel=catalog`
+ *: the storefront's catalog asks so, an
+ * embedding site does not.
  */
 class JSONController {
   // The catalog access refusals are the typed errors of the errors module
@@ -91,12 +99,17 @@ class JSONController {
 
   /**
    * Related bookables are a list, so they follow the listed rule, not the
-   * reached one (ADR 0003, ECCdigital/tickets#556): an offer without
-   * `isPublic` is known only to whoever holds its checkout link, staff
-   * included.
+   * reached one (ADR 0003, ECCdigital/tickets#556): an offer not listed in
+   * the request's channel is known only to whoever holds its checkout
+   * link, staff included.
    */
-  static _isListedRelated(bookable) {
-    return bookable.isPublic === true;
+  static _isListedRelated(bookable, scope) {
+    return asksToBeListed(bookable, scope.channel);
+  }
+
+  /** The route's scope with the channel its lists ask in. */
+  static _scopeOf(req) {
+    return { ...scopeOf(req), channel: listingChannelOf(req.query?.channel) };
   }
 
   static async getBookables(req, res) {
@@ -118,10 +131,8 @@ class JSONController {
 
     try {
       const userRoles = await JSONController.getUserRoles(tenantId, identity);
-      let bookables = await BookableManager.getBookables(
-        tenantId,
-        scopeOf(req),
-      );
+      const scope = JSONController._scopeOf(req);
+      let bookables = await BookableManager.getBookables(tenantId, scope);
 
       bookables = bookables.filter((bookable) => {
         return JSONController.hasAccess(bookable, identity, userRoles);
@@ -147,7 +158,7 @@ class JSONController {
           ? await BookableManager.getBookablesByIds(
               tenantId,
               allRelatedIds,
-              scopeOf(req),
+              scope,
             )
           : [];
 
@@ -182,7 +193,7 @@ class JSONController {
           .filter(
             (b) =>
               b &&
-              JSONController._isListedRelated(b) &&
+              JSONController._isListedRelated(b, scope) &&
               JSONController.hasAccess(b, identity, userRoles),
           );
         pub.relatedBookables = await Promise.all(
@@ -224,11 +235,8 @@ class JSONController {
     try {
       const userRoles = await JSONController.getUserRoles(tenantId, identity);
       const exportOptions = { identity, userRoles, cancellationRefundTiers };
-      const bookable = await BookableManager.getBookable(
-        id,
-        tenantId,
-        scopeOf(req),
-      );
+      const scope = JSONController._scopeOf(req);
+      const bookable = await BookableManager.getBookable(id, tenantId, scope);
 
       if (!bookable?.id) {
         return res.status(404).json({
@@ -261,13 +269,13 @@ class JSONController {
             ? await BookableManager.getBookablesByIds(
                 tenantId,
                 bookable.relatedBookableIds,
-                scopeOf(req),
+                scope,
               )
             : [];
 
         pub.relatedBookables = relatedBookables.filter(
           (b) =>
-            JSONController._isListedRelated(b) &&
+            JSONController._isListedRelated(b, scope) &&
             JSONController.hasAccess(b, identity, userRoles),
         );
         pub.relatedBookables = await Promise.all(
@@ -312,7 +320,10 @@ class JSONController {
     try {
       const identity = req.user;
       const userRoles = await JSONController.getUserRoles(tenantId, identity);
-      let events = await EventManager.getEvents(tenantId, scopeOf(req));
+      let events = await EventManager.getEvents(
+        tenantId,
+        JSONController._scopeOf(req),
+      );
       const checkoutInstance = await InstanceManager.getInstance();
       const exportOptions = { identity, userRoles, cancellationRefundTiers };
 
@@ -345,7 +356,7 @@ class JSONController {
         const tickets = await BookableManager.getEventBookables(
           tenantId,
           event.id,
-          scopeOf(req),
+          JSONController._scopeOf(req),
         );
         event.tickets = await Promise.all(
           tickets.map((ticket) =>
@@ -383,7 +394,11 @@ class JSONController {
     try {
       const identity = req.user;
       const userRoles = await JSONController.getUserRoles(tenantId, identity);
-      const event = await EventManager.getEvent(id, tenantId, scopeOf(req));
+      const event = await EventManager.getEvent(
+        id,
+        tenantId,
+        JSONController._scopeOf(req),
+      );
       const checkoutInstance = await InstanceManager.getInstance();
       const exportOptions = { identity, userRoles, cancellationRefundTiers };
 
@@ -391,7 +406,7 @@ class JSONController {
         const tickets = await BookableManager.getEventBookables(
           tenantId,
           event.id,
-          scopeOf(req),
+          JSONController._scopeOf(req),
         );
 
         const publicEvent = event.exportPublic({ absoluteMediaUrls: true });

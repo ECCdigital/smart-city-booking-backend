@@ -269,6 +269,7 @@ describe("SupervisionService.changeTenantLevel", function () {
             title: "Saal",
             submittedAt: SUBMITTED,
             isPublic: true,
+            wantsPublication: true,
           },
           {
             offerType: "event",
@@ -276,6 +277,7 @@ describe("SupervisionService.changeTenantLevel", function () {
             title: "Konzert",
             submittedAt: LATER,
             isPublic: false,
+            wantsPublication: false,
           },
         ],
       });

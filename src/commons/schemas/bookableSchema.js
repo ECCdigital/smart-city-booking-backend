@@ -111,6 +111,9 @@ const bookableSchemaDefinition = {
   title: { type: String, required: true },
   description: { type: String, default: "" },
   isPublic: { type: Boolean, default: false },
+  // Listed in the catalog of the storefront; `isPublic` lists it on
+  // websites.
+  isListedInCatalog: { type: Boolean, default: false },
   // The sort priority (glossary "Sortierpriorität", ADR 0005): a whole
   // number, higher stands further ahead. The entity rounds and holds it to
   // 0..100, leniently, so there is no min/max here to fail validation.

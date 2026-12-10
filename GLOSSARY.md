@@ -381,7 +381,7 @@ Der Stand der Prüfung eines Angebots durch den Instanz-Owner: _ausstehend_, _fr
 _Avoid_: Review, Moderation, approved (als Feldname im Gespräch), isPublic (das ist der Wunsch des Mandanten, nicht die Entscheidung)
 
 **Veröffentlichungswunsch (eines Angebots)**:
-Die vom Mandanten getroffene Wahl, ein Angebot öffentlich in Listen und Katalogen auszuspielen, unabhängig von der Entscheidung des Instanz-Owners. Bleibt auch bei Ablehnung bestehen; ohne Veröffentlichungswunsch kann ein Buchungsobjekt oder Event per Direktlink erreichbar und buchbar sein, bei beaufsichtigten Mandanten aber nur mit freigegebenem Prüfstatus und bei Mandanten mit ausstehender Freigabe oder abgewiesenen Mandanten nie.
+Die vom Mandanten getroffene Wahl, ein Angebot öffentlich in Listen und Katalogen auszuspielen, unabhängig von der Entscheidung des Instanz-Owners. Zwei Schalter je Kanal, frei kombinierbar: „Auf Webseiten anzeigen“ (`isPublic`: HTML- und JSON-Engine, Feeds, iCal, Aggregate, öffentliche API-Listen) und „Im Katalog anzeigen“ (`isListedInCatalog`: Katalog der Storefront); der Wunsch besteht, wenn einer von beiden an ist. Bleibt auch bei Ablehnung bestehen; ohne Veröffentlichungswunsch kann ein Buchungsobjekt oder Event per Direktlink erreichbar und buchbar sein, bei beaufsichtigten Mandanten aber nur mit freigegebenem Prüfstatus und bei Mandanten mit ausstehender Freigabe oder abgewiesenen Mandanten nie.
 _Avoid_: isPublic (als Sprechbegriff), Freigabe (das ist die Entscheidung des Instanz-Owners), öffentlich (als tatsächliche Sichtbarkeit)
 
 **Einreichung (eines Angebots)**:

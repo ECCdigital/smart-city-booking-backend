@@ -5,10 +5,11 @@
  * delivery form:
  *
  *   listed    lists, catalog, feeds, calendar and occupancy aggregates,
- *             embedded lists - the offer asks to be listed (`isPublic`)
- *             and the tenant lets it out
+ *             embedded lists - the offer asks to be listed in the channel
+ *             (`isPublic` on websites, `isListedInCatalog` in the
+ *             catalog) and the tenant lets it out
  *   reached   a direct link and a new self-booking - the tenant lets it
- *             out, `isPublic` is no requirement
+ *             out, no listing switch is a requirement
  *
  * A list method of a manager projects with `listed`, a method that names
  * an id with `reached` (ADR 0003, decision 2). Both load the tenant once
@@ -44,16 +45,20 @@ const {
 const { PUBLIC_SUPERVISION_LEVELS } = require("./supervision-constants");
 
 /**
- * The offers of a tenant the public sees in a list.
+ * The offers of a tenant the public sees in a list of a channel. A ticket
+ * asks with its own switches; its event has to be reachable.
  *
  * @param {string} tenantId
  * @param {Object[]} offers Bookables or events of the tenant
+ * @param {string} [channel] One of `LISTING_CHANNELS`, the websites if none
  * @returns {Promise<Object[]>} The listed offers
  * @throws {NotFoundError} `tenant_not_found` for a tenant without a
  *   public projection
  */
-async function listed(tenantId, offers) {
-  return project(tenantId, offers, isOfferListable);
+async function listed(tenantId, offers, channel) {
+  return project(tenantId, offers, (params) =>
+    isOfferListable({ ...params, channel }),
+  );
 }
 
 /**

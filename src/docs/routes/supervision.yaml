@@ -40,12 +40,17 @@
 # an approved bookable passes the offer gate. List-type delivery
 # (`/api/{tenant}/bookables/public`, `/calendar/occupancy` without `ids`, the
 # JSON and HTML engines incl. related bookables and tickets) shows a bookable
-# that asks to be listed (`isPublic`) and - under supervision - is approved.
+# that asks to be listed in the channel and - under supervision - is
+# approved. Two channels, each with its own switch:
+# the websites (`isPublic`) - every list above - and the catalog
+# (`isListedInCatalog`) - the counters of `/api/catalog/bundle` and the JSON
+# engine on `?channel=catalog`, as the storefront's catalog asks. The
+# publication wish that submits an offer for review is either switch.
 # Detail-type delivery under the public reach (`/bookables/public/{id}`,
 # `/bookables/{id}/prices|openingHours|availability*|block-periods|occupancy|
 # bookings?public=true`, `/checkout/permissions/{id}` v1 and v2,
-# `/calendar/occupancy?ids=`) follows the direct-link rule: `isPublic` is no
-# requirement, under supervision the approval is; otherwise
+# `/calendar/occupancy?ids=`) follows the direct-link rule: no listing switch
+# is a requirement, under supervision the approval is; otherwise
 # `404 offer_not_found`, naming no reason. Every checkout entrance reads as
 # the public and finds no such bookable (`checkout.bookable_not_found`).
 #

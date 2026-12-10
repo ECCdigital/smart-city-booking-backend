@@ -6,9 +6,12 @@
     description: |
       Creates an event in the tenant of the path (a `tenantId` in the body
       is overwritten), owned by the signed-in user. The review is the review
-      service's alone; a body with `isPublic: true` is a publication wish
-      and submits the event. With `withTickets=true` a ticket (a bookable of
-      type `ticket`, bookable and public) is created for the event too.
+      service's alone; a body with `isPublic: true` or
+      `isListedInCatalog: true` is a publication wish and submits the event.
+      A body without `isListedInCatalog` takes it from `isPublic`; a listing
+      switch that is no boolean is refused (`invalid_type_boolean`). With
+      `withTickets=true` a ticket (a bookable of type `ticket`, bookable and
+      listed in both channels) is created for the event too.
       Needs `manageBookables.create` (`event.create`), and the right to
       read the media the event references (`media.read`).
       ECCdigital/tickets#1313.
@@ -40,6 +43,10 @@
                 description: Name, teaser, description, dates, tags, flags
               isPublic:
                 type: boolean
+                description: „Auf Webseiten anzeigen“
+              isListedInCatalog:
+                type: boolean
+                description: „Im Katalog anzeigen“; without it, as `isPublic`
               format:
                 type: integer
                 enum: [0, 1, 2]
@@ -191,6 +198,8 @@ components:
           type: string
           description: The signed-in user who created it
         isPublic:
+          type: boolean
+        isListedInCatalog:
           type: boolean
         format:
           type: integer

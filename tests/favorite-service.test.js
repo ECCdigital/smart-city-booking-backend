@@ -52,6 +52,7 @@ const room = (overrides = {}) =>
     title: "Raum",
     type: "room",
     isPublic: true,
+    isListedInCatalog: true,
     ...overrides,
   });
 const concert = (id = "E1", overrides = {}) =>
@@ -59,6 +60,7 @@ const concert = (id = "E1", overrides = {}) =>
     id,
     tenantId: TENANT,
     isPublic: true,
+    isListedInCatalog: true,
     information: { name: "Sommerkonzert" },
     ...overrides,
   });
@@ -393,17 +395,17 @@ describe("FavoriteService", function () {
       });
     });
 
-    it("answers unlisted, with the offer, for an offer the public reaches by a direct link alone (isPublic false)", async function () {
+    it("answers unlisted, with the offer, for an offer the public reaches by a direct link alone (not in the catalog)", async function () {
       sinon
         .stub(FavoriteManager, "getFavorites")
         .resolves([favoriteOn("bookable", "room"), favoriteOn("event", "E1")]);
       bookablesAnswering({
-        domain: [room({ isPublic: false })],
-        public: [room({ isPublic: false })],
+        domain: [room({ isListedInCatalog: false })],
+        public: [room({ isListedInCatalog: false })],
       });
       sinon
         .stub(EventManager, "getEventsByIds")
-        .resolves([concert("E1", { isPublic: false })]);
+        .resolves([concert("E1", { isListedInCatalog: false })]);
 
       const entries = await FavoriteService.getFavoriteOffers({
         userId: USER,
@@ -413,7 +415,10 @@ describe("FavoriteService", function () {
         ["room", "unlisted", true],
         ["E1", "unlisted", true],
       ]);
-      expect(entries[0].offer).to.include({ id: "room", isPublic: false });
+      expect(entries[0].offer).to.include({
+        id: "room",
+        isListedInCatalog: false,
+      });
       expect(entries[1].offer.information.name).to.equal("Sommerkonzert");
     });
 
@@ -535,6 +540,7 @@ describe("FavoriteService", function () {
           eventId: "E1",
           title: "Ticket",
           isPublic: true,
+          isListedInCatalog: true,
           review: { status: "approved" },
         });
       sinon

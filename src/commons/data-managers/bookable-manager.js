@@ -14,6 +14,10 @@ const { REACH } = require("../services/authorization/policy");
 const EventManager = require("./event-manager");
 const projection = require("../services/supervision/public-projection");
 const {
+  wantsPublicationQuery,
+  wantsPublicationExpression,
+} = require("../services/supervision/offer-gate");
+const {
   REVIEW_STATUS,
 } = require("../services/supervision/supervision-constants");
 
@@ -80,9 +84,10 @@ class BookableManager {
   /**
    * The bookables of a tenant within a reach (ADR 0002, ADR 0003): under
    * `public` the public's list - what the public projection lists of the
-   * tenant's bookables (`listed`), which throws `tenant_not_found` for a
-   * tenant without one; under every other reach the own condition in the
-   * query.
+   * tenant's bookables (`listed`) in the scope's `channel` (the websites
+   * unless it names the catalog), which throws
+   * `tenant_not_found` for a tenant without one; under every other reach
+   * the own condition in the query.
    *
    * @param {string} tenantId
    * @param {{reach: string, userId?: string|null}} scope
@@ -92,7 +97,7 @@ class BookableManager {
    */
   static async _within(tenantId, scope, find) {
     if (scope?.reach === REACH.PUBLIC) {
-      return projection.listed(tenantId, await find({}));
+      return projection.listed(tenantId, await find({}), scope.channel);
     }
     return find(ownCondition("bookable", scope));
   }
@@ -578,7 +583,16 @@ class BookableManager {
         "review.status": REVIEW_STATUS.PENDING,
         ...ownCondition("bookable", scope),
       },
-      { _id: 0, id: 1, tenantId: 1, title: 1, type: 1, isPublic: 1, review: 1 },
+      {
+        _id: 0,
+        id: 1,
+        tenantId: 1,
+        title: 1,
+        type: 1,
+        isPublic: 1,
+        isListedInCatalog: 1,
+        review: 1,
+      },
     )
       .sort({ "review.submittedAt": 1, id: 1 })
       .lean();
@@ -663,7 +677,7 @@ class BookableManager {
 
     const count = await BookableModel.countDocuments({
       tenantId: tenantId,
-      isPublic: true,
+      ...wantsPublicationQuery(),
     });
 
     return count < maxBookables;
@@ -681,7 +695,11 @@ class BookableManager {
         $group: {
           _id: null,
           total: { $sum: 1 },
-          public: { $sum: { $cond: ["$isPublic", 1, 0] } },
+          public: {
+            $sum: {
+              $cond: [wantsPublicationExpression(), 1, 0],
+            },
+          },
           bookable: { $sum: { $cond: ["$isBookable", 1, 0] } },
           byType: { $push: "$type" },
         },

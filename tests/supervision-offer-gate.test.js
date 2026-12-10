@@ -8,9 +8,13 @@
 const { expect } = require("chai");
 
 const {
+  LISTING_CHANNELS,
   isTenantPubliclyVisible,
   isOfferListable,
   isOfferReachable,
+  wantsPublication,
+  wantsPublicationQuery,
+  wantsPublicationExpression,
 } = require("../src/commons/services/supervision/offer-gate");
 const {
   SUPERVISION_LEVELS,
@@ -135,5 +139,79 @@ describe("supervision offer gate: the review part", function () {
           .false;
       }
     }
+  });
+});
+
+/**
+ * Websites and catalog apart: `isPublic` lists
+ * on websites, `isListedInCatalog` in the catalog, freely combined; the
+ * direct link asks neither, and the wish is either one.
+ */
+describe("supervision offer gate: the listing channels", function () {
+  const { WEBSITES, CATALOG } = LISTING_CHANNELS;
+  const approved = { status: "approved" };
+  const COMBINATIONS = [
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ];
+
+  for (const [isPublic, isListedInCatalog] of COMBINATIONS) {
+    const offer = { isPublic, isListedInCatalog };
+
+    it(`websites ${isPublic}, catalog ${isListedInCatalog}: listed in each channel by its own switch, reached by direct link`, function () {
+      expect(
+        isOfferListable({ tenant: free, offer, channel: WEBSITES }),
+      ).to.equal(isPublic);
+      expect(
+        isOfferListable({ tenant: free, offer, channel: CATALOG }),
+      ).to.equal(isListedInCatalog);
+      expect(isOfferReachable({ tenant: free, offer })).to.equal(true);
+      expect(wantsPublication(offer)).to.equal(isPublic || isListedInCatalog);
+    });
+
+    it(`websites ${isPublic}, catalog ${isListedInCatalog}: under supervision only with an approved review`, function () {
+      for (const channel of [WEBSITES, CATALOG]) {
+        expect(isOfferListable({ tenant: supervised, offer, channel })).to.be
+          .false;
+      }
+      const reviewed = { ...offer, review: approved };
+      expect(
+        isOfferListable({
+          tenant: supervised,
+          offer: reviewed,
+          channel: CATALOG,
+        }),
+      ).to.equal(isListedInCatalog);
+      expect(
+        isOfferListable({
+          tenant: supervised,
+          offer: reviewed,
+          channel: WEBSITES,
+        }),
+      ).to.equal(isPublic);
+      expect(isOfferReachable({ tenant: supervised, offer: reviewed })).to.be
+        .true;
+    });
+  }
+
+  it("asks the database for the wish by the same switches", function () {
+    expect(wantsPublicationQuery()).to.deep.equal({
+      $or: [{ isPublic: true }, { isListedInCatalog: true }],
+    });
+    expect(wantsPublicationExpression()).to.deep.equal({
+      $or: ["$isPublic", "$isListedInCatalog"],
+    });
+    // A fresh filter each call: a caller may not change the next one's.
+    expect(wantsPublicationQuery()).to.not.equal(wantsPublicationQuery());
+  });
+
+  it("reads a list that names no channel as the websites", function () {
+    const catalogOnly = { isPublic: false, isListedInCatalog: true };
+    expect(isOfferListable({ tenant: free, offer: catalogOnly })).to.be.false;
+    expect(
+      isOfferListable({ tenant: free, offer: catalogOnly, channel: "other" }),
+    ).to.be.false;
   });
 });

@@ -291,4 +291,45 @@ describe("supervision: the public projection of the offers", function () {
       });
     });
   });
+
+  describe("the listing channels", function () {
+    const offers = () => [
+      bookable({ id: "web", isPublic: true, isListedInCatalog: false }),
+      bookable({ id: "cat", isPublic: false, isListedInCatalog: true }),
+      bookable({ id: "both", isPublic: true, isListedInCatalog: true }),
+      bookable({ id: "none", isPublic: false, isListedInCatalog: false }),
+    ];
+
+    it("lists on websites by isPublic, also when no channel is named", async function () {
+      expect(ids(await listed(T, offers(), "websites"))).to.deep.equal([
+        "web",
+        "both",
+      ]);
+      expect(ids(await listed(T, offers()))).to.deep.equal(["web", "both"]);
+    });
+
+    it("lists in the catalog by isListedInCatalog", async function () {
+      expect(ids(await listed(T, offers(), "catalog"))).to.deep.equal([
+        "cat",
+        "both",
+      ]);
+    });
+
+    it("reaches every combination by direct link", async function () {
+      expect(ids(await reached(T, offers()))).to.deep.equal([
+        "web",
+        "cat",
+        "both",
+        "none",
+      ]);
+    });
+
+    it("lets a ticket ask with its own switches, its event reachable", async function () {
+      events = [event({ isPublic: false, isListedInCatalog: true })];
+      const tk = ticket({ isPublic: true, isListedInCatalog: false });
+
+      expect(ids(await listed(T, [tk], "websites"))).to.deep.equal(["tk"]);
+      expect(ids(await listed(T, [tk], "catalog"))).to.deep.equal([]);
+    });
+  });
 });
