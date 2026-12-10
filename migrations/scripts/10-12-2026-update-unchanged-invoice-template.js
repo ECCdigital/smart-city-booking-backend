@@ -9,7 +9,9 @@ const read = (relative) =>
 // printed an empty payment period, bank account and location; a copy still
 // equal to it takes the current default. A changed copy stays, and so does
 // a copy of an older default.
-const PREVIOUS = read("../templates/default-invoice-template-v4.4.1.temp.html");
+const PREVIOUS = read(
+  "../lib/templates/default-invoice-template-v4.4.1.temp.html",
+);
 const CURRENT = read(
   "../../src/commons/pdf-service/templates/default-invoice-template.temp.html",
 );
