@@ -378,8 +378,8 @@ class PdfService {
     return formatters.formatAmount(value);
   }
 
-  static translatePayMethod(value) {
-    return formatters.translatePayMethod(value);
+  static translatePayMethod(value, paymentProvider) {
+    return formatters.translatePayMethod(value, paymentProvider);
   }
 
   static async generateSingleReceipt(tenantId, bookingId, receiptNumber) {
@@ -1517,7 +1517,10 @@ class PdfService {
       id: booking.id,
       period,
       paymentDate,
-      paymentMethod: formatters.translatePayMethod(booking.paymentMethod),
+      paymentMethod: formatters.translatePayMethod(
+        booking.paymentMethod,
+        booking.paymentProvider,
+      ),
       hasPayment: options.includePayment === true && booking.timePaid > 0,
       summaryItems: PdfService._buildSummaryItems(booking, allBookables),
     };
@@ -1970,7 +1973,10 @@ class PdfService {
         id: booking.id,
         period,
         paymentDate,
-        paymentMethod: formatters.translatePayMethod(booking.paymentMethod),
+        paymentMethod: formatters.translatePayMethod(
+          booking.paymentMethod,
+          booking.paymentProvider,
+        ),
         nettoEur: tableTotals.nettoEur,
         netto: tableTotals.netto,
         vat: tableTotals.vat,

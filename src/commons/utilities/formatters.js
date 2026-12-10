@@ -111,7 +111,9 @@ class Formatters {
     }
   }
 
-  static translatePayMethod(value) {
+  static translatePayMethod(value, paymentProvider) {
+    // Paid by invoice and marked as paid without a payment method.
+    if (!value && paymentProvider === "invoice") return "Rechnung";
     switch (value) {
       case "CASH":
         return "Bar";

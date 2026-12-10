@@ -84,6 +84,31 @@ describe("pdf-formatters", () => {
     assert.strictEqual(formatters.translatePayMethod("CASH"), "Bar");
     assert.strictEqual(formatters.translatePayMethod("NOPE"), "Unbekannt");
   });
+
+  it("names the invoice where the administration gave no payment method", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("", "invoice"),
+      "Rechnung",
+    );
+    assert.strictEqual(
+      formatters.translatePayMethod(undefined, "invoice"),
+      "Rechnung",
+    );
+  });
+
+  it("keeps the payment method the administration gave for an invoice", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("TRANSFER", "invoice"),
+      "Überweisung",
+    );
+  });
+
+  it("keeps Unbekannt without a payment method for an online provider", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("", "pmPayment"),
+      "Unbekannt",
+    );
+  });
 });
 
 describe("PdfService.validateTemplate", () => {
@@ -218,6 +243,82 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("pdf-items--compact"));
     assert.ok(html.includes("Menge × Einzelpreis"));
     assert.ok(html.includes("bezahlt am"));
+  });
+
+  describe("payment method of a booking paid by invoice", () => {
+    const PAYMENT_METHOD_ROW = /Zahlungsmethode:\s*([^<]*?)\s*<br/;
+
+    const singleReceiptMethod = async (fields) => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        receiptTemplate: "",
+      });
+      sinon.stub(BookingManager, "getBooking").resolves(makeBooking(fields));
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateSingleReceipt(
+        "tenant-1",
+        "booking-1",
+        "BLG-1-1",
+      );
+      return result.buffer.toString().match(PAYMENT_METHOD_ROW)?.[1];
+    };
+
+    it("names Rechnung on the receipt without a payment method", async () => {
+      assert.strictEqual(
+        await singleReceiptMethod({
+          paymentMethod: "",
+          paymentProvider: "invoice",
+        }),
+        "Rechnung",
+      );
+    });
+
+    it("names the payment method the administration gave", async () => {
+      assert.strictEqual(
+        await singleReceiptMethod({
+          paymentMethod: "TRANSFER",
+          paymentProvider: "invoice",
+        }),
+        "Überweisung",
+      );
+    });
+
+    it("keeps Unbekannt for an online provider without a payment method", async () => {
+      assert.strictEqual(
+        await singleReceiptMethod({
+          paymentMethod: "",
+          paymentProvider: "pmPayment",
+        }),
+        "Unbekannt",
+      );
+    });
+
+    it("names Rechnung on the aggregated receipt of a series without a payment method", async () => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        receiptTemplate: "",
+      });
+      const fields = { paymentMethod: "", paymentProvider: "invoice" };
+      sinon
+        .stub(BookingManager, "getBookings")
+        .resolves([
+          makeBooking(fields),
+          makeBooking({ ...fields, id: "booking-2" }),
+        ]);
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateAggregatedReceipt(
+        "tenant-1",
+        ["booking-1", "booking-2"],
+        "BLG-1-1",
+        { groupBookingId: "group-1" },
+      );
+      const html = result.buffer.toString();
+
+      assert.ok(html.includes("Rechnung"));
+      assert.ok(!html.includes("Unbekannt"));
+    });
   });
 
   it("renders an aggregated invoice without _bookableUsed (regression)", async () => {
