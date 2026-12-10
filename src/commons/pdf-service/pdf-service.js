@@ -248,6 +248,10 @@ const MAX_TEMPLATE_SIZE_BYTES = 200 * 1024;
 
 const DEFAULT_TEMPLATE_CACHE = new Map();
 
+/** Whether the invoice app names a bank, an IBAN or a BIC: the invoice then shows its box „Bankverbindung“. */
+const hasBankDetails = (invoiceApp) =>
+  Boolean(invoiceApp.bank || invoiceApp.iban || invoiceApp.bic);
+
 class PdfService {
   /**
    * Renders a full HTML document to a PDF buffer.
@@ -551,9 +555,7 @@ class PdfService {
       bank: invoiceApp.bank,
       iban: invoiceApp.iban,
       bic: invoiceApp.bic,
-      hasBankDetails: Boolean(
-        invoiceApp.bank || invoiceApp.iban || invoiceApp.bic,
-      ),
+      hasBankDetails: hasBankDetails(invoiceApp),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
       location: tenant.location,
@@ -615,9 +617,7 @@ class PdfService {
       bank: invoiceApp.bank,
       iban: invoiceApp.iban,
       bic: invoiceApp.bic,
-      hasBankDetails: Boolean(
-        invoiceApp.bank || invoiceApp.iban || invoiceApp.bic,
-      ),
+      hasBankDetails: hasBankDetails(invoiceApp),
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
       mainContent,
       location: tenant.location,
