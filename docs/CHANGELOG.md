@@ -97,7 +97,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 - Replacing a customer upload that the staff accepted while the replacement was checked no longer reports success with both files at the field: `PUT …/customer-uploads/:fieldId/:mediaId` answers `409 customer_upload_already_reviewed`, and „Nachweise einreichen“ lists the file as refused with that code; the replacement is taken back. Rejected meanwhile, the replacement stays as the new file the field asks for
 - `media-cli relocate` moves encrypted customer uploads: it compared the encrypted blob at the target with the size and checksum of the plain bytes, so every customer upload failed and the old provider could never be retired. The blob now travels as it is (`application/octet-stream`), checked by its size at the target and, decrypted, against the size and checksum of the medium; one that does not decrypt with the instance's `CRYPTO_SECRET` stays where it is
 - A customer upload of an image that reads but does not decode - a JPEG or PNG cut off or garbled - is refused with `400 customer_upload_format_not_allowed`, as the type check refuses an image it cannot read, instead of a `500` when it is encoded anew
-- Payment method of a booking paid by invoice ([ECCdigital/tickets#1608](https://github.com/ECCdigital/tickets/issues/1608)): marked as paid without a payment method, receipts, the attendee list CSV and the template helper `payMethod` given the provider name „Rechnung“ instead of „Unbekannt“
+- Payment method of a booking paid by invoice ([ECCdigital/tickets#1608](https://github.com/ECCdigital/tickets/issues/1608)): marked as paid without a payment method, receipts and the attendee list CSV name „Rechnung“ instead of „Unbekannt“
 
 ## [4.5.1] — 2026-12-07
 

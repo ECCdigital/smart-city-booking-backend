@@ -96,6 +96,13 @@ describe("pdf-formatters", () => {
     );
   });
 
+  it("names the invoice whatever the case of its provider", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("", "Invoice"),
+      "Rechnung",
+    );
+  });
+
   it("keeps the payment method the administration gave for an invoice", () => {
     assert.strictEqual(
       formatters.translatePayMethod("TRANSFER", "invoice"),

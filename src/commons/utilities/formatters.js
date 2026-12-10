@@ -118,9 +118,12 @@ class Formatters {
    * The payment method of a booking paid by invoice (`paymentProvider`
    * `invoice`) that the administration marked as paid without naming one:
    * „Rechnung“. `null` where a method is given or the provider is another.
+   * The provider counts in any case, as checkout keeps „Invoice“ as given.
    */
   static invoicePayMethod(value, paymentProvider) {
-    return !value && paymentProvider === INVOICE_APP_ID ? "Rechnung" : null;
+    return !value && paymentProvider?.toLowerCase() === INVOICE_APP_ID
+      ? "Rechnung"
+      : null;
   }
 
   static translatePayMethod(value, paymentProvider) {
