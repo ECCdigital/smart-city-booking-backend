@@ -33,6 +33,7 @@ const {
   REVIEW_STATUS,
   effectiveLevelOf,
 } = require("./supervision-constants");
+const { ValidationError } = require("../../../errors/ValidationError");
 
 /** The channels an offer is listed in, each by its own switch. */
 const LISTING_CHANNELS = Object.freeze({
@@ -117,6 +118,40 @@ function wantsPublication(offer) {
 }
 
 /**
+ * The catalog switch a store or update body leaves the offer with, once
+ * the body's listing switches are checked. Runs before the limit of
+ * public offers and the publication wish read the switches.
+ *
+ * - A switch the body names (anything but undefined and null) has to be a
+ *   boolean: the limit counts only `true`, while Mongoose would store a
+ *   `"true"` or a `1` as `true`, past the limit and the submission.
+ * - A body without `isListedInCatalog` keeps the stored switch on an
+ *   edit and follows `isPublic` on a create. A client that knows only
+ *   `isPublic` neither takes an offer out of the catalog nor leaves a new
+ *   public offer out of it.
+ *
+ * @param {Object} body The request body
+ * @param {Object|null} [stored] The offer as stored, null on a create
+ * @returns {boolean} The `isListedInCatalog` to store
+ * @throws {ValidationError} `invalid_type_boolean` for a switch that is
+ *   no boolean
+ */
+function settledCatalogSwitch(body, stored = null) {
+  const errors = SWITCH_FIELDS.filter(
+    (field) => body?.[field] != null && typeof body[field] !== "boolean",
+  ).map((field) => ({ field, code: "invalid_type_boolean" }));
+  if (errors.length > 0) {
+    throw new ValidationError(errors);
+  }
+
+  const named = body?.isListedInCatalog;
+  if (named != null) {
+    return named;
+  }
+  return stored ? stored.isListedInCatalog === true : body?.isPublic === true;
+}
+
+/**
  * `wantsPublication` as a MongoDB query filter. A fresh object each call,
  * as the driver may cast a filter in place.
  *
@@ -177,6 +212,7 @@ module.exports = {
   isTenantPubliclyVisible,
   asksToBeListed,
   wantsPublication,
+  settledCatalogSwitch,
   wantsPublicationQuery,
   wantsPublicationExpression,
   isOfferListable,

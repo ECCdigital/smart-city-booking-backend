@@ -31,6 +31,7 @@ const {
 const ReviewService = require("../../../commons/services/supervision/review-service");
 const {
   wantsPublication,
+  settledCatalogSwitch,
 } = require("../../../commons/services/supervision/offer-gate");
 const {
   OFFER_TYPES,
@@ -282,6 +283,7 @@ class BookableController {
       bookable.ownerUserId = user.id;
       // The review is the review service's alone (supervision spec §3).
       bookable.review = emptyReview();
+      bookable.isListedInCatalog = settledCatalogSwitch(request.body);
 
       if (
         (await BookableManager.checkPublicBookableCount(bookable.tenantId)) ===
@@ -358,6 +360,11 @@ class BookableController {
       if (typeof namedOwner !== "string" || namedOwner.trim() === "") {
         bookable.ownerUserId = existingBookable.ownerUserId;
       }
+
+      bookable.isListedInCatalog = settledCatalogSwitch(
+        request.body,
+        existingBookable,
+      );
 
       if (!wantsPublication(existingBookable) && wantsPublication(bookable)) {
         if (

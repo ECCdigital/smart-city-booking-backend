@@ -11,6 +11,7 @@ const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const { answerMetaValues } = require("./meta-values-answer");
 const {
   wantsPublication,
+  settledCatalogSwitch,
 } = require("../../../commons/services/supervision/offer-gate");
 const {
   scopeOf,
@@ -117,6 +118,7 @@ class EventController {
       } = request;
 
       const withTicketsBoolean = withTickets === "true";
+      event.isListedInCatalog = settledCatalogSwitch(event);
 
       if (
         (await EventManager.checkPublicEventCount(tenant)) === false &&
@@ -167,6 +169,11 @@ class EventController {
       if (typeof namedOwner !== "string" || namedOwner.trim() === "") {
         event.ownerUserId = existingEvent.ownerUserId;
       }
+
+      event.isListedInCatalog = settledCatalogSwitch(
+        request.body,
+        existingEvent,
+      );
 
       if (!wantsPublication(existingEvent) && wantsPublication(event)) {
         if ((await EventManager.checkPublicEventCount(tenant)) === false) {
