@@ -154,6 +154,8 @@ Both public bookable routes name no persons, whoever asks: `ownerUserId`, `permi
 
 Returns a single bookable the public reaches by a direct link (no `isPublic` requirement, under supervision an approval). Optional auth, `manageBookables.readAny` reads whole, without the persons named above. `404` for a bookable the public cannot reach, naming no reason.
 
+With `?populate=true` the embedded related bookables are a list of the websites (`isPublic`); `&channel=catalog` lists them by `isListedInCatalog`, as the storefront's catalog asks.
+
 ### GET /api/:tenant/bookables
 
 Returns all bookables (including non-public). **Requires JWT.**

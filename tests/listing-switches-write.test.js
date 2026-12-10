@@ -2,7 +2,8 @@
  * The listing switches on the write paths of the API: a switch that is no
  * boolean is refused before the limit of public offers reads it, and a
  * body without `isListedInCatalog` keeps the stored catalog switch on an
- * edit and follows `isPublic` on a create (ECCdigital/tickets#1418).
+ * edit and follows `isPublic` on a create (ECCdigital/tickets#1418). The
+ * related bookables a public bookable embeds list in the query's channel.
  */
 
 const { expect } = require("chai");
@@ -14,6 +15,8 @@ const {
   BookableManager,
 } = require("../src/commons/data-managers/bookable-manager");
 const EventManager = require("../src/commons/data-managers/event-manager");
+const TenantManager = require("../src/commons/data-managers/tenant-manager");
+const { Bookable } = require("../src/commons/entities/bookable/bookable");
 const EventService = require("../src/commons/services/event-service");
 const ReviewService = require("../src/commons/services/supervision/review-service");
 const MediaReferenceGuard = require("../src/commons/services/media/media-reference-guard");
@@ -223,5 +226,44 @@ describe("listing switches on the write paths of events", function () {
     );
     expect(res.statusCode).to.equal(201);
     expect(update.firstCall.args[1].isListedInCatalog).to.equal(true);
+  });
+});
+
+describe("the related bookables of a public bookable by channel", function () {
+  afterEach(function () {
+    sinon.restore();
+  });
+
+  async function populatedWith(query) {
+    sinon.stub(BookableManager, "getBookable").resolves(
+      new Bookable({
+        id: "b1",
+        tenantId: "t1",
+        title: "Raum",
+        relatedBookableIds: ["b2"],
+      }),
+    );
+    const related = sinon
+      .stub(BookableManager, "getRelatedBookables")
+      .resolves([]);
+    sinon.stub(TenantManager, "getTenant").resolves({ id: "t1" });
+    await BookableController.getPublicBookable(
+      {
+        params: { tenant: "t1", id: "b1" },
+        query: { populate: "true", ...query },
+        reach: "public",
+      },
+      response(),
+      sinon.stub(),
+    );
+    return related.firstCall.args[2].channel;
+  }
+
+  it("lists them on websites without a channel", async function () {
+    expect(await populatedWith({})).to.equal("websites");
+  });
+
+  it("lists them in the catalog with channel=catalog", async function () {
+    expect(await populatedWith({ channel: "catalog" })).to.equal("catalog");
   });
 });

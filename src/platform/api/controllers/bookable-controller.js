@@ -32,6 +32,7 @@ const ReviewService = require("../../../commons/services/supervision/review-serv
 const {
   wantsPublication,
   settledCatalogSwitch,
+  listingChannelOf,
 } = require("../../../commons/services/supervision/offer-gate");
 const {
   OFFER_TYPES,
@@ -146,9 +147,14 @@ class BookableController {
       }
 
       if (request.query.populate === "true") {
+        // The related bookables are a list: in the channel the query
+        // names, the websites if none (`?channel=catalog`).
         bookable._populated = await BookableController._publicPopulation(
           bookable,
-          scopeOf(request),
+          {
+            ...scopeOf(request),
+            channel: listingChannelOf(request.query.channel),
+          },
         );
       }
 
@@ -180,7 +186,8 @@ class BookableController {
    * DTOs, without a review.
    *
    * @param {Bookable} bookable
-   * @param {{reach: string, userId?: string|null}} scope The reach of the request
+   * @param {{reach: string, userId?: string|null, channel?: string}} scope
+   *   The reach of the request; the related bookables list in its channel
    * @returns {Promise<{event: Object|null, relatedBookables: Object[]}>}
    */
   static async _publicPopulation(bookable, scope) {
