@@ -8,6 +8,11 @@ const { OFFER_TYPES } = require("./supervision/supervision-constants");
 const { emptyReview } = require("./supervision/review-transitions");
 
 class EventService {
+  /**
+   * Creates an event, with its ticket when `withTickets`.
+   *
+   * @returns {Promise<Event>} The event as stored, with its new id
+   */
   static async createEvent(tenantId, rawEvent, user, withTickets = false) {
     const event = new Event(rawEvent);
 
@@ -45,6 +50,7 @@ class EventService {
         actorUserId: user?.id ?? null,
       });
     }
+    return event;
   }
 
   /**

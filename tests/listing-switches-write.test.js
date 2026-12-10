@@ -187,7 +187,9 @@ describe("listing switches on the write paths of events", function () {
   it("lists a new public event in the catalog when the body names only isPublic", async function () {
     sinon.stub(EventManager, "checkPublicEventCount").resolves(true);
     sinon.stub(MediaReferenceGuard, "assertEventStorable").resolves();
-    const create = sinon.stub(EventService, "createEvent").resolves();
+    const create = sinon
+      .stub(EventService, "createEvent")
+      .resolves({ id: "e1" });
     const res = response();
     await EventController.createEvent(
       request({ information: { name: "Fest" }, isPublic: true }),

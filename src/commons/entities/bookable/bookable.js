@@ -1,5 +1,6 @@
 const { bookableSchemaDefinition } = require("../../schemas/bookableSchema");
 const SchemaUtils = require("../../utilities/schemaUtils");
+const { normalizeSortPriority } = require("./sort-priority");
 const {
   absoluteUrl,
   enrichAttachment,
@@ -36,6 +37,10 @@ class Bookable {
     Object.assign(this, defaults, filteredParams);
 
     this.customFields = params.customFields || undefined;
+
+    // One rule for creating, changing and loading (glossary
+    // "Sortierpriorität"): a bookable stored before the field reads as 50.
+    this.sortPriority = normalizeSortPriority(params.sortPriority);
 
     // Update timestamp on modification
     this.timeUpdated = Date.now();
@@ -311,6 +316,7 @@ class Bookable {
       type: this.type,
       title: this.title,
       description: this.description,
+      sortPriority: this.sortPriority,
       images: enrichMediaReferences(this.images, this.tenantId).map(
         (reference) => ({ ...reference, url: resolveUrl(reference.url) }),
       ),
@@ -442,6 +448,9 @@ class Bookable {
   }
 
   validate() {
+    // A value set after construction gets the same lenient rule.
+    this.sortPriority = normalizeSortPriority(this.sortPriority);
+
     SchemaUtils.validate(this, bookableSchemaDefinition);
 
     if (!Object.values(BOOKABLE_TYPES).includes(this.type)) {

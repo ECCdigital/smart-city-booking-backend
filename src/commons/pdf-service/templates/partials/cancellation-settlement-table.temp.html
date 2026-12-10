@@ -1,0 +1,32 @@
+{{#if booking}} {{#if tableMeta.showSingleBookingHeader}}
+<div class="pdf-booking-meta">
+  {{#if tableMeta.showBookingId}}Buchungsnummer: {{booking.id}}<br />{{/if}}
+  {{#if tableMeta.showBookingPeriod}}Buchungszeitraum: {{booking.period}}<br />{{/if}}
+</div>
+{{/if}} {{/if}}
+<table class="pdf-items pdf-items--detailed booked-items cancellation-settlement">
+  <thead>
+    <tr>
+      <th class="bi-title">Position</th>
+      <th class="num">Netto</th>
+      <th class="num">MwSt.</th>
+      <th class="num">Brutto</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{#each settlement.rows}}
+    <tr class="item">
+      <td class="bi-title">{{label}}</td>
+      <td class="num">{{netto}}</td>
+      <td class="num">{{vat}}</td>
+      <td class="num">{{brutto}}</td>
+    </tr>
+    {{/each}}
+    <tr class="netto brutto">
+      <td>{{settlement.remaining.label}}</td>
+      <td class="num">{{settlement.remaining.netto}}</td>
+      <td class="num">{{settlement.remaining.vat}}</td>
+      <td class="num">{{settlement.remaining.brutto}}</td>
+    </tr>
+  </tbody>
+</table>

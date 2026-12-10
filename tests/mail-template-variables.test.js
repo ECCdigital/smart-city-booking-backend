@@ -447,6 +447,7 @@ const CATALOG_ORDER = [
   "originalAmountEur",
   "refundPercentage",
   "hasCancellationFee",
+  "alreadyPaid",
   "timeBeforeStartLabel",
   "hoursBeforeStart",
   "daysBeforeStart",
@@ -469,12 +470,21 @@ describe("Mail-Variable: withdrawalUrl", function () {
   const PROBE = "withdrawalUrl=[{{withdrawalUrl}}]";
   const single = { tenantId: TENANT, bookingIds: ["B-1"] };
 
+  // Without a storefront the link is the mail to the tenant; with one it
+  // is the form, which other files set up.
+  let storeFrontUrl;
+
   beforeEach(function () {
     sinon.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    storeFrontUrl = process.env.STORE_FRONT_URL;
+    delete process.env.STORE_FRONT_URL;
   });
 
   afterEach(function () {
     sinon.restore();
+    if (storeFrontUrl !== undefined) {
+      process.env.STORE_FRONT_URL = storeFrontUrl;
+    }
   });
 
   async function renderFor(bookingOverrides, context = single) {
@@ -565,12 +575,21 @@ describe("Withdrawal hint under the booking details", function () {
   const HINT = "Sie können die Buchung innerhalb von 14 Tagen";
   const single = { tenantId: TENANT, bookingIds: ["B-1"] };
 
+  // Without a storefront the link is the mail to the tenant; with one it
+  // is the form, which other files set up.
+  let storeFrontUrl;
+
   beforeEach(function () {
     sinon.useFakeTimers({ now: NOW, toFake: ["Date"] });
+    storeFrontUrl = process.env.STORE_FRONT_URL;
+    delete process.env.STORE_FRONT_URL;
   });
 
   afterEach(function () {
     sinon.restore();
+    if (storeFrontUrl !== undefined) {
+      process.env.STORE_FRONT_URL = storeFrontUrl;
+    }
   });
 
   async function renderMail(type, company, context = single) {

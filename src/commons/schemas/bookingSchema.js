@@ -101,6 +101,15 @@ const cancellationRefundSchema = cancellationAuditSchema.clone().add({
   },
   refundCompletedAt: { type: Double, default: undefined },
   refundCompletedByUserId: { type: String, default: undefined },
+  // The fee an unpaid booking still owes after its cancellation: `open`
+  // until the administration marks it paid, present only where one is owed.
+  paymentState: {
+    type: String,
+    enum: Object.values(REFUND_STATE),
+    default: undefined,
+  },
+  paymentCompletedAt: { type: Double, default: undefined },
+  paymentCompletedByUserId: { type: String, default: undefined },
 });
 
 const attachmentSchemaDefinition = {
@@ -224,6 +233,20 @@ const bookingSchemaDefinition = {
   // its end for the deletion deadline of its customer uploads. Taken off
   // again when the booking is live once more.
   customerUploadEndedAt: { type: Double, default: null },
+  // When an admin edit last changed `timeBegin`, `timeEnd` or `priceEur`,
+  // and when an admin last answered „Keine neue Rechnung“ to the notice
+  // that the invoice no longer fits. Written by the
+  // amendment and the dismiss routes alone, never by a form. No default:
+  // a booking never edited or never dismissed has none.
+  invoiceRelevantChangedAt: { type: Double },
+  invoiceNoticeDismissedAt: { type: Double },
+  // The same for the payment link of a booking awaiting payment: when an
+  // admin edit last changed `priceEur`, when the payment link last went to
+  // the booker (the approval's notice or „Geänderten Link versenden“), and
+  // when an admin last answered „Nicht versenden“.
+  priceChangedAt: { type: Double },
+  paymentLinkSentAt: { type: Double },
+  paymentLinkNoticeDismissedAt: { type: Double },
 };
 
 module.exports = {

@@ -9,10 +9,12 @@
  */
 
 const createComponentLogger = require("../../../middleware/logger");
+const { BookableManager } = require("../../data-managers/bookable-manager");
 const BookingManager = require("../../data-managers/booking-manager");
 const EventManager = require("../../data-managers/event-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
+const { Bookable } = require("../../entities/bookable/bookable");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const {
   BookingConsistencyService,
@@ -37,6 +39,13 @@ const {
   UnauthorizedError,
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
+
+/**
+ * A ticket as the public bookable: no permitted persons or roles, no
+ * discounts, no configuration of the providers, no owner. Takes the entity
+ * or the copy a booking stores (`_bookableUsed`).
+ */
+const publicTicket = (ticket) => new Bookable(ticket).exportPublic();
 
 const logger = createComponentLogger("booking-service");
 const { logIntervention } = require("../booking-lifecycle/booking-log");
@@ -81,14 +90,17 @@ class BookingService {
       throw new NotFoundError("booking_not_found", { bookingId });
     }
 
+    const calculation = CancellationRefundService.calculate({
+      tenant,
+      booking,
+      origin: CANCELLATION_ORIGINS.ADMIN,
+      rejection: booking.status === STATUS.REQUESTED,
+    });
     return {
       bookingId,
-      ...CancellationRefundService.calculate({
-        tenant,
-        booking,
-        origin: CANCELLATION_ORIGINS.ADMIN,
-        rejection: booking.status === STATUS.REQUESTED,
-      }),
+      ...calculation,
+      timeBeforeStart:
+        CancellationRefundService.timeBeforeStartParts(calculation),
     };
   }
 
@@ -119,7 +131,13 @@ class BookingService {
       origin: CANCELLATION_ORIGINS.USER,
     });
 
-    return CancellationRefundService.toCustomerPreview(calculation, bookingId);
+    // The time before the start in days and hours, worded by the client
+    // in its language; the rule stays here.
+    return {
+      ...CancellationRefundService.toCustomerPreview(calculation, bookingId),
+      timeBeforeStart:
+        CancellationRefundService.timeBeforeStartParts(calculation),
+    };
   }
 
   static async getPublicCancellationRefundPreview(tenantId, bookingId, name) {
@@ -369,6 +387,36 @@ class BookingService {
     return await BookingManager.getEventBookings(tenantId, eventId, DOMAIN);
   }
 
+  /**
+   * The bookings of an event as `GET /api/:tenant/events/:id/bookings`
+   * answers them (ECCdigital/tickets#1308): as `getEventBookings`, but the
+   * ticket of each item (`_bookableUsed`, stored whole) as the public
+   * bookable, so no person, discount or provider configuration of another
+   * member's ticket leaves. The attendee list keeps the stored copy.
+   *
+   * @param {string} tenantId
+   * @param {string} eventId
+   * @param {{reach: string, userId?: string|null}} scope
+   * @returns {Promise<Booking[]>}
+   * @throws {NotFoundError} `event_not_found` for an event out of reach
+   */
+  static async getEventBookingsWithPublicTickets(tenantId, eventId, scope) {
+    const bookings = await BookingService.getEventBookings(
+      tenantId,
+      eventId,
+      scope,
+    );
+    bookings.forEach((booking) => {
+      if (!Array.isArray(booking.bookableItems)) return;
+      booking.bookableItems = booking.bookableItems.map((item) =>
+        item._bookableUsed
+          ? { ...item, _bookableUsed: publicTicket(item._bookableUsed) }
+          : item,
+      );
+    });
+    return bookings;
+  }
+
   /** The event within the reach, or the 404 that names no reason. */
   static async _eventWithinReach(tenantId, eventId, scope) {
     const event = await EventManager.getEvent(eventId, tenantId, scope);
@@ -376,6 +424,35 @@ class BookingService {
       throw new NotFoundError("event_not_found", { eventId });
     }
     return event;
+  }
+
+  /**
+   * The tickets of an event within the reach of the route (`event.tickets`,
+   * ECCdigital/tickets#1312): the event has to be within reach, its tickets
+   * are then the domain's to read - a ticket another user owns too. Only
+   * bookables of the type `ticket`, each in its public form plus its owner;
+   * the permitted persons, the discounts and the providers' configuration
+   * stay behind.
+   *
+   * @param {string} tenantId
+   * @param {string} eventId
+   * @param {{reach: string, userId?: string|null}} scope
+   * @returns {Promise<Object[]>}
+   * @throws {NotFoundError} `event_not_found` for an event out of reach
+   */
+  static async getEventTickets(tenantId, eventId, scope) {
+    await BookingService._eventWithinReach(tenantId, eventId, scope);
+    const bookables = await BookableManager.getEventBookables(
+      tenantId,
+      eventId,
+      DOMAIN,
+    );
+    return bookables
+      .filter((bookable) => bookable.type === "ticket")
+      .map((ticket) => ({
+        ...publicTicket(ticket),
+        ownerUserId: ticket.ownerUserId,
+      }));
   }
 
   /**
@@ -474,19 +551,80 @@ class BookingService {
     scope,
   ) {
     CancellationRefundService.validateRefundState(refundState);
-
-    const booking = await BookingManager.setRefundState(
+    return this._setSettlementState(
+      {
+        write: (...args) => BookingManager.setRefundState(...args),
+        field: "refundState",
+        logEvent: "booking.refund_state",
+        conflict: "refund_state_not_applicable",
+      },
       tenantId,
       bookingId,
-      { refundState, completedAt: Date.now(), completedByUserId: userId },
+      { refundState, userId },
+      scope,
+    );
+  }
+
+  /**
+   * Sets the payment state of a cancelled booking: the administration marks
+   * the fee an unpaid booking still owes as received, with the moment and
+   * the person, or takes that back. No lifecycle transition.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {{ paymentState: string, userId?: string|null }} state
+   * @param {{reach: string, userId?: string|null}} scope The route's reach
+   * @returns {Promise<Booking>} The booking as written
+   * @throws {BadRequestError} `invalid_payment_state`
+   * @throws {NotFoundError} `booking_not_found`
+   * @throws {ConflictError} `payment_state_not_applicable` for a booking
+   *   that carries no payment state
+   */
+  static async setPaymentState(
+    tenantId,
+    bookingId,
+    { paymentState, userId = null },
+    scope,
+  ) {
+    CancellationRefundService.validatePaymentState(paymentState);
+    return this._setSettlementState(
+      {
+        write: (...args) => BookingManager.setPaymentState(...args),
+        field: "paymentState",
+        logEvent: "booking.payment_state",
+        conflict: "payment_state_not_applicable",
+      },
+      tenantId,
+      bookingId,
+      { paymentState, userId },
+      scope,
+    );
+  }
+
+  /**
+   * The one flow of `setRefundState` and `setPaymentState`: the write, and
+   * where it matched nothing, whether the booking is missing, already in
+   * that state - the first mark stands - or carries no such state.
+   */
+  static async _setSettlementState(
+    { write, field, logEvent, conflict },
+    tenantId,
+    bookingId,
+    { userId, ...state },
+    scope,
+  ) {
+    const booking = await write(
+      tenantId,
+      bookingId,
+      { ...state, completedAt: Date.now(), completedByUserId: userId },
       scope,
     );
     if (booking) {
-      logIntervention("booking.refund_state", {
+      logIntervention(logEvent, {
         tenantId,
         bookingIds: [bookingId],
         actorId: userId,
-        refundState,
+        ...state,
         result: "ok",
       });
       return booking;
@@ -500,11 +638,10 @@ class BookingService {
     if (!existing) {
       throw new NotFoundError("booking_not_found", { bookingId });
     }
-    // Already in that state: nothing was written, the first mark stands.
-    if (existing.cancellationRefund?.refundState === refundState) {
+    if (existing.cancellationRefund?.[field] === state[field]) {
       return existing;
     }
-    throw new ConflictError("refund_state_not_applicable", { bookingId });
+    throw new ConflictError(conflict, { bookingId });
   }
 
   /**

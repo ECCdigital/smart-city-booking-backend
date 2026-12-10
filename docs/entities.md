@@ -211,6 +211,7 @@ Example:
   "title": "Example Title",
   "description": "Example Description",
   "isPublic": true,
+  "sortPriority": 50,
   "imgUrl": "https://example.com/image.jpg",
   "flags": ["flag1", "flag2"],
   "tags": ["tag1", "tag2"],
@@ -346,6 +347,7 @@ Key fields of a bookable:
 | description                  | Description of the bookable.                                                                                                                                                                                                                                       |
 | location                     | Geo object with `coordinates`, `display_address`, `address`, and `meta` (same shape as Event location).                                                                                                                                                            |
 | isPublic                     | If `false`, the bookable is hidden from public listings.                                                                                                                                                                                                           |
+| sortPriority                 | Sort priority (glossary „Sortierpriorität“): whole number 0–100, higher first, default `50`. A value sent in is rounded, then held to 0–100, never an error; missing or non-numeric is `50`, also for a bookable stored without it.                                |
 | isBookable                   | If `false`, the bookable cannot be checked out.                                                                                                                                                                                                                    |
 | amount                       | Available capacity/amount. `null` means unlimited.                                                                                                                                                                                                                 |
 | minBookingDuration           | Minimum booking duration in minutes (if schedule-related).                                                                                                                                                                                                         |

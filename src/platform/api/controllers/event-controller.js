@@ -134,10 +134,15 @@ class EventController {
         tenant,
         reachesOf(request),
       );
-      await EventService.createEvent(tenant, event, user, withTicketsBoolean);
+      const created = await EventService.createEvent(
+        tenant,
+        event,
+        user,
+        withTicketsBoolean,
+      );
 
-      logger.info(`${tenant} -- created event ${event.id}`);
-      response.sendStatus(201);
+      logger.info(`${tenant} -- created event ${created.id}`);
+      response.status(201).send(created);
     } catch (err) {
       if (err instanceof BaseError) {
         return ApiResponse.fail(response, err);
