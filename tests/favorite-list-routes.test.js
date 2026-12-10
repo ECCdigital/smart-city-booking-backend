@@ -48,6 +48,7 @@ describe("favorite routes: reading the favorites list", function () {
           title: "Fixture",
           ownerUserId: ROLE_HOLDER,
           isPublic: true,
+          isListedInCatalog: true,
         }),
       },
     });
@@ -220,15 +221,18 @@ describe("favorite routes: reading the favorites list", function () {
 
     it("answers unlisted, with the offer, for an offer that no longer asks to be listed - the favorite stays", async function () {
       await mark(CUSTOMER, A, "bookable", FX);
-      h.bookables[FX].isPublic = false;
+      h.bookables[FX].isListedInCatalog = false;
       try {
         const res = await get(CUSTOMER, "/api/v2/favorites/offers");
 
         expect(res.status).to.equal(200);
         expect(states(res.body)).to.deep.equal([[FX, "unlisted", true]]);
-        expect(res.body[0].offer).to.include({ id: FX, isPublic: false });
+        expect(res.body[0].offer).to.include({
+          id: FX,
+          isListedInCatalog: false,
+        });
       } finally {
-        h.bookables[FX].isPublic = true;
+        h.bookables[FX].isListedInCatalog = true;
       }
     });
 

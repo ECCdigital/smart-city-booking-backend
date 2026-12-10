@@ -1,0 +1,242 @@
+# The answers of the v2 checkout (storefront). A refused or failed checkout
+# answers HTTP 200 with `success: false`; only the
+# completion answers `checkout.login_required` with 401. Every failed answer
+# names its `checkoutId`, the id the support finds the checkout by in the
+# log (`checkout.complete`, `checkout.validate`), and a payment that cannot
+# start after the booking was made names the booking.
+
+/api/v2/{tenant}/checkout:
+  post:
+    tags:
+      - Checkout
+    summary: Complete a single checkout and start its payment
+    description: |
+      Creates the booking and, where it is committed, unpaid and priced,
+      starts the payment at the provider. JSON, or multipart with the
+      customer uploads of the checkout. `?simulate=true` creates nothing.
+
+      Where the payment cannot start after the booking was made
+      (`checkout.payment_failed`, `checkout.payment_provider_unavailable`,
+      `checkout.locker_unavailable`), the booking stands unpaid and
+      `error.params.bookingId` names it. The provider's own message stands
+      in the log only.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: simulate
+        in: query
+        required: false
+        schema:
+          type: boolean
+    responses:
+      "200":
+        description: The booking and its payment, or the refusal
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  properties:
+                    success:
+                      type: boolean
+                      enum: [true]
+                    data:
+                      type: object
+                      properties:
+                        booking:
+                          type: object
+                        payment:
+                          type: object
+                          nullable: true
+                - $ref: "#/components/schemas/CheckoutFailure"
+      "401":
+        description: An offer behind a login, without a signed-in customer (`checkout.login_required`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutFailure"
+
+/api/v2/{tenant}/checkout/group:
+  post:
+    tags:
+      - Checkout
+    summary: Complete a group checkout and start its aggregated payment
+    description: |
+      Creates one booking per booking attempt as a group and starts the
+      aggregated payment. Where the payment cannot start after the bookings
+      were made, `error.params.bookingIds` names them.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: simulate
+        in: query
+        required: false
+        schema:
+          type: boolean
+    responses:
+      "200":
+        description: The group booking and its payment, or the refusal
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  properties:
+                    success:
+                      type: boolean
+                      enum: [true]
+                    data:
+                      type: object
+                      properties:
+                        groupBooking:
+                          type: object
+                        payment:
+                          type: object
+                          nullable: true
+                - $ref: "#/components/schemas/CheckoutFailure"
+      "401":
+        description: An offer behind a login, without a signed-in customer (`checkout.login_required`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutFailure"
+
+/api/v2/{tenant}/checkout/validate/{id}:
+  post:
+    tags:
+      - Checkout
+    summary: Check a single item and price it, without booking
+    description: |
+      Always HTTP 200. A refusal stops at the first check that fails.
+      `checkoutIdGenerated` says whether the answer made up the
+      `checkoutId`, also where the request's own could not be resolved.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: id
+        in: path
+        required: true
+        description: Bookable identifier
+        schema:
+          type: string
+    responses:
+      "200":
+        description: The prices, or the refusal
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  properties:
+                    success:
+                      type: boolean
+                      enum: [true]
+                    checkoutId:
+                      type: string
+                    checkoutIdGenerated:
+                      type: boolean
+                    data:
+                      type: object
+                - allOf:
+                    - $ref: "#/components/schemas/CheckoutFailure"
+                    - type: object
+                      properties:
+                        checkoutIdGenerated:
+                          type: boolean
+
+/api/v2/{tenant}/checkout/validate-group:
+  post:
+    tags:
+      - Checkout
+    summary: Check every attempt of a group, without booking
+    description: |
+      Always HTTP 200. A refusal of the request as a whole is a
+      `CheckoutFailure`; otherwise `data.attempts` names each attempt's
+      own refusal.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    responses:
+      "200":
+        description: One result per attempt, or the refusal of the request
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  properties:
+                    success:
+                      type: boolean
+                      enum: [true]
+                    checkoutId:
+                      type: string
+                    checkoutIdGenerated:
+                      type: boolean
+                    data:
+                      type: object
+                - allOf:
+                    - $ref: "#/components/schemas/CheckoutFailure"
+                    - type: object
+                      properties:
+                        checkoutIdGenerated:
+                          type: boolean
+
+components:
+  schemas:
+    CheckoutFailure:
+      type: object
+      description: |
+        A refused or failed checkout. `error.reason` is a code of
+        `CHECKOUT_REASONS` (`checkout.*`), the frontends' i18n key;
+        `checkout.unknown` stands only for an unexpected error, whose cause
+        is in the log with `err`, never in `params`.
+      required: [success, checkoutId, error]
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        checkoutId:
+          type: string
+          description: |
+            The checkout's id, as the request named it or as it was made
+            up, also where it could not be resolved; the support finds the
+            checkout by it in the log.
+          example: 01f3c1e0a2-6b1d-4c1e-9d0e-3f2a1b4c5d6e
+        error:
+          type: object
+          required: [reason, checkType, params]
+          properties:
+            reason:
+              type: string
+              example: checkout.payment_failed
+            checkType:
+              type: string
+              nullable: true
+            params:
+              type: object
+              description: |
+                What the frontend interpolates. After the booking was made,
+                a failed payment start names it.
+              properties:
+                bookingId:
+                  type: string
+                  description: |
+                    The booking made, for `checkout.payment_failed`,
+                    `checkout.payment_provider_unavailable` and
+                    `checkout.locker_unavailable` of a single checkout.
+                bookingIds:
+                  type: array
+                  items:
+                    type: string
+                  description: The bookings made, the same for a group checkout.
+                paymentProvider:
+                  type: string
+                errors:
+                  type: array
+                  description: |
+                    `checkout.bad_request` of a booking its schema refuses:
+                    the fields refused.
+                  items:
+                    type: object
+                    properties:
+                      field:
+                        type: string
+                      code:
+                        type: string
+              additionalProperties: true

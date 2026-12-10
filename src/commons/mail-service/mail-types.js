@@ -78,10 +78,95 @@ const {
 } = require("../services/customer-upload/customer-upload-rules");
 const Formatters = require("../utilities/formatters");
 const { STATUS } = require("../services/booking-lifecycle/booking-state");
+const { REFUND_METHOD } = require("../services/booking/withdrawal-request");
 
 /** Whether the bookings still wait for the tenant's decision. */
 function isRequest(bookings) {
   return bookings.some((booking) => booking.status === STATUS.REQUESTED);
+}
+
+/** A sum of euro amounts, added up in cents. */
+function sumEur(values) {
+  return (
+    values.reduce(
+      (total, value) => total + Math.round((Number(value) || 0) * 100),
+      0,
+    ) / 100
+  );
+}
+
+/** The one value all items share, `null` where they differ. */
+function sharedValueOf(items, read) {
+  const values = [...new Set(items.map(read))];
+  return values.length === 1 ? values[0] : null;
+}
+
+/**
+ * The money of a cancellation for its mail, over every booking cancelled:
+ * one booking's audit as it is, the members of a series added up so the
+ * amounts match the total of the booking details. Percentage, tier and
+ * time before the start stand only where all members share them, the
+ * paid state only where all were cancelled from the same state: a series
+ * paid in part has no settlement block (`alreadyPaid` `null`).
+ *
+ * @param {Object[]} bookings The bookings cancelled
+ * @returns {{ refund: Object, alreadyPaid: boolean|null }}
+ */
+function cancellationRefundOf(bookings) {
+  const audits = bookings.map((booking) => booking.cancellationRefund || {});
+  const datas = audits.map((audit) =>
+    CancellationRefundService.toMailTemplateData(audit),
+  );
+  const paidStates = audits.map(
+    (audit) => audit.cancelledFrom === STATUS.CONFIRMED,
+  );
+  const alreadyPaid = sharedValueOf(paidStates, (paid) => paid);
+  if (datas.length === 1) {
+    return {
+      refund: { ...datas[0], showsRefundPercentage: true },
+      alreadyPaid,
+    };
+  }
+
+  const originalAmountEur = sumEur(datas.map((d) => d.originalAmountEur));
+  const cancellationFeeEur = sumEur(datas.map((d) => d.cancellationFeeEur));
+  const refundPercentage = sharedValueOf(datas, (d) => d.refundPercentage);
+  return {
+    refund: {
+      ...datas[0],
+      hasRefundPreview: originalAmountEur > 0,
+      originalAmountEur,
+      refundAmountEur: sumEur(datas.map((d) => d.refundAmountEur)),
+      cancellationFeeEur,
+      hasCancellationFee: cancellationFeeEur > 0,
+      refundPercentage,
+      showsRefundPercentage: refundPercentage !== null,
+      hoursBeforeStart: sharedValueOf(datas, (d) => d.hoursBeforeStart),
+      daysBeforeStart: sharedValueOf(datas, (d) => d.daysBeforeStart),
+      timeBeforeStartLabel: sharedValueOf(datas, (d) => d.timeBeforeStartLabel),
+      appliedTierLabel: sharedValueOf(datas, (d) => d.appliedTierLabel),
+    },
+    alreadyPaid,
+  };
+}
+
+/**
+ * The refund a withdrawal request names, for the mails of the request
+ *: the way it was paid, or the transfer to the
+ * IBAN given, of which only the masked form travels.
+ */
+function withdrawalRefundData({
+  refundMethod = null,
+  ibanMasked = "",
+  message = "",
+} = {}) {
+  return {
+    refundOriginal: refundMethod === REFUND_METHOD.ORIGINAL,
+    refundTransfer: refundMethod === REFUND_METHOD.BANK,
+    ibanMasked,
+    // The customer's optional message to the tenant.
+    withdrawalMessage: message,
+  };
 }
 
 /** A storefront route with the hook's token and the address it is for. */
@@ -141,13 +226,23 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: true,
     addRejectionLink: false,
-    // The refund is the one recorded at the first booking.
-    templateData: ({ reason }, { bookings }) => ({
-      cancelReason: reason,
-      ...CancellationRefundService.toMailTemplateData(
-        bookings[0].cancellationRefund,
-      ),
-    }),
+    // The refund recorded at the bookings, a series' members added up;
+    // paid where they were cancelled from `confirmed`, as the cancellation
+    // document reads it. `cancellationSettlement` is the wrapper's fixed
+    // block of the money, below the booking details, whatever text the
+    // tenant stored.
+    templateData: ({ reason }, { bookings }) => {
+      const { refund, alreadyPaid } = cancellationRefundOf(bookings);
+      return {
+        cancelReason: reason,
+        ...refund,
+        alreadyPaid: alreadyPaid === true,
+        cancellationSettlement:
+          refund.hasRefundPreview && alreadyPaid !== null
+            ? { ...refund, alreadyPaid }
+            : null,
+      };
+    },
   },
 
   // The confirmation of a withdrawal the staff accepted; not a
@@ -161,14 +256,76 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: true,
     addRejectionLink: false,
-    // `refundDue`: the booking was paid, the amount goes back in full.
-    templateData: (ctx, { bookings }) => ({
-      ...CancellationRefundService.toMailTemplateData(
-        bookings[0].cancellationRefund,
-      ),
-      refundDue:
-        bookings[0].cancellationRefund?.refundState === REFUND_STATE.OPEN,
+    // `refundDue`: a date was paid, its amount goes back in full. Dates of
+    // a series accepted together add up their amounts; whether something
+    // goes back or lapses reads every date, whatever their order.
+    templateData: (ctx, { bookings }) => {
+      const audits = bookings.map((booking) => booking.cancellationRefund);
+      const sum = (field) => sumEur(audits.map((audit) => audit?.[field]));
+      const data = CancellationRefundService.toMailTemplateData(audits[0]);
+      const originalAmountEur = sum("originalAmountEur");
+      return {
+        ...data,
+        ...(bookings.length > 1
+          ? {
+              originalAmountEur,
+              refundAmountEur: sum("refundAmountEur"),
+              hasRefundPreview: originalAmountEur > 0,
+            }
+          : {}),
+        refundDue: audits.some(
+          (audit) => audit?.refundState === REFUND_STATE.OPEN,
+        ),
+      };
+    },
+  },
+
+  // The three notices of a withdrawal request,
+  // fixed texts the tenant cannot override: the customer's confirmation of
+  // receipt, the tenant's notice with the link to the booking or group in
+  // the Admin UI, and the rejection with its reason. The acceptance sends
+  // BOOKING_WITHDRAWAL as before.
+  WITHDRAWAL_REQUEST_RECEIVED: {
+    family: "booking",
+    templateName: "withdrawal-request-received",
+    audience: "booker",
+    subject: (ctx) =>
+      `Eingangsbestätigung: Ihr Widerruf der Buchung im ${ctx.tenant.name}`,
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: false,
+    templateData: (specific) => withdrawalRefundData(specific),
+  },
+
+  WITHDRAWAL_REQUEST_NOTICE: {
+    family: "booking",
+    templateName: "withdrawal-request-notice",
+    audience: "tenant",
+    subject: () => "Ein Widerruf einer Buchung ist eingegangen",
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: false,
+    // No gate: the withdrawal has a deadline, the tenant must decide.
+    // `groupId` names the group of a group's request; the context's own
+    // `groupBookingId` does not reach here.
+    templateData: (specific, loaded) => ({
+      ...withdrawalRefundData(specific),
+      adminUrl: specific.groupId
+        ? adminGroupBookingUrl(loaded.bookings[0].tenantId, specific.groupId)
+        : adminBookingUrl(loaded.bookings[0].tenantId, loaded.bookings[0].id),
     }),
+  },
+
+  WITHDRAWAL_REQUEST_REJECTED: {
+    family: "booking",
+    templateName: "withdrawal-request-rejected",
+    audience: "booker",
+    subject: (ctx) =>
+      `Ihr Widerruf der Buchung im ${ctx.tenant.name} wurde abgelehnt`,
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: false,
+    templateData: ({ reason = "" }) => ({ withdrawalRejectionReason: reason }),
   },
 
   BOOKING_REQUEST_CONFIRMATION: {
@@ -284,10 +441,13 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: false,
     addRejectionLink: false,
+    // Paid where the booking is `confirmed`, read off the booking as the
+    // cancellation document does: no caller can leave it out.
     templateData: ({ reason, hookId, refundPreview = null }, loaded) => ({
       cancelReason: reason,
       verifyRejectionUrl: `${process.env.FRONTEND_URL}/booking/verify-reject/${loaded.tenantId}?id=${loaded.bookings[0].id}&hookId=${hookId}`,
       ...CancellationRefundService.toMailTemplateData(refundPreview),
+      alreadyPaid: loaded.bookings[0].status === STATUS.CONFIRMED,
     }),
   },
 

@@ -35,6 +35,7 @@ const {
 } = require("../../errors/BaseError");
 const { ValidationError } = require("../../errors/ValidationError");
 const { PUBLIC } = require("./authorization/reach");
+const { LISTING_CHANNELS } = require("./supervision/offer-gate");
 
 const ERROR_CODES = SchemaUtils.ERROR_CODES;
 
@@ -234,8 +235,8 @@ async function previewPortalName(body) {
 }
 
 /**
- * The offers of a tenant the storefront counts in „Angebot nach Anbietern“
- * (ECCdigital/tickets#478): what the public projection lists (ADR 0003),
+ * The offers of a tenant the storefront counts in „Angebot nach Anbietern“:
+ * what the public projection lists in the catalog (ADR 0003),
  * without tickets - they belong to an event - and without events that have
  * ended.
  *
@@ -243,9 +244,11 @@ async function previewPortalName(body) {
  * @returns {Promise<{bookableCount: number, eventCount: number}>}
  */
 async function listedOfferCounts(tenantId) {
+  // The catalog's channel: what asks to be listed in the catalog.
+  const scope = { ...PUBLIC, channel: LISTING_CHANNELS.CATALOG };
   const [bookables, events] = await Promise.all([
-    BookableManager.getBookables(tenantId, PUBLIC),
-    EventManager.getEvents(tenantId, PUBLIC),
+    BookableManager.getBookables(tenantId, scope),
+    EventManager.getEvents(tenantId, scope),
   ]);
   const now = new Date();
   return {

@@ -313,7 +313,7 @@ describe("booking documents in the media library", function () {
     it("stores an aggregated document once, referencing every booking of the group", async function () {
       // The aggregated receipt is one medium with one byte copy; every booking
       // of the group reaches it through its own reference (§4.7).
-      sandbox
+      const generateAggregatedReceipt = sandbox
         .stub(PdfService, "generateAggregatedReceipt")
         .resolves({ buffer: Buffer.from("pdf"), name: "receipt-group.pdf" });
 
@@ -321,6 +321,11 @@ describe("booking documents in the media library", function () {
         tenantId: TENANT,
         bookingIds: ["booking-1", "booking-2", "booking-3"],
         type: "receipt",
+        groupBookingId: "group-1",
+      });
+
+      // The receipt names its series ({{groupBookingId}}).
+      assert.deepStrictEqual(generateAggregatedReceipt.firstCall.args[3], {
         groupBookingId: "group-1",
       });
 

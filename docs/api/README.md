@@ -154,6 +154,8 @@ Both public bookable routes name no persons, whoever asks: `ownerUserId`, `permi
 
 Returns a single bookable the public reaches by a direct link (no `isPublic` requirement, under supervision an approval). Optional auth, `manageBookables.readAny` reads whole, without the persons named above. `404` for a bookable the public cannot reach, naming no reason.
 
+With `?populate=true` the embedded related bookables are a list of the websites (`isPublic`); `&channel=catalog` lists them by `isListedInCatalog`, as the storefront's catalog asks.
+
 ### GET /api/:tenant/bookables
 
 Returns all bookables (including non-public). **Requires JWT.**
@@ -281,6 +283,10 @@ Removes a booking for good: its access is taken back, its documents removed, the
 ## Cancellation refunds
 
 Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API: a list of `{ hoursBeforeStart, refundPercentage }`, the threshold in whole hours before the start, unique. An empty array means a full refund.
+
+The JSON engine's lists (`/json/:tenant/bookables`, `/json/:tenant/events`, related bookables and the tickets of an event) are the websites' lists and show what asks for them with `isPublic`; with `?channel=catalog` they are the catalog's and show what asks for it with `isListedInCatalog`. The storefront's catalog asks so; a detail by id follows the direct-link rule either way.
+
+The write routes of bookables and events (`POST` and `PUT /api/:tenant/bookables`, `/api/:tenant/events`) take `isPublic` and `isListedInCatalog` as booleans only; anything else answers `400` with `invalid_type_boolean`. A body without `isListedInCatalog` keeps the stored switch on an update and takes `isPublic` on a create, so a client that does not know the catalog switch leaves the catalog as it was.
 
 Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenant/bookables/:id` (including nested `relatedBookables` and event tickets) include the tenant’s `cancellationRefundTiers` so storefronts can show the refund policy without an extra tenant request.
 

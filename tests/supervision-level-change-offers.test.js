@@ -313,6 +313,7 @@ describe("supervision: a level change and the tenant's offers", function () {
         title: "Raum pending",
         submittedAt: SUBMITTED,
         isPublic: true,
+        wantsPublication: true,
       },
       {
         offerType: "event",
@@ -320,6 +321,7 @@ describe("supervision: a level change and the tenant's offers", function () {
         title: eventName("pending"),
         submittedAt: SUBMITTED,
         isPublic: true,
+        wantsPublication: true,
       },
     ]);
 

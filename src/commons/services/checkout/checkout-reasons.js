@@ -117,6 +117,9 @@ const REASON_BY_ERROR_CODE = {
   missing_payment_details: CHECKOUT_REASONS.MISSING_PAYMENT_DETAILS,
   missing_booking_attempts: CHECKOUT_REASONS.BOOKING_ATTEMPTS_MISSING,
   compartments_unavailable: CHECKOUT_REASONS.COMPARTMENTS_UNAVAILABLE,
+  // A booking whose entered data its schema refuses (a malformed address,
+  // an end before its begin): the input to correct, its fields in `errors`.
+  validation_failed: CHECKOUT_REASONS.BAD_REQUEST,
 };
 
 module.exports = {

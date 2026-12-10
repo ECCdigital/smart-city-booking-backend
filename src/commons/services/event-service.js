@@ -8,6 +8,11 @@ const { OFFER_TYPES } = require("./supervision/supervision-constants");
 const { emptyReview } = require("./supervision/review-transitions");
 
 class EventService {
+  /**
+   * Creates an event, with its ticket when `withTickets`.
+   *
+   * @returns {Promise<Event>} The event as stored, with its new id
+   */
   static async createEvent(tenantId, rawEvent, user, withTickets = false) {
     const event = new Event(rawEvent);
 
@@ -30,7 +35,9 @@ class EventService {
         title: event.information.name,
         description: event.information.teaserText,
         isBookable: true,
+        // Listed in both channels, as a ticket always was.
         isPublic: true,
+        isListedInCatalog: true,
         autoCommitBooking: true,
       });
       await BookableManager.storeBookable(ticket);
@@ -43,6 +50,7 @@ class EventService {
         actorUserId: user?.id ?? null,
       });
     }
+    return event;
   }
 
   /**

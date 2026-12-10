@@ -184,6 +184,30 @@ describe("mail characterization: every notice as it goes out today", function ()
       );
     });
 
+    for (const [variant, cancelledFrom] of [
+      ["paid", "confirmed"],
+      ["unpaid", "payment_due"],
+    ]) {
+      it(`cancellation in the default text, ${variant}: refund and retained, or what drops and what stays due`, async function () {
+        given({
+          tenant: tenant({ mailSnippets: {} }),
+          bookings: [
+            booking({
+              id: "B-cancelled",
+              status: "cancelled",
+              cancellationRefund: cancellationRefund({ cancelledFrom }),
+            }),
+          ],
+        });
+        await pin(`booking-cancel.default.${variant}`, () =>
+          mail.send(
+            "BOOKING_CANCEL",
+            single("B-cancelled", { reason: "Der Saal wird renoviert." }),
+          ),
+        );
+      });
+    }
+
     it("rejection: the reason, no document", async function () {
       await pin("booking-rejection", () =>
         mail.send(
@@ -193,14 +217,46 @@ describe("mail characterization: every notice as it goes out today", function ()
       );
     });
 
-    it("verification of a cancellation request: the link with the hook, the reason, the refund preview", async function () {
+    it("verification of a cancellation request: the link with the hook, the reason, the refund preview of a paid booking", async function () {
       await pin("verify-rejection", () =>
         mail.send(
           "VERIFY_BOOKING_REJECTION",
           single("B-1", {
             hookId: "hook-reject-1",
             reason: "Termin verschoben",
-            refundPreview: cancellationRefund(),
+            refundPreview: cancellationRefund({ appliedTierHours: 336 }),
+          }),
+        ),
+      );
+    });
+
+    it("verification of a cancellation request with a full refund: no line of 0,00 €", async function () {
+      await pin("verify-rejection.full-refund", () =>
+        mail.send(
+          "VERIFY_BOOKING_REJECTION",
+          single("B-1", {
+            hookId: "hook-reject-1",
+            reason: "Termin verschoben",
+            refundPreview: cancellationRefund({
+              refundAmountEur: 120.5,
+              cancellationFeeEur: 0,
+              appliedRefundPercentage: 100,
+              appliedTierHours: 336,
+            }),
+          }),
+        ),
+      );
+    });
+
+    it("verification of a cancellation request of an unpaid booking: what drops and what stays due", async function () {
+      given({ bookings: [booking({ status: "payment_due" })] });
+      await pin("verify-rejection.unpaid", () =>
+        mail.send(
+          "VERIFY_BOOKING_REJECTION",
+          single("B-1", {
+            hookId: "hook-reject-1",
+            reason: "Termin verschoben",
+            refundPreview: cancellationRefund({ appliedTierHours: 336 }),
           }),
         ),
       );

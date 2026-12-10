@@ -421,6 +421,27 @@ describe("media references at bookables and events", function () {
       );
     });
 
+    it("rejects an intern medium at a bookable listed in the catalog alone", async function () {
+      sandbox
+        .stub(MediaManager, "getMedia")
+        .resolves(imageFixture({ visibility: "intern" }));
+
+      await assert.rejects(
+        MediaReferenceGuard.assertBookableStorable(
+          bookableFixture({
+            isPublic: false,
+            isListedInCatalog: true,
+            images: [mediaReference("media-1")],
+          }),
+          PICKER,
+        ),
+        (err) => {
+          assert.strictEqual(err.code, "media_reference_not_public");
+          return true;
+        },
+      );
+    });
+
     it("allows an intern medium at a bookable that is not public", async function () {
       sandbox
         .stub(MediaManager, "getMedia")
