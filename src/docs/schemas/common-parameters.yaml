@@ -8,6 +8,22 @@ components:
       schema:
         type: string
 
+    DuplicateOfParam:
+      name: duplicateOf
+      in: query
+      required: false
+      description: |
+        The id of the original when the new offer is a copy of it
+        (duplicating in the Admin UI, ECCdigital/tickets#1610). The copy's
+        `location` is then checked as on an update of the original: the
+        original's location, as stored, passes as it is, also an old one
+        without a point. Only an original of the tenant of the path counts,
+        of the same kind (a bookable for a bookable, an event for an event);
+        an unknown id or one of another tenant leaves the copy checked as a
+        new location. Changes nothing else of the copy.
+      schema:
+        type: string
+
     BookingIdQueryParam:
       name: bookingId
       in: query
