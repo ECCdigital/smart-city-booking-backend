@@ -1616,7 +1616,7 @@ class BookingController {
     } catch (err) {
       failRequestWith(response, err);
       return response
-        .status(err.code || 500)
+        .status(err.statusCode || 500)
         .send("Could not check booking ownership");
     }
   }
