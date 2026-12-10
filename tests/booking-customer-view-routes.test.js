@@ -45,7 +45,13 @@ const TENANT_SNAPSHOT = {
   contactName: "Erika Amt",
   mail: "amt@stadt.de",
   phone: "+49 555 1",
-  accessApps: [{ id: "ifbs", customerService: CUSTOMER_SERVICE }],
+  accessApps: [
+    {
+      id: "ifbs",
+      title: "iFBS Fahrradboxen",
+      customerService: CUSTOMER_SERVICE,
+    },
+  ],
 };
 
 /** The core data every route answers for the event of the ticket. */
@@ -75,6 +81,7 @@ function tenant(overrides = {}) {
         type: "access",
         id: "ifbs",
         active: true,
+        title: "iFBS Fahrradboxen",
         apiKey: { iv: "iv", data: "secret" },
         customerService: CUSTOMER_SERVICE,
       },

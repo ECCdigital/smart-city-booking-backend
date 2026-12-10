@@ -11,9 +11,10 @@
  */
 
 const crypto = require("crypto");
-const { BadRequestError } = require("../../../errors/BaseError");
+const { BadRequestError, ConflictError } = require("../../../errors/BaseError");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
+const { decryptBankDetails } = require("../../utilities/bank-details");
 
 /** How a paid booking's refund reaches the customer. */
 const REFUND_METHOD = Object.freeze({
@@ -45,6 +46,16 @@ function compact(value) {
     .toUpperCase();
 }
 
+/**
+ * A field of the form as text: itself where it is a string, "" where it is
+ * missing, `null` where it is anything else - an object, an array, a
+ * number - which the check refuses.
+ */
+function textOf(value) {
+  if (value === undefined || value === null) return "";
+  return typeof value === "string" ? value : null;
+}
+
 /** ISO 13616: the shape, then the mod-97 remainder of 1. */
 function isValidIban(value) {
   const iban = compact(value);
@@ -68,7 +79,8 @@ function isValidBic(value) {
  * The fields of a withdrawal request as the backend keeps them, checked:
  * nothing for an unpaid booking; for a paid one the refund, and with the
  * transfer the account holder, a valid IBAN, a valid BIC where one is given
- * and the customer's consent.
+ * and the customer's consent. A bank field that is no text is refused with
+ * its code.
  *
  * @param {{ refundMethod?: string, bankDetails?: Object, consent?: boolean }} input
  * @param {{ paid: boolean }} options
@@ -90,15 +102,21 @@ function checkWithdrawalRequest(input = {}, { paid }) {
   }
 
   const details = input.bankDetails || {};
-  const accountHolder = String(details.accountHolder ?? "").trim();
+  // A field that is no text is wrong as it is, not turned into one.
+  const accountHolder = textOf(details.accountHolder)?.trim();
   if (!accountHolder) {
     throw new BadRequestError("account_holder_required");
   }
-  const iban = compact(details.iban);
-  if (!isValidIban(iban)) {
+  const ibanText = textOf(details.iban);
+  if (ibanText === null || !isValidIban(ibanText)) {
     throw new BadRequestError("iban_invalid");
   }
-  const bic = compact(details.bic);
+  const iban = compact(ibanText);
+  const bicText = textOf(details.bic);
+  if (bicText === null) {
+    throw new BadRequestError("bic_invalid");
+  }
+  const bic = compact(bicText);
   if (bic && !isValidBic(bic)) {
     throw new BadRequestError("bic_invalid");
   }
@@ -122,6 +140,64 @@ function openWithdrawalRequestOf(booking) {
       (hook) => hook?.type === BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
     ) || null
   );
+}
+
+/** The conflict of an acceptance whose request is no longer the one seen. */
+const REQUEST_CHANGED = "withdrawal_request_changed";
+
+/**
+ * The id of the request the staff saw when they accepted (ticket 1559): a
+ * hook id, or `null` where they saw none - a withdrawal by mail. It must be
+ * named (`BadRequestError withdrawal_request_id_required`), and it must be
+ * the request open now (`ConflictError withdrawal_request_changed`): one
+ * rejected and sent again meanwhile is another request, with other bank
+ * details.
+ *
+ * @param {Object} booking The booking as read
+ * @param {string|null|undefined} requestId The id the staff saw
+ * @returns {string|null} The id
+ */
+function seenWithdrawalRequestIdOf(booking, requestId) {
+  if (requestId === undefined) {
+    throw new BadRequestError("withdrawal_request_id_required", {
+      bookingId: booking.id,
+    });
+  }
+  if ((openWithdrawalRequestOf(booking)?.id ?? null) !== requestId) {
+    throw new ConflictError(REQUEST_CHANGED, { bookingId: booking.id });
+  }
+  return requestId;
+}
+
+/**
+ * The condition the acceptance writes under (`store.save` with
+ * `expectHook`): the booking still carries the request seen - its hook by
+ * id - or, where none was seen, none at all. So a request that replaced it
+ * between the read and the write is not taken over as accepted.
+ *
+ * @param {string|null} requestId The id the staff saw
+ * @returns {{ type: string, id: string|null, conflict: string }}
+ */
+function seenWithdrawalRequestCondition(requestId) {
+  return {
+    type: BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+    id: requestId,
+    conflict: REQUEST_CHANGED,
+  };
+}
+
+/**
+ * The bank details of a booking's withdrawal request, decrypted, open or -
+ * on a withdrawn booking - kept as its history; `null` without. The
+ * withdrawal receipt issued again names them.
+ */
+function withdrawalRequestBankDetailsOf(booking) {
+  const hook = (booking?.hooks || []).find(
+    (entry) => entry?.type === BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+  );
+  return hook?.payload?.bankDetails
+    ? decryptBankDetails(hook.payload.bankDetails)
+    : null;
 }
 
 /** The hooks of a booking without its withdrawal request. */
@@ -224,6 +300,10 @@ module.exports = {
   checkWithdrawalRequest,
   requiredReasonOf,
   openWithdrawalRequestOf,
+  REQUEST_CHANGED,
+  seenWithdrawalRequestIdOf,
+  seenWithdrawalRequestCondition,
+  withdrawalRequestBankDetailsOf,
   withoutWithdrawalRequest,
   signWithdrawalToken,
   readWithdrawalToken,

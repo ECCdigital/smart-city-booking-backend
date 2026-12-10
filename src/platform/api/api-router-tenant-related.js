@@ -177,12 +177,6 @@ router.get(
   publicRoute("event", "read"),
   EventController.getEvent,
 );
-router.get(
-  "/events/:id/bookings",
-  publicRoute("booking", "list"),
-  BookingController.getEventBookings,
-);
-
 // Protected
 router.post(
   "/events",
@@ -229,6 +223,16 @@ router.get(
   "/events/:id/count",
   authorize("event", "seatCount"),
   EventController.getBookedSeatsCount,
+);
+router.get(
+  "/events/:id/bookings",
+  authorize("event", "bookings"),
+  BookingController.getEventBookings,
+);
+router.get(
+  "/events/:id/tickets",
+  authorize("event", "tickets"),
+  BookingController.getEventTickets,
 );
 
 // BOOKINGS
@@ -399,6 +403,21 @@ router.post(
   BookingController.createInvoice,
 );
 router.post(
+  "/bookings/:id/invoice-notice/dismiss",
+  authorize("booking", "invoice"),
+  BookingController.dismissInvoiceNotice,
+);
+router.post(
+  "/bookings/:id/payment-link/send",
+  authorize("booking", "invoice"),
+  BookingController.sendPaymentLink,
+);
+router.post(
+  "/bookings/:id/payment-link-notice/dismiss",
+  authorize("booking", "invoice"),
+  BookingController.dismissPaymentLinkNotice,
+);
+router.post(
   "/bookings/:id/cancellation-receipt",
   authorize("booking", "reprint"),
   BookingController.createCancellationReceipt,
@@ -499,6 +518,21 @@ router.post(
   "/group-bookings/:id/invoice",
   authorize("groupBooking", "invoice"),
   GroupBookingController.createGroupBookingInvoice,
+);
+router.post(
+  "/group-bookings/:id/invoice-notice/dismiss",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.dismissGroupBookingInvoiceNotice,
+);
+router.post(
+  "/group-bookings/:id/payment-link/send",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.sendGroupBookingPaymentLink,
+);
+router.post(
+  "/group-bookings/:id/payment-link-notice/dismiss",
+  authorize("groupBooking", "invoice"),
+  GroupBookingController.dismissGroupBookingPaymentLinkNotice,
 );
 router.post(
   "/group-bookings/:id/cancellation-receipt",

@@ -1,0 +1,112 @@
+# The notice that an invoice no longer fits its booking.
+# An admin edit (`PUT /bookings`) that changes `timeBegin`, `timeEnd` or
+# `priceEur` sets `invoiceRelevantChangedAt` on the booking; „Keine neue
+# Rechnung“ sets `invoiceNoticeDismissedAt`. Both are Unix time in
+# milliseconds, absent until first set, and no form sets either. The Admin
+# UI shows the notice while `invoiceRelevantChangedAt` is later than the
+# newest invoice attachment and than `invoiceNoticeDismissedAt`. A new
+# invoice comes from `POST /bookings/{bookingId}/invoice` or
+# `POST /group-bookings/{groupBookingId}/invoice`; saving a booking leaves
+# the invoice untouched.
+
+/api/{tenant}/bookings/{bookingId}/invoice-notice/dismiss:
+  post:
+    tags:
+      - Bookings
+    summary: Dismiss the notice that the invoice no longer fits the booking
+    description: |
+      „Keine neue Rechnung“: sets `invoiceNoticeDismissedAt` of the booking
+      to now, for every admin, until period or price change again. Same
+      right as `POST /bookings/{bookingId}/invoice`. No document is issued,
+      no mail is sent.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/InvoiceNoticeTenantParam"
+      - name: bookingId
+        in: path
+        required: true
+        description: Booking identifier
+        schema:
+          type: string
+    responses:
+      "200":
+        description: The booking, with `invoiceRelevantChangedAt` and `invoiceNoticeDismissedAt`
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/InvoiceNoticeMoments"
+      "401":
+        description: Not authenticated
+      "403":
+        description: No reach on the route (the JSON form of ForbiddenError)
+      "404":
+        description: Booking not found, or outside the reach of the request
+
+/api/{tenant}/group-bookings/{groupBookingId}/invoice-notice/dismiss:
+  post:
+    tags:
+      - Group Bookings
+    summary: Dismiss the notice that the aggregated invoice no longer fits
+    description: |
+      „Keine neue Rechnung“ for the aggregated invoice: sets
+      `invoiceNoticeDismissedAt` of every booking of the group to now. Same
+      right as `POST /group-bookings/{groupBookingId}/invoice`. No document
+      is issued, no mail is sent.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/InvoiceNoticeTenantParam"
+      - name: groupBookingId
+        in: path
+        required: true
+        description: Group booking identifier
+        schema:
+          type: string
+    responses:
+      "200":
+        description: The group booking with its populated `bookings`, each carrying both moments
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                id:
+                  type: string
+                bookings:
+                  type: array
+                  items:
+                    $ref: "#/components/schemas/InvoiceNoticeMoments"
+      "401":
+        description: Not authenticated
+      "403":
+        description: No reach on the route (the JSON form of ForbiddenError)
+      "404":
+        description: Group booking not found, or outside the reach of the request
+
+components:
+  parameters:
+    InvoiceNoticeTenantParam:
+      name: tenant
+      in: path
+      required: true
+      description: Tenant identifier
+      schema:
+        type: string
+  schemas:
+    InvoiceNoticeMoments:
+      type: object
+      description: The booking; the fields of the invoice notice shown here
+      properties:
+        id:
+          type: string
+        invoiceRelevantChangedAt:
+          type: number
+          description: |
+            When an admin edit last changed `timeBegin`, `timeEnd` or
+            `priceEur` (Unix time in milliseconds). Absent until then.
+        invoiceNoticeDismissedAt:
+          type: number
+          description: |
+            When an admin last dismissed the invoice notice (Unix time in
+            milliseconds). Absent until then.

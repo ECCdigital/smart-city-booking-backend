@@ -7,7 +7,7 @@
   {{#each offers}}
     <li>
       <strong>{{typeLabel}}:</strong> {{title}} – eingereicht am
-      {{formatDateTime submittedAt}}{{#unless isPublic}} (ohne
+      {{formatDateTime submittedAt}}{{#unless wantsPublication}} (ohne
       Veröffentlichungswunsch){{/unless}}
     </li>
   {{/each}}

@@ -40,6 +40,19 @@ const booking = (extra = {}) => ({
   ...extra,
 });
 
+// The moments of the notices, written apart by their routes and the
+// payment link mail.
+const NOTICE_FIELDS = [
+  "invoiceNoticeDismissedAt",
+  "paymentLinkSentAt",
+  "paymentLinkNoticeDismissedAt",
+];
+const noticeMoments = {
+  invoiceNoticeDismissedAt: 1,
+  paymentLinkSentAt: 2,
+  paymentLinkNoticeDismissedAt: 3,
+};
+
 const keysOf = (object) => Object.keys(object || {});
 
 describe("whole writes of a booking and its customer uploads", function () {
@@ -69,11 +82,11 @@ describe("whole writes of a booking and its customer uploads", function () {
     it("leaves them out entirely without an upsert", async function () {
       const updateOne = sinon.stub(BookingModel, "updateOne").resolves();
 
-      await BookingManager.storeBooking(booking(), false);
+      await BookingManager.storeBooking(booking(noticeMoments), false);
 
       const [, update] = updateOne.firstCall.args;
       assert.deepStrictEqual(keysOf(update), ["$set"]);
-      for (const field of UPLOAD_FIELDS) {
+      for (const field of [...UPLOAD_FIELDS, ...NOTICE_FIELDS]) {
         assert.ok(!(field in update.$set), `$set carries ${field}`);
       }
     });
@@ -99,7 +112,7 @@ describe("whole writes of a booking and its customer uploads", function () {
         .returns({ lean: async () => ({ id: "B-1", status: "requested" }) });
 
       const previous = await BookingManager.storeBookingIfStatus(
-        booking(),
+        booking(noticeMoments),
         "requested",
       );
 
@@ -110,7 +123,7 @@ describe("whole writes of a booking and its customer uploads", function () {
         status: "requested",
       });
       assert.deepStrictEqual(keysOf(update), ["$set"]);
-      for (const field of UPLOAD_FIELDS) {
+      for (const field of [...UPLOAD_FIELDS, ...NOTICE_FIELDS]) {
         assert.ok(!(field in update.$set), `$set carries ${field}`);
       }
       assert.deepStrictEqual(options, { upsert: false, new: false });
@@ -126,7 +139,11 @@ describe("whole writes of a booking and its customer uploads", function () {
       await BookingManager.replaceBooking({
         _id: "oid",
         __v: 0,
-        ...booking({ status: "requested", name: "$customerUploads" }),
+        ...booking({
+          status: "requested",
+          name: "$customerUploads",
+          ...noticeMoments,
+        }),
       });
 
       const [filter, pipeline] = updateOne.firstCall.args;
@@ -134,7 +151,7 @@ describe("whole writes of a booking and its customer uploads", function () {
       const [snapshot, kept] = pipeline[0].$replaceWith.$mergeObjects;
       assert.strictEqual(snapshot.$literal.status, "requested");
       assert.strictEqual(snapshot.$literal.name, "$customerUploads");
-      for (const field of ["_id", "__v", ...UPLOAD_FIELDS]) {
+      for (const field of ["_id", "__v", ...UPLOAD_FIELDS, ...NOTICE_FIELDS]) {
         assert.ok(!(field in snapshot.$literal), `snapshot carries ${field}`);
       }
       assert.deepStrictEqual(kept, {
@@ -143,6 +160,9 @@ describe("whole writes of a booking and its customer uploads", function () {
         customerUploadRequests: "$customerUploadRequests",
         customerUploadNotices: "$customerUploadNotices",
         customerUploadEndedAt: "$customerUploadEndedAt",
+        invoiceNoticeDismissedAt: "$invoiceNoticeDismissedAt",
+        paymentLinkSentAt: "$paymentLinkSentAt",
+        paymentLinkNoticeDismissedAt: "$paymentLinkNoticeDismissedAt",
       });
     });
   });

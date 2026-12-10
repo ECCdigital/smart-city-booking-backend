@@ -2,8 +2,8 @@
  * The withdrawal request (glossary "Widerrufsanfrage")
  * over HTTP: the storefront's form reads a booking and sends the request,
  * the administration rejects one. The acceptance stays
- * `POST /bookings/:id/accept-withdrawal`, which now takes an open request
- * along.
+ * `POST /bookings/:id/accept-withdrawal`, which takes the open request the
+ * staff saw along.
  *
  * The form's routes are public: a guest is let in by the token of the
  * booking mail (signed for the booking or its group), a signed-in customer
@@ -122,7 +122,10 @@ class WithdrawalRequestController {
   /**
    * `POST /api/:tenant/group-bookings/:id/accept-withdrawal`: the
    * administration accepts every open request of the series at once, with
-   * one withdrawal receipt and one mail.
+   * one withdrawal receipt and one mail. Body: `{ withdrawalRequestIds }`,
+   * the ids of the requests the staff saw; 400
+   * `withdrawal_request_ids_required` without them, 409
+   * `withdrawal_request_changed` where other requests are open now.
    */
   static async acceptGroupWithdrawal(request, response) {
     try {
@@ -130,6 +133,7 @@ class WithdrawalRequestController {
       await groupBookingLifecycle.acceptWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
         actorId: request.user?.id,
+        withdrawalRequestIds: request.body?.withdrawalRequestIds,
         cancelledByUserId: request.user?.id ?? null,
       });
       return response.sendStatus(200);

@@ -63,7 +63,11 @@ const {
 } = require("../../../commons/services/booking/booking-customer-view");
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const {
+  withdrawalRequestBankDetailsOf,
+} = require("../../../commons/services/booking/withdrawal-request");
+const {
   CancellationRefundService,
+  refundBankDetails,
 } = require("../../../commons/services/payment/cancellation-refund-service");
 
 const logger = createComponentLogger("booking-controller");
@@ -641,7 +645,11 @@ class BookingController {
   /**
    * The acceptance of a private customer's withdrawal:
    * the lifecycle transition `acceptWithdrawal` by the administration, for
-   * good. Answer and errors as `reinstate`.
+   * good. Body: `{ withdrawalRequestId }`, the id of the request the staff
+   * saw, `null` for a withdrawal by mail; 400
+   * `withdrawal_request_id_required` without it, 409
+   * `withdrawal_request_changed` where another request is open now.
+   * Answer and errors otherwise as `reinstate`.
    */
   static async acceptWithdrawal(request, response) {
     try {
@@ -651,6 +659,7 @@ class BookingController {
       await bookingLifecycle.acceptWithdrawal(tenant, id, {
         trigger: TRIGGER.ADMIN,
         actorId: user?.id,
+        withdrawalRequestId: request.body?.withdrawalRequestId,
         cancelledByUserId: user?.id || null,
       });
       return response.status(200).send({
@@ -984,34 +993,70 @@ class BookingController {
     }
   }
 
+  /**
+   * GET /api/:tenant/events/:id/bookings
+   *
+   * The bookings of an event, for whoever may change it (`event.bookings`),
+   * as its attendee list (`GET /csv/:tenant/events/:id/bookings`): the reach
+   * applies to the event - under `own` only the events the caller owns, one
+   * out of reach is a 404 - and its bookings the domain reads whole (ADR
+   * 0002), whoever they are assigned to.
+   */
   static async getEventBookings(request, response) {
+    const {
+      params: { tenant: tenantId, id: eventId },
+    } = request;
     try {
-      const tenantId = request.params.tenant;
-      const eventId = request.params.id;
-
-      // The public sees no bookings of an event; the rest is the reach's
-      // (glossary "Reichweite").
-      const allowedBookings =
-        request.reach === "public"
-          ? []
-          : await BookingManager.getEventBookings(
-              tenantId,
-              eventId,
-              scopeOf(request),
-            );
+      const bookings = await BookingService.getEventBookingsWithPublicTickets(
+        tenantId,
+        eventId,
+        scopeOf(request),
+      );
 
       // The references of customer uploads never leave; the route reads no
       // state of them.
       await withCustomerUploadState(
-        allowedBookings,
-        allowedBookings,
+        bookings,
+        bookings,
         customerUploadScopeOf(request),
       );
 
-      response.status(200).send(allowedBookings);
+      response.status(200).send(bookings);
     } catch (err) {
+      if (err instanceof BaseError) {
+        return ApiResponse.fail(response, err);
+      }
       failRequestWith(response, err);
       response.status(500).send("Could not get event bookings");
+    }
+  }
+
+  /**
+   * GET /api/:tenant/events/:id/tickets
+   *
+   * The tickets of an event, at the levels of its bookings (`event.tickets`,
+   * ECCdigital/tickets#1312): the reach applies to the event, its tickets
+   * the domain reads whole - a ticket another user owns too. Each in its
+   * public form plus its owner, so the admin interface can tell which
+   * ticket the caller may change.
+   */
+  static async getEventTickets(request, response) {
+    const {
+      params: { tenant: tenantId, id: eventId },
+    } = request;
+    try {
+      const tickets = await BookingService.getEventTickets(
+        tenantId,
+        eventId,
+        scopeOf(request),
+      );
+      response.status(200).send(tickets);
+    } catch (err) {
+      if (err instanceof BaseError) {
+        return ApiResponse.fail(response, err);
+      }
+      failRequestWith(response, err);
+      response.status(500).send("Could not get event tickets");
     }
   }
 
@@ -1156,6 +1201,13 @@ class BookingController {
             ? {
                 alreadyPaid:
                   booking.cancellationRefund.cancelledFrom === STATUS.CONFIRMED,
+                // The request's bank details, kept at the withdrawn booking,
+                // where the refund goes by transfer.
+                bankDetails:
+                  refundBankDetails(
+                    withdrawalRequestBankDetailsOf(booking),
+                    booking.cancellationRefund.cancelledFrom,
+                  ) || undefined,
                 refundCalculation: booking.cancellationRefund,
               }
             : {
@@ -1293,6 +1345,138 @@ class BookingController {
     } catch (err) {
       failRequestWith(response, err);
       return response.status(500).send("Could not create invoice");
+    }
+  }
+
+  /**
+   * „Keine neue Rechnung“: the admin keeps the invoice although period or
+   * price changed after it; the notice stays away until they change again.
+   * Answers the booking.
+   */
+  static async dismissInvoiceNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info({ tenantId, bookingId }, "Invoice notice dismissed");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  /**
+   * „Geänderten Link versenden“: the payment link of a booking awaiting
+   * payment goes to the booker again, for the amount it has now. Same
+   * right as the invoice. Answers the booking with `paymentLinkSentAt`;
+   * 409 `not_payment_due`, `no_payment_link` or `payment_link_not_sent`.
+   */
+  static async sendPaymentLink(request, response) {
+    const { tenant: tenantId, id: bookingId } = request.params;
+    try {
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await bookingLifecycle.sendPaymentLink(tenantId, booking.id);
+      logger.info({ tenantId, bookingId }, "Payment link sent again");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      answerTransitionError(err, response, {
+        code: "send_payment_link_failed",
+        fallback: "Could not send payment link",
+      });
+    }
+  }
+
+  /**
+   * „Nicht versenden“: the admin keeps the payment link the booker has
+   * although the price changed after it; the notice stays away until the
+   * price changes again. Answers the booking.
+   */
+  static async dismissPaymentLinkNotice(request, response, next) {
+    try {
+      const { tenant: tenantId, id: bookingId } = request.params;
+      const booking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!booking) {
+        return BookingController._notFound(response, bookingId);
+      }
+
+      await BookingManager.setPaymentLinkNoticeDismissedAt(
+        tenantId,
+        [booking.id],
+        Date.now(),
+      );
+      logger.info({ tenantId, bookingId }, "Payment link notice dismissed");
+
+      const updatedBooking = await BookingManager.getBooking(
+        bookingId,
+        tenantId,
+        scopeOf(request),
+      );
+      if (!updatedBooking) {
+        return BookingController._notFound(response, bookingId);
+      }
+      // The references of customer uploads never leave.
+      await withCustomerUploadState(
+        [updatedBooking],
+        [updatedBooking],
+        customerUploadScopeOf(request),
+      );
+      return response.status(200).send(updatedBooking);
+    } catch (err) {
+      next(err);
     }
   }
 

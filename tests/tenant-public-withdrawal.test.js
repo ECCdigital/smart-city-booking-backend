@@ -69,6 +69,22 @@ describe("Tenant.exportPublic right of withdrawal", function () {
     );
   });
 
+  it("is null for a stored external address without a scheme: no relative link leaves", function () {
+    const exported = tenantWith([
+      {
+        type: "rightOfWithdrawal",
+        title: "",
+        reference: {
+          source: "external",
+          mediaId: null,
+          url: "stadt.de/widerruf.pdf",
+        },
+      },
+    ]).exportPublic();
+
+    expect(exported.rightOfWithdrawalUrl).to.equal(null);
+  });
+
   it("is null without a right of withdrawal or without its reference", function () {
     expect(tenantWith([]).exportPublic().rightOfWithdrawalUrl).to.equal(null);
     expect(tenantWith(undefined).exportPublic().rightOfWithdrawalUrl).to.equal(

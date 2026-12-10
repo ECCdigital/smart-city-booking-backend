@@ -4,6 +4,18 @@ Multi-Tenant-Backend für die Buchung kommunaler Ressourcen (Räume, Flächen, G
 
 ## Language
 
+### Buchungsobjekte
+
+**Bookable (Buchungsobjekt)**:
+Was ein Mandant zum Buchen anbietet: ein Raum, ein Ort, eine Ressource oder ein Ticket eines Events. Gehört genau einem Mandanten; mit den Events zusammen sind die Bookables seine Angebote.
+_Code_: `bookable`
+_Avoid_: Ressource (das ist nur eine Art), Objekt, Artikel
+
+**Sortierpriorität (eines Bookables)**:
+Eine Ganzzahl von 0 bis 100 am Bookable, die sagt, wie weit vorn es in den Listen und Einbettungen seines Mandanten steht: höher steht weiter vorn, Standard ist 50. Kein Listenplatz: Mehrere Bookables dürfen denselben Wert haben, und wer einen Wert ändert, ändert nur dieses Bookable. Gespeichert wird nachsichtig: erst auf eine Ganzzahl gerundet, dann auf 0 bis 100 begrenzt, ohne Fehler; ein fehlender oder nicht zahliger Wert wird 50, und ein Bookable ohne gespeicherten Wert zählt als 50. Wer das Bookable ändern darf, darf auch sie ändern.
+_Code_: `sortPriority`
+_Avoid_: Sortierindex, Listenplatz, Position, Rang, Reihenfolge (das ist das Ergebnis)
+
 ### Custom Fields
 
 **Mail-Sichtbarkeit (eines Custom Fields)**:
@@ -266,7 +278,7 @@ Der Lebenszyklus-Übergang, der den Inhalt einer Buchung ändert — Zeiten, Pos
 _Avoid_: Update (als Übergangsname), Bearbeiten, Flag-Kombination speichern
 
 **Gruppenzustand**:
-Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
+Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein widerrufener Termin zählt nicht mehr mit: Zahlung, Storno und Sammelbetrag der Serie umfassen nur die übrigen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
 _Avoid_: Gruppenstatus (als gespeicherter Wert — den gibt es nicht), allCommitted/allPaid (das sind Ableitungen über die Flags), Sammelstatus
 
 **Fehlerpolitik (eines Effekts)**:
@@ -369,7 +381,7 @@ Der Stand der Prüfung eines Angebots durch den Instanz-Owner: _ausstehend_, _fr
 _Avoid_: Review, Moderation, approved (als Feldname im Gespräch), isPublic (das ist der Wunsch des Mandanten, nicht die Entscheidung)
 
 **Veröffentlichungswunsch (eines Angebots)**:
-Die vom Mandanten getroffene Wahl, ein Angebot öffentlich in Listen und Katalogen auszuspielen, unabhängig von der Entscheidung des Instanz-Owners. Bleibt auch bei Ablehnung bestehen; ohne Veröffentlichungswunsch kann ein Buchungsobjekt oder Event per Direktlink erreichbar und buchbar sein, bei beaufsichtigten Mandanten aber nur mit freigegebenem Prüfstatus und bei Mandanten mit ausstehender Freigabe oder abgewiesenen Mandanten nie.
+Die vom Mandanten getroffene Wahl, ein Angebot öffentlich in Listen und Katalogen auszuspielen, unabhängig von der Entscheidung des Instanz-Owners. Zwei Schalter je Kanal, frei kombinierbar: „Auf Webseiten anzeigen“ (`isPublic`: HTML- und JSON-Engine, Feeds, iCal, Aggregate, öffentliche API-Listen) und „Im Katalog anzeigen“ (`isListedInCatalog`: Katalog der Storefront); der Wunsch besteht, wenn einer von beiden an ist. Bleibt auch bei Ablehnung bestehen; ohne Veröffentlichungswunsch kann ein Buchungsobjekt oder Event per Direktlink erreichbar und buchbar sein, bei beaufsichtigten Mandanten aber nur mit freigegebenem Prüfstatus und bei Mandanten mit ausstehender Freigabe oder abgewiesenen Mandanten nie.
 _Avoid_: isPublic (als Sprechbegriff), Freigabe (das ist die Entscheidung des Instanz-Owners), öffentlich (als tatsächliche Sichtbarkeit)
 
 **Einreichung (eines Angebots)**:

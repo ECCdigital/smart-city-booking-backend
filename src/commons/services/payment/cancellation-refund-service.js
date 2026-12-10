@@ -140,7 +140,9 @@ class CancellationRefundService {
    * calculation, the state it was cancelled from where it is cancelled
    * (glossary "Wiederherstellung" returns to it; a rejected request has
    * none) or withdrawn, the open refund state where a refund is due and
-   * the open payment state where the fee of an unpaid booking is owed.
+   * the open payment state where the fee of an unpaid booking is owed -
+   * also of a request the customer cancelled (`rejected`) under the tiers;
+   * a request the administration rejects keeps nothing.
    *
    * @param {Object} calculation What `calculate` answered
    * @param {{ status: string, cancelledFrom: string }} transition The state
@@ -156,7 +158,7 @@ class CancellationRefundService {
       ...(this.isRefundDue(calculation, cancelledFrom) && {
         refundState: REFUND_STATE.OPEN,
       }),
-      ...(status === STATUS.CANCELLED &&
+      ...((status === STATUS.CANCELLED || status === STATUS.REJECTED) &&
         this.isPaymentDue(calculation, cancelledFrom) && {
           paymentState: REFUND_STATE.OPEN,
         }),

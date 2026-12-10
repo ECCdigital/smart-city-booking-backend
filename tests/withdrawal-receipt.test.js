@@ -48,7 +48,8 @@ describe("withdrawal receipt", function () {
     await api().post(`/api/${TENANT}/bookings/${id}/pay`).set(h.as(ADMIN));
     const res = await api()
       .post(`/api/${TENANT}/bookings/${id}/accept-withdrawal`)
-      .set(h.as(ADMIN));
+      .set(h.as(ADMIN))
+      .send({ withdrawalRequestId: null });
     expect(res.status).to.equal(200);
     return id;
   }

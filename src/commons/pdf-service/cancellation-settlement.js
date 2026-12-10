@@ -14,7 +14,10 @@ const formatters = require("./pdf-formatters");
  * @param {number} amounts.originalVatEur The VAT in it
  * @param {number} amounts.refundBruttoEur The gross amount refunded
  * @param {number} amounts.refundVatEur The VAT in the refund
- * @param {boolean} amounts.alreadyPaid Whether the invoice was paid
+ * @param {number} amounts.paidBruttoEur The gross amount actually paid of
+ *   the invoice: all of it, none, or - for a series paid in part - the
+ *   members paid
+ * @param {number} amounts.paidVatEur The VAT in it
  * @param {string} [amounts.retainedLabel] The label of the share kept
  * @param {Array<{ label: string, bruttoCents: number, vatCents: number }>} [amounts.retainedParts]
  *   The share kept in parts, one row each, in place of `retainedLabel`
@@ -26,7 +29,8 @@ function buildCancellationSettlement({
   originalVatEur,
   refundBruttoEur,
   refundVatEur,
-  alreadyPaid,
+  paidBruttoEur,
+  paidVatEur,
   retainedLabel,
   retainedParts,
 }) {
@@ -45,7 +49,7 @@ function buildCancellationSettlement({
         row(part.label, amount(part.bruttoCents, part.vatCents)),
       )
     : [row(retainedLabel, retained)];
-  const paid = alreadyPaid ? original : amount(0, 0);
+  const paid = amount(cents(paidBruttoEur), cents(paidVatEur));
   const remaining = amount(
     retained.brutto - paid.brutto,
     retained.vat - paid.vat,
@@ -123,7 +127,8 @@ function retainedLabelOf(calculations, byTier) {
  * then one per share set by an admin or kept without a tier
  * ("Einbehalt (x %, n Termine)"), each by the share in percent, the
  * highest first. Where all dates keep alike there is one part, labelled as
- * for a single booking (`retainedLabelOf`).
+ * for a single booking (`retainedLabelOf`). Dates refunded in full keep
+ * nothing and get no part of their own beside dates that keep a share.
  *
  * Each date keeps its gross amount and VAT less its refund, in cents, so
  * the parts add up to the share the group keeps exactly.
@@ -152,12 +157,14 @@ function retainedPartsOf(dates) {
     part.vatCents += cents(date.originalVatEur) - cents(date.refundVatEur);
   }
 
-  const sorted = [...parts.values()].sort(
+  const all = [...parts.values()];
+  const kept = all.length > 1 ? all.filter((part) => !keepsNothing(part)) : all;
+  const sorted = (kept.length > 0 ? kept : all).sort(
     (a, b) => Number(b.byTier) - Number(a.byTier) || b.share - a.share,
   );
   return sorted.map((part) => ({
     label:
-      sorted.length === 1
+      all.length === 1
         ? retainedLabelOf(
             [{ appliedRefundPercentage: 100 - part.share }],
             part.byTier,
@@ -166,6 +173,10 @@ function retainedPartsOf(dates) {
     bruttoCents: part.bruttoCents,
     vatCents: part.vatCents,
   }));
+}
+
+function keepsNothing({ share, bruttoCents, vatCents }) {
+  return share === 0 && bruttoCents === 0 && vatCents === 0;
 }
 
 function partLabel({ byTier, share, count }) {

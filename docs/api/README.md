@@ -154,6 +154,8 @@ Both public bookable routes name no persons, whoever asks: `ownerUserId`, `permi
 
 Returns a single bookable the public reaches by a direct link (no `isPublic` requirement, under supervision an approval). Optional auth, `manageBookables.readAny` reads whole, without the persons named above. `404` for a bookable the public cannot reach, naming no reason.
 
+With `?populate=true` the embedded related bookables are a list of the websites (`isPublic`); `&channel=catalog` lists them by `isListedInCatalog`, as the storefront's catalog asks.
+
 ### GET /api/:tenant/bookables
 
 Returns all bookables (including non-public). **Requires JWT.**
@@ -173,6 +175,8 @@ _Required permission:_ `manageBookables.create`
 Updates a bookable resource; `404` for an id out of reach. **Requires JWT.**
 
 _Required permission:_ `manageBookables.updateOwn` / `updateAny`
+
+Create and update take `sortPriority` (glossary „Sortierpriorität“, ADR 0005): a whole number from 0 to 100, higher stands further ahead, default `50`. The value is rounded, then held to 0–100, never an error; a missing or non-numeric value is `50`. No right of its own: whoever may change the bookable may change it. Every bookable output, the public ones included, carries it.
 
 ### DELETE /api/:tenant/bookables/:id
 
@@ -238,6 +242,26 @@ _Response:_
 - **booked** — Number of booked units
 - **remaining** — Number of remaining units
 
+## Embed engines
+
+The HTML (`/html/:tenant/...`) and JSON (`/json/:tenant/...`) engines serve the web integration ([../web-integration.md](../web-integration.md)) and read as the public (ADR 0003).
+
+### GET /html/:tenant/bookables, GET /json/:tenant/bookables
+
+Lists the bookables of the tenant, as an HTML list or as JSON. The HTML engine answers `404 No bookables found` for an empty list.
+
+_Parameters:_
+
+- **type** (query, optional) — Only bookables of this type (e.g. `room`)
+- **ids** (query, optional) — Comma-separated bookable IDs to select; blanks are removed and empty entries dropped
+- **sort** (query, optional) — The order ([ECCdigital/tickets#1520](https://github.com/ECCdigital/tickets/issues/1520)):
+  - `priority` — sort priority (`sortPriority`, ADR 0005) descending, the newest (`timeCreated`) first on a tie
+  - `newest` — `timeCreated` descending, the sort priority does not count
+  - `title` — title ascending in German order without a difference of case, the newest first on the same title
+  - `ids` — the order of `ids`
+
+Without `sort=`, the order of `ids` where given, else `priority`. With `ids` and `sort=`, `ids` select and `sort=` orders. An unknown value, and `sort=ids` without `ids`, are ignored as if `sort=` were not given. A bookable without `sortPriority` counts as `50`, one without `timeCreated` as the oldest.
+
 ## Bookings
 
 ### POST /api/:tenant/bookings
@@ -259,6 +283,10 @@ Removes a booking for good: its access is taken back, its documents removed, the
 ## Cancellation refunds
 
 Tenant owners configure `cancellationRefundTiers` through the existing tenant create/update API: a list of `{ hoursBeforeStart, refundPercentage }`, the threshold in whole hours before the start, unique. An empty array means a full refund.
+
+The JSON engine's lists (`/json/:tenant/bookables`, `/json/:tenant/events`, related bookables and the tickets of an event) are the websites' lists and show what asks for them with `isPublic`; with `?channel=catalog` they are the catalog's and show what asks for it with `isListedInCatalog`. The storefront's catalog asks so; a detail by id follows the direct-link rule either way.
+
+The write routes of bookables and events (`POST` and `PUT /api/:tenant/bookables`, `/api/:tenant/events`) take `isPublic` and `isListedInCatalog` as booleans only; anything else answers `400` with `invalid_type_boolean`. A body without `isListedInCatalog` keeps the stored switch on an update and takes `isPublic` on a create, so a client that does not know the catalog switch leaves the catalog as it was.
 
 Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenant/bookables/:id` (including nested `relatedBookables` and event tickets) include the tenant’s `cancellationRefundTiers` so storefronts can show the refund policy without an extra tenant request.
 

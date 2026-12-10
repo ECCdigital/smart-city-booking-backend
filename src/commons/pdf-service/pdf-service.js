@@ -218,6 +218,23 @@ const TEMPLATE_REQUIRED_PATTERNS = [
   { pattern: /<\/body>/i, label: "</body>" },
 ];
 
+// The table a receipt template must carry. Keep in sync with the receipt's
+// requiredVariables in the vue app (src/components/PDF/pdfTemplateCatalog.js).
+const RECEIPT_TABLE_VARIABLE = "bookingEntries";
+const RECEIPT_TABLE_PARTIALS = [
+  "pdfBookingItemsTable",
+  "pdfAggregatedReceiptTable",
+];
+// `bookingItemsTable` leaves out the booking's meta, so the template has to
+// place it itself.
+const RECEIPT_ITEMS_TABLE_VARIABLE = "bookingItemsTable";
+const RECEIPT_ITEMS_TABLE_REQUIRES = [
+  "booking.id",
+  "booking.period",
+  "booking.paymentDate",
+  "booking.paymentMethod",
+];
+
 const DEFAULT_TEMPLATES = {
   receipt: "default-receipt-template.temp.html",
   invoice: "default-invoice-template.temp.html",
@@ -405,11 +422,18 @@ class PdfService {
       HIDDEN_PDF_BOOKING_TABLE_META,
     );
 
+    const partialContext = PdfService._tablePartialContext(tenant);
     const today = formatters.formatDate(new Date());
     const data = {
       isAggregated: false,
       receiptNumber,
-      ...PdfService._tablePartialContext(tenant),
+      ...partialContext,
+      // For `{{> pdfBookingItemsTable}}` in the template, whose compact
+      // layout shows the meta line only from here.
+      compactMetaHtml: buildCompactMetaHtml(
+        bookingContext,
+        partialContext.tableMeta,
+      ),
       bookingDate: today,
       issueDate: today,
       bookingCount: 1,
@@ -461,7 +485,7 @@ class PdfService {
         isAggregated: true,
         receiptNumber,
         ...PdfService._tablePartialContext(tenant),
-        bookingDate: formatters.formatDate(bookings[0].timeCreated),
+        bookingDate: PdfService._firstBookingDate(bookings),
         issueDate: formatters.formatDate(new Date()),
         // The bookings of the series on this receipt.
         bookingCount: bookings.length,
@@ -582,7 +606,7 @@ class PdfService {
       title: "Ihre Sammelrechnung",
       invoiceNumber,
       invoiceDate: formatters.formatDate(new Date()),
-      bookingDate: formatters.formatDate(bookings[0].timeCreated),
+      bookingDate: PdfService._firstBookingDate(bookings),
       daysUntilPaymentDue: invoiceApp.daysUntilPaymentDue,
       purposeOfPayment: `${invoiceNumber} ${tenant.paymentPurposeSuffix}`,
       bank: invoiceApp.bank,
@@ -670,7 +694,8 @@ class PdfService {
       originalVatEur: booking.vatIncludedEur,
       refundBruttoEur: calculation.refundAmountEur,
       refundVatEur: documentOptions.targetVatEur,
-      alreadyPaid,
+      paidBruttoEur: alreadyPaid ? booking.priceEur : 0,
+      paidVatEur: alreadyPaid ? booking.vatIncludedEur : 0,
       retainedLabel: PdfService._retainedLabel([calculation]),
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
@@ -763,13 +788,11 @@ class PdfService {
     ]);
 
     const withdrawnAt = refundCalculation?.cancelledAt ?? Date.now();
-    const amountEur = refundCalculation?.refundAmountEur ?? booking.priceEur;
-    const documentOptions = {
-      negative: true,
-      scale: 1,
-      targetBruttoEur: amountEur,
-      targetVatEur: booking.vatIncludedEur,
-    };
+    const { originalEur, documentOptions } = PdfService._withdrawalAmountsOf(
+      booking,
+      refundCalculation,
+    );
+    const amountEur = documentOptions.targetBruttoEur;
     const items = PdfService._buildItems(
       booking,
       allBookables,
@@ -785,8 +808,8 @@ class PdfService {
     );
 
     const settlement = buildWithdrawalSettlement({
-      originalBruttoEur: booking.priceEur,
-      originalVatEur: booking.vatIncludedEur,
+      originalBruttoEur: originalEur,
+      originalVatEur: documentOptions.targetVatEur,
       alreadyPaid,
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
@@ -808,7 +831,7 @@ class PdfService {
       alreadyPaid,
       // The account of the customer's withdrawal request.
       customerBankDetails: PdfService._buildCustomerBankDetails(bankDetails),
-      originalAmount: formatters.formatCurrency(booking.priceEur),
+      originalAmount: formatters.formatCurrency(originalEur),
       refundAmount: formatters.formatCurrency(amountEur),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
@@ -867,25 +890,52 @@ class PdfService {
 
     const sum = (values) =>
       values.reduce((total, value) => total + Math.round(value * 100), 0) / 100;
-    const originalBruttoEur = sum(
-      bookings.map((booking) => booking.priceEur || 0),
+    // Each date as its single receipt reads it: the amounts of its audit.
+    const calculationOf = new Map(
+      refundCalculations.map((calculation) => [
+        calculation.bookingId,
+        calculation,
+      ]),
     );
-    const amountEur = refundCalculations.length
-      ? sum(
-          refundCalculations.map((calculation) => calculation.refundAmountEur),
-        )
-      : originalBruttoEur;
+    const members = bookings.map((booking) => {
+      const amounts = PdfService._withdrawalAmountsOf(
+        booking,
+        calculationOf.get(booking.id),
+      );
+      return {
+        ...amounts,
+        tableTotals: PdfService._buildTableTotals(
+          booking,
+          amounts.documentOptions,
+        ),
+      };
+    });
+    const originalBruttoEur = sum(members.map((m) => m.originalEur));
+    const amountEur = sum(
+      members.map((m) => m.documentOptions.targetBruttoEur),
+    );
+    // The net is summed on its own: with a coupon, a date shows the net
+    // before the discount, which gross minus VAT does not give.
+    const nettoEur = sum(members.map((m) => m.tableTotals.nettoEur));
+    const totals = {
+      ...PdfService._buildTotals(
+        sum(members.map((m) => m.tableTotals.bruttoEur)),
+        sum(members.map((m) => m.tableTotals.vatEur)),
+        { negative: true },
+      ),
+      nettoEur,
+      netto: formatters.formatNegativeCurrency(nettoEur),
+    };
     const withdrawnAt = refundCalculations[0]?.cancelledAt ?? Date.now();
 
     const settlement = buildWithdrawalSettlement({
       originalBruttoEur,
-      originalVatEur: sum(
-        bookings.map((booking) => booking.vatIncludedEur || 0),
-      ),
+      originalVatEur: sum(members.map((m) => m.documentOptions.targetVatEur)),
       alreadyPaid,
     });
     const mainContent = PdfService._renderCancellationSettlementTable(tenant, {
       settlement,
+      group: PdfService._buildGroupContext(groupBookingId, bookings),
     });
 
     const data = {
@@ -906,6 +956,7 @@ class PdfService {
       location: tenant.location,
       totalAmount: formatters.formatNegativeCurrency(amountEur),
       bookingId: groupBookingId,
+      totals,
       settlement,
     };
 
@@ -930,6 +981,7 @@ class PdfService {
     const {
       cancellationReason,
       alreadyPaid = false,
+      paidBookingIds,
       originalInvoiceDate,
       bankDetails,
       groupBookingId,
@@ -957,11 +1009,11 @@ class PdfService {
         origin: "system",
         adminOverride: false,
       }));
-    const { bookingRows, totals } = PdfService._buildAggregatedData(
-      bookings,
-      allBookables,
-      { negative: true, refundCalculations: calculations },
-    );
+    const { bookingRows, totals, finalVatEur } =
+      PdfService._buildAggregatedData(bookings, allBookables, {
+        negative: true,
+        refundCalculations: calculations,
+      });
     const formattedCalculations = calculations.map((calculation) => ({
       bookingId: calculation.bookingId,
       ...PdfService._buildCancellationCalculationData(calculation),
@@ -988,14 +1040,28 @@ class PdfService {
     const originalBruttoEur = sum(
       bookings.map((booking) => booking.priceEur || 0),
     );
+    // The members actually paid: those named where a series is paid in
+    // part, else all or none as `alreadyPaid` says.
+    const paidBookings = paidBookingIds
+      ? bookings.filter((booking) => paidBookingIds.includes(booking.id))
+      : alreadyPaid
+        ? bookings
+        : [];
+    const paidInPart =
+      paidBookings.length > 0 && paidBookings.length < bookings.length;
     const settlement = buildCancellationSettlement({
       originalBruttoEur,
       originalVatEur: sum(
         bookings.map((booking) => booking.vatIncludedEur || 0),
       ),
       refundBruttoEur: totals.bruttoEur,
-      refundVatEur: totals.vatEur,
-      alreadyPaid,
+      // The VAT of the refund itself, not the pre-discount display VAT of
+      // a coupon booking that `totals.vatEur` shows.
+      refundVatEur: finalVatEur,
+      paidBruttoEur: sum(paidBookings.map((booking) => booking.priceEur || 0)),
+      paidVatEur: sum(
+        paidBookings.map((booking) => booking.vatIncludedEur || 0),
+      ),
       retainedParts: PdfService._retainedParts(
         bookings,
         bookingRows,
@@ -1018,7 +1084,15 @@ class PdfService {
         calculations[0]?.cancelledAt ?? Date.now(),
       ),
       cancellationReason,
-      alreadyPaid,
+      // A series paid in part is neither: its text reads the settlement.
+      alreadyPaid: alreadyPaid && !paidInPart,
+      paidInPart,
+      paidAmount: formatters.formatCurrency(
+        sum(paidBookings.map((booking) => booking.priceEur || 0)),
+      ),
+      remainingAmount: formatters.formatCurrency(
+        Math.abs(settlement.remaining.bruttoEur),
+      ),
       originalAmount: formatters.formatCurrency(originalBruttoEur),
       refundAmount: formatters.formatCurrency(totals.bruttoEur),
       cancellationFee: formatters.formatCurrency(cancellationFeeEur),
@@ -1105,10 +1179,15 @@ class PdfService {
    * Validates a PDF template. Returns a list of human-readable problems;
    * an empty list means the template is valid.
    *
+   * With `templateType` "receipt" the template must also carry the booking
+   * table: `bookingEntries`, a table partial, or `bookingItemsTable` together
+   * with the booking's meta it leaves out.
+   *
    * @param {string} template
+   * @param {string|null} [templateType]
    * @returns {string[]}
    */
-  static validateTemplate(template) {
+  static validateTemplate(template, templateType = null) {
     const errors = [];
     const source = String(template || "");
 
@@ -1124,13 +1203,96 @@ class PdfService {
       }
     }
 
+    let ast = null;
     try {
-      Handlebars.parse(source);
+      ast = Handlebars.parse(source);
     } catch (err) {
       errors.push(`Invalid Handlebars syntax: ${err.message}`);
     }
 
+    if (ast && templateType === "receipt") {
+      errors.push(...PdfService._missingReceiptTable(ast));
+    }
+
     return errors;
+  }
+
+  /**
+   * The expressions a parsed template renders: its mustaches (path and
+   * whether they escape) and the partials it calls, in blocks too. Comments
+   * render nothing and are left out; whitespace control does not matter.
+   */
+  static _collectTemplateExpressions(ast) {
+    const mustaches = [];
+    const partials = new Set();
+    const visit = (node) => {
+      if (!node) return;
+      switch (node.type) {
+        case "Program":
+          node.body.forEach(visit);
+          break;
+        case "MustacheStatement":
+          if (node.path && node.path.type === "PathExpression") {
+            mustaches.push({
+              path: node.path.original,
+              escaped: node.escaped,
+            });
+          }
+          break;
+        case "PartialStatement":
+          partials.add(node.name.original);
+          break;
+        case "PartialBlockStatement":
+          partials.add(node.name.original);
+          visit(node.program);
+          break;
+        case "BlockStatement":
+        case "DecoratorBlock":
+          visit(node.program);
+          visit(node.inverse);
+          break;
+        default:
+          break;
+      }
+    };
+    visit(ast);
+    return { mustaches, partials };
+  }
+
+  /**
+   * What a parsed receipt template lacks of its booking table, as messages;
+   * empty when it has one. The two tables are HTML and count only unescaped
+   * (`{{{…}}}`); with `bookingItemsTable` it names each meta tag missing.
+   */
+  static _missingReceiptTable(ast) {
+    const { mustaches, partials } = PdfService._collectTemplateExpressions(ast);
+    const hasHtml = (name) =>
+      mustaches.some((m) => m.path === name && m.escaped === false);
+    const hasVariable = (name) => mustaches.some((m) => m.path === name);
+
+    if (
+      hasHtml(RECEIPT_TABLE_VARIABLE) ||
+      RECEIPT_TABLE_PARTIALS.some((name) => partials.has(name))
+    ) {
+      return [];
+    }
+    if (hasHtml(RECEIPT_ITEMS_TABLE_VARIABLE)) {
+      return RECEIPT_ITEMS_TABLE_REQUIRES.filter(
+        (name) => !hasVariable(name),
+      ).map(
+        (name) =>
+          `Missing required element: {{${name}}} (required with {{{${RECEIPT_ITEMS_TABLE_VARIABLE}}}})`,
+      );
+    }
+    const metaTags = RECEIPT_ITEMS_TABLE_REQUIRES.map(
+      (name) => `{{${name}}}`,
+    ).join(", ");
+    const partialTags = RECEIPT_TABLE_PARTIALS.map((name) => `{{> ${name}}}`);
+    return [
+      `Missing required element: {{{${RECEIPT_TABLE_VARIABLE}}}}, ` +
+        `a table partial (${partialTags.join(", ")}) ` +
+        `or {{{${RECEIPT_ITEMS_TABLE_VARIABLE}}}} with ${metaTags}`,
+    ];
   }
 
   static isValidTemplate(template) {
@@ -1163,6 +1325,14 @@ class PdfService {
     lines.push(esc(booking.street || ""));
     lines.push(`${esc(booking.zipCode || "")} ${esc(booking.location || "")}`);
     return lines.join("<br/>\n");
+  }
+
+  /** The creation date of the series' earliest booking, as `TT.MM.JJJJ`. */
+  static _firstBookingDate(bookings) {
+    const first = Math.min(
+      ...bookings.map((booking) => new Date(booking.timeCreated).getTime()),
+    );
+    return formatters.formatDate(new Date(first));
   }
 
   /**
@@ -1256,12 +1426,14 @@ class PdfService {
   /**
    * The positions of a booking's original invoice, as the settlement table
    * lists them: title, amount and unit price, net and before the coupon,
-   * which the table names in a row of its own (`_buildCoupon`).
+   * which the table names in a row of its own (`_buildCoupon`). A position
+   * priced regardless of its amount (`ignoreAmount`) goes without one.
    */
   static _buildOriginalPositions(booking, allBookables) {
-    return PdfService._buildItems(booking, allBookables).map((item) => ({
+    const bookableItems = booking.bookableItems || [];
+    return PdfService._buildItems(booking, allBookables).map((item, index) => ({
       title: item.title,
-      amount: item.amount,
+      amount: bookableItems[index]?.ignoreAmount ? null : item.amount,
       price: item.unitPrice,
       priceBasis: "netto",
     }));
@@ -1279,7 +1451,8 @@ class PdfService {
   /**
    * The share a group cancellation keeps, in one part per tier or share set
    * by an admin; see `retainedPartsOf`. Each date keeps its gross amount and
-   * VAT less the refund its row of the table carries.
+   * VAT less its refund: the gross amount of its row of the table and the
+   * VAT of that amount (`finalVatEur`), not the row's VAT before a coupon.
    */
   static _retainedParts(bookings, bookingRows, calculations) {
     const calculationsByBookingId = new Map(
@@ -1296,7 +1469,7 @@ class PdfService {
           originalBruttoEur: booking.priceEur || 0,
           originalVatEur: booking.vatIncludedEur || 0,
           refundBruttoEur: bookingRows[index].bruttoEur,
-          refundVatEur: bookingRows[index].vatEur,
+          refundVatEur: bookingRows[index].finalVatEur,
         };
       }),
     );
@@ -1516,6 +1689,32 @@ class PdfService {
     return item.ignoreAmount ? 1 : item.amount;
   }
 
+  /**
+   * The amounts a withdrawal receipt reads for one booking (ticket 1559):
+   * those the withdrawal recorded in its audit, not a price changed since.
+   * The original amount is the audit's, the items and the VAT are scaled
+   * from the booking's current price to it, and the amount credited is the
+   * audit's refund. Without an audit, the booking's price.
+   *
+   * @param {Object} booking
+   * @param {Object} [calculation] The refund audit of the withdrawal
+   * @returns {{ originalEur: number, documentOptions: { negative: true, scale: number, targetBruttoEur: number, targetVatEur: number } }}
+   */
+  static _withdrawalAmountsOf(booking, calculation) {
+    const priceEur = Number(booking.priceEur) || 0;
+    const originalEur = calculation?.originalAmountEur ?? priceEur;
+    const scale = priceEur > 0 ? originalEur / priceEur : 1;
+    return {
+      originalEur,
+      documentOptions: {
+        negative: true,
+        scale,
+        targetBruttoEur: calculation?.refundAmountEur ?? originalEur,
+        targetVatEur: PdfService._scaleCurrency(booking.vatIncludedEur, scale),
+      },
+    };
+  }
+
   static _buildTableTotals(booking, options = {}) {
     const coupon = booking._couponUsed;
     const scale = options.scale ?? 1;
@@ -1721,6 +1920,9 @@ class PdfService {
   static _buildAggregatedData(bookings, allBookables, options = {}) {
     let bruttoEur = 0;
     let vatEur = 0;
+    // The VAT of the amounts themselves, in cents: `vatEur` follows the
+    // table, which shows a coupon booking's VAT before the discount.
+    let finalVatCents = 0;
     const refundCalculationsByBookingId = new Map(
       (options.refundCalculations || []).map((calculation) => [
         calculation.bookingId,
@@ -1756,6 +1958,13 @@ class PdfService {
         CancellationRefundService.describeTimeBeforeStart(refundCalculation);
       bruttoEur += tableTotals.bruttoEur;
       vatEur += tableTotals.vatEur;
+      const rowFinalVatEur =
+        Math.round(
+          (bookingOptions.targetVatEur ??
+            PdfService._scaleCurrency(booking.vatIncludedEur, scale ?? 1)) *
+            100,
+        ) / 100;
+      finalVatCents += Math.round(rowFinalVatEur * 100);
 
       return {
         id: booking.id,
@@ -1766,6 +1975,9 @@ class PdfService {
         netto: tableTotals.netto,
         vat: tableTotals.vat,
         vatEur: tableTotals.vatEur,
+        // The VAT of the amount itself; `vatEur` is the table's, before a
+        // coupon's discount.
+        finalVatEur: rowFinalVatEur,
         brutto: tableTotals.brutto,
         bruttoEur: tableTotals.bruttoEur,
         refundPercentage: refundCalculation?.appliedRefundPercentage,
@@ -1780,6 +1992,7 @@ class PdfService {
     return {
       bookingRows,
       totals: PdfService._buildTotals(bruttoEur, vatEur, options),
+      finalVatEur: finalVatCents / 100,
     };
   }
 

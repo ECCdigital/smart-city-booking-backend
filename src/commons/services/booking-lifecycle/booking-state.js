@@ -299,16 +299,35 @@ function statusFromFlags(flags, priceEur) {
 }
 
 /**
+ * The members of a group that count for it (ticket 1559): all but the
+ * withdrawn ones - a date withdrawn on its own leaves the series, the
+ * others stay payable and cancellable without it. Where every member is
+ * withdrawn, all of them, so that the guard names the state.
+ *
+ * @template {{ status: string }} T
+ * @param {T[]} bookings The members
+ * @returns {T[]}
+ */
+function countingMembersOf(bookings) {
+  const counting = bookings.filter(
+    (booking) => booking.status !== STATUS.WITHDRAWN,
+  );
+  return counting.length > 0 ? counting : bookings;
+}
+
+/**
  * The state the members of a group share (glossary "Gruppenzustand"), the
  * state of most members - of a tie the one the first of them is in - and
  * the ids of the members that deviate from it, so a single outlier is
- * named even when it is the first. The guard of the group lifecycle and
- * the consistency check in front of it compare alike.
+ * named even when it is the first. A withdrawn member does not count
+ * (`countingMembersOf`). The guard of the group lifecycle and the
+ * consistency check in front of it compare alike.
  *
- * @param {{ id: string, status: string }[]} bookings The members
+ * @param {{ id: string, status: string }[]} members The members
  * @returns {{ status: string, deviating: string[] }}
  */
-function groupStateOf(bookings) {
+function groupStateOf(members) {
+  const bookings = countingMembersOf(members);
   const counts = new Map();
   for (const booking of bookings) {
     counts.set(booking.status, (counts.get(booking.status) ?? 0) + 1);
@@ -343,5 +362,6 @@ module.exports = {
   cancelledFromFlags,
   statusFromFlags,
   isImpossibleFlagCombination,
+  countingMembersOf,
   groupStateOf,
 };

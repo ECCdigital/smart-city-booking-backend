@@ -22,6 +22,8 @@ const SIXTY_KEPT = {
   refundVatEur: 7.6,
   retainedLabel: "Einbehalt nach Erstattungsstufe (60 %)",
 };
+const PAID = { paidBruttoEur: 119, paidVatEur: 19 };
+const UNPAID = { paidBruttoEur: 0, paidVatEur: 0 };
 
 /**
  * The settlement table of a cancellation receipt: the invoice reversed, the
@@ -31,7 +33,7 @@ const SIXTY_KEPT = {
 describe("cancellation settlement", () => {
   it("settles a paid booking as a refund, every column with the same sign", () => {
     assert.deepStrictEqual(
-      lines(buildCancellationSettlement({ ...SIXTY_KEPT, alreadyPaid: true })),
+      lines(buildCancellationSettlement({ ...SIXTY_KEPT, ...PAID })),
       [
         "Ursprünglicher Rechnungsbetrag: 100,00 € | 19,00 € | 119,00 €",
         "Stornierung: -100,00 € | -19,00 € | -119,00 €",
@@ -45,7 +47,7 @@ describe("cancellation settlement", () => {
   it("settles an unpaid booking as a payment still due", () => {
     const settlement = buildCancellationSettlement({
       ...SIXTY_KEPT,
-      alreadyPaid: false,
+      ...UNPAID,
     });
 
     assert.deepStrictEqual(lines(settlement).slice(3), [
@@ -54,12 +56,30 @@ describe("cancellation settlement", () => {
     ]);
   });
 
+  it("sets only what was paid against a series paid in part", () => {
+    // Two members of 119 € each, 50 % kept of both, only the first paid.
+    const settlement = buildCancellationSettlement({
+      originalBruttoEur: 238,
+      originalVatEur: 38,
+      refundBruttoEur: 119,
+      refundVatEur: 19,
+      paidBruttoEur: 119,
+      paidVatEur: 19,
+      retainedLabel: "Einbehalt nach Erstattungsstufe (50 %)",
+    });
+
+    assert.deepStrictEqual(lines(settlement).slice(3), [
+      "Bezahlter Betrag: -100,00 € | -19,00 € | -119,00 €",
+      "Verbleibender Betrag: 0,00 € | 0,00 € | 0,00 €",
+    ]);
+  });
+
   it("names nothing left where the payment and the share kept match", () => {
     const settlement = buildCancellationSettlement({
       ...SIXTY_KEPT,
       refundBruttoEur: 0,
       refundVatEur: 0,
-      alreadyPaid: true,
+      ...PAID,
     });
 
     assert.strictEqual(settlement.remaining.label, "Verbleibender Betrag");
@@ -72,7 +92,8 @@ describe("cancellation settlement", () => {
       originalVatEur: 5.32,
       refundBruttoEur: 11.11,
       refundVatEur: 1.77,
-      alreadyPaid: true,
+      paidBruttoEur: 33.33,
+      paidVatEur: 5.32,
       retainedLabel: "Einbehalt",
     });
     const sum = (field) =>
@@ -133,17 +154,34 @@ describe("the share a group cancellation keeps", () => {
       originalVatEur: 19 * dates.length,
       refundBruttoEur: dates.reduce((sum, d) => sum + d.refundBruttoEur, 0),
       refundVatEur: dates.reduce((sum, d) => sum + d.refundVatEur, 0),
-      alreadyPaid,
+      paidBruttoEur: alreadyPaid ? 119 * dates.length : 0,
+      paidVatEur: alreadyPaid ? 19 * dates.length : 0,
       retainedParts: retainedPartsOf(dates),
     });
 
   it("keeps one row per tier, the highest share first", () => {
     assert.deepStrictEqual(
-      lines(settle([date(50), date(100), date(50)])).slice(2, 4),
+      lines(settle([date(75), date(50), date(50)])).slice(2, 4),
       [
         "Einbehalt nach Erstattungsstufe (50 %, 2 Termine): 100,00 € | 19,00 € | 119,00 €",
-        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin): 0,00 € | 0,00 € | 0,00 €",
+        "Einbehalt nach Erstattungsstufe (25 %, 1 Termin): 25,00 € | 4,75 € | 29,75 €",
       ],
+    );
+  });
+
+  it("keeps no row for dates refunded in full beside dates that keep a share", () => {
+    assert.deepStrictEqual(
+      lines(settle([date(50), date(100), date(100)])).slice(2, 3),
+      [
+        "Einbehalt nach Erstattungsstufe (50 %, 1 Termin): 50,00 € | 9,50 € | 59,50 €",
+      ],
+    );
+  });
+
+  it("keeps one row where every date is refunded in full", () => {
+    assert.deepStrictEqual(
+      retainedPartsOf([date(100), date(100)]).map((part) => part.label),
+      ["Einbehalt nach Erstattungsstufe (0 %)"],
     );
   });
 
@@ -161,7 +199,6 @@ describe("the share a group cancellation keeps", () => {
       ),
       [
         "Einbehalt nach Erstattungsstufe (50 %, 2 Termine)",
-        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
         "Einbehalt (25 %, 1 Termin)",
       ],
     );
@@ -190,11 +227,11 @@ describe("the share a group cancellation keeps", () => {
 
   it("settles paid and unpaid groups as today", () => {
     const dates = [date(50), date(100), date(50)];
-    assert.deepStrictEqual(lines(settle(dates, true)).slice(4), [
+    assert.deepStrictEqual(lines(settle(dates, true)).slice(3), [
       "Bezahlter Betrag: -300,00 € | -57,00 € | -357,00 €",
       "Verbleibende Erstattung: -200,00 € | -38,00 € | -238,00 €",
     ]);
-    assert.deepStrictEqual(lines(settle(dates, false)).slice(4), [
+    assert.deepStrictEqual(lines(settle(dates, false)).slice(3), [
       "Bezahlter Betrag: 0,00 € | 0,00 € | 0,00 €",
       "Verbleibende Zahlung: 100,00 € | 19,00 € | 119,00 €",
     ]);
@@ -378,6 +415,17 @@ describe("cancellation receipt template variables", () => {
       assert.doesNotMatch(html, /class="(?:[^"]* )?coupon(?: [^"]*)?"/);
     });
 
+    it("lists a position priced regardless of its amount without one", async () => {
+      BookingManager.getBooking.resolves({
+        ...priced,
+        bookableItems: [{ ...priced.bookableItems[0], ignoreAmount: true }],
+      });
+      const html = await table(cancellation, "detailed");
+
+      assert.match(html, /Sitzungsraum \(50,00 € netto\)/);
+      assert.doesNotMatch(html, /2x 50,00 €/);
+    });
+
     it("lists the positions of a withdrawal receipt too", async () => {
       const html = await table(withdrawal, "detailed");
 
@@ -430,9 +478,95 @@ describe("cancellation receipt template variables", () => {
         .filter((label) => label.startsWith("Einbehalt"));
       assert.deepStrictEqual(labels, [
         "Einbehalt nach Erstattungsstufe (50 %, 1 Termin)",
-        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
         "Einbehalt (20 %, 1 Termin)",
       ]);
+    });
+
+    it("sets the members paid against the share kept", async () => {
+      TenantManager.getTenant.resolves({
+        id: "tenant-1",
+        cancellationTemplate: "<html><body>{{{mainContent}}}</body></html>",
+        pdfBookingLayout: "detailed",
+      });
+      const html = (
+        await PdfService.generateAggregatedCancellationReceipt(
+          "tenant-1",
+          ["bk-1", "bk-2", "bk-3"],
+          "ST-3",
+          "RE-3",
+          {
+            groupBookingId: "grp-1",
+            alreadyPaid: true,
+            refundCalculations: [
+              calculation("bk-1", 50),
+              calculation("bk-2", 100),
+              calculation("bk-3", 50),
+            ],
+          },
+        )
+      ).buffer
+        .toString()
+        .replace(/\s+/g, " ");
+
+      assert.match(
+        html,
+        /Bezahlter Betrag[^€]*-300,00 €[^€]*-57,00 €[^€]*-357,00 €/,
+      );
+      assert.match(
+        html,
+        /Verbleibende Erstattung[^€]*-200,00 €[^€]*-38,00 €[^€]*-238,00 €/,
+      );
+    });
+
+    it("keeps the VAT of the refund for a date with a coupon, not the VAT before its discount", async () => {
+      const couponed = {
+        ...dated("bk-1", 3),
+        priceEur: 107.1,
+        vatIncludedEur: 17.1,
+        bookableItems: [
+          {
+            bookableId: "room",
+            amount: 2,
+            userPriceEur: 45,
+            regularPriceEur: 50,
+          },
+        ],
+        _couponUsed: { type: "fixed", discount: 10, description: "Sommer" },
+      };
+      BookingManager.getBookings.resolves([couponed, dated("bk-2", 1)]);
+      TenantManager.getTenant.resolves({
+        id: "tenant-1",
+        cancellationTemplate: "<html><body>{{{mainContent}}}</body></html>",
+        pdfBookingLayout: "detailed",
+      });
+      BookableManager.getBookables.resolves([
+        { id: "room", title: "Sitzungsraum" },
+      ]);
+      const result = await PdfService.generateAggregatedCancellationReceipt(
+        "tenant-1",
+        ["bk-1", "bk-2"],
+        "ST-5",
+        "RE-5",
+        {
+          groupBookingId: "grp-1",
+          refundCalculations: [
+            {
+              ...calculation("bk-1", 50),
+              originalAmountEur: 107.1,
+              refundAmountEur: 53.55,
+              cancellationFeeEur: 53.55,
+            },
+            calculation("bk-2", 100),
+          ],
+        },
+      );
+      const html = result.buffer.toString().replace(/\s+/g, " ");
+
+      // Half of 107,10 € with half of its 17,10 € VAT, in cents.
+      assert.match(
+        html,
+        /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)<\/td> <td[^>]*>45,00 €<\/td> <td[^>]*>8,55 €<\/td> <td[^>]*>53,55 €/,
+      );
     });
 
     it("heads the table with the group's number and span", async () => {
@@ -473,6 +607,32 @@ describe("cancellation receipt template variables", () => {
       assert.match(html, /pdf-items--compact/);
       assert.match(html, /Gruppe <strong>grp-1<\/strong>/);
       assert.doesNotMatch(html, /class="position/);
+    });
+
+    it("heads the aggregated withdrawal receipt with the group too", async () => {
+      TenantManager.getTenant.resolves({
+        id: "tenant-1",
+        withdrawalTemplate: "<html><body>{{{mainContent}}}</body></html>",
+      });
+      const result = await PdfService.generateAggregatedWithdrawalReceipt(
+        "tenant-1",
+        ["bk-1", "bk-2", "bk-3"],
+        "WB-3",
+        "RE-3",
+        {
+          groupBookingId: "grp-1",
+          refundCalculations: ["bk-1", "bk-2", "bk-3"].map((id) =>
+            calculation(id, 100),
+          ),
+        },
+      );
+      const html = result.buffer.toString().replace(/\s+/g, " ");
+
+      assert.match(html, /Gruppennummer: grp-1/);
+      assert.match(
+        html,
+        /Buchungszeitraum: 01\.08\.2026,? 09:00( Uhr)? – 05\.08\.2026,? 17:00/,
+      );
     });
 
     it("has no head where neither number nor span is shown", async () => {
