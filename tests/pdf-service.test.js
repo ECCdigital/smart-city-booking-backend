@@ -563,10 +563,9 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("2026-0014-1"));
     assert.ok(html.includes("pdf-items--detailed booked-items"));
     assert.ok(html.includes("cancellation-settlement"));
-    assert.match(html, /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)/);
-    assert.doesNotMatch(
+    assert.match(
       html,
-      /Einbehalt nach Erstattungsstufe \(0 %, 1 Termin\)/,
+      /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(0 %, 1 Termin\)/,
     );
     assert.match(html, /Gruppennummer: group-1/);
     assert.ok(html.includes("Automatisch nach Mandantenregel"));

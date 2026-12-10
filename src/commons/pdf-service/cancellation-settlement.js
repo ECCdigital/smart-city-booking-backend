@@ -127,8 +127,7 @@ function retainedLabelOf(calculations, byTier) {
  * then one per share set by an admin or kept without a tier
  * ("Einbehalt (x %, n Termine)"), each by the share in percent, the
  * highest first. Where all dates keep alike there is one part, labelled as
- * for a single booking (`retainedLabelOf`). Dates refunded in full keep
- * nothing and get no part of their own beside dates that keep a share.
+ * for a single booking (`retainedLabelOf`).
  *
  * Each date keeps its gross amount and VAT less its refund, in cents, so
  * the parts add up to the share the group keeps exactly.
@@ -157,14 +156,12 @@ function retainedPartsOf(dates) {
     part.vatCents += cents(date.originalVatEur) - cents(date.refundVatEur);
   }
 
-  const all = [...parts.values()];
-  const kept = all.length > 1 ? all.filter((part) => !keepsNothing(part)) : all;
-  const sorted = (kept.length > 0 ? kept : all).sort(
+  const sorted = [...parts.values()].sort(
     (a, b) => Number(b.byTier) - Number(a.byTier) || b.share - a.share,
   );
   return sorted.map((part) => ({
     label:
-      all.length === 1
+      sorted.length === 1
         ? retainedLabelOf(
             [{ appliedRefundPercentage: 100 - part.share }],
             part.byTier,
@@ -173,10 +170,6 @@ function retainedPartsOf(dates) {
     bruttoCents: part.bruttoCents,
     vatCents: part.vatCents,
   }));
-}
-
-function keepsNothing({ share, bruttoCents, vatCents }) {
-  return share === 0 && bruttoCents === 0 && vatCents === 0;
 }
 
 function partLabel({ byTier, share, count }) {

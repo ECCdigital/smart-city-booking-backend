@@ -161,19 +161,10 @@ describe("the share a group cancellation keeps", () => {
 
   it("keeps one row per tier, the highest share first", () => {
     assert.deepStrictEqual(
-      lines(settle([date(75), date(50), date(50)])).slice(2, 4),
+      lines(settle([date(50), date(100), date(50)])).slice(2, 4),
       [
         "Einbehalt nach Erstattungsstufe (50 %, 2 Termine): 100,00 € | 19,00 € | 119,00 €",
-        "Einbehalt nach Erstattungsstufe (25 %, 1 Termin): 25,00 € | 4,75 € | 29,75 €",
-      ],
-    );
-  });
-
-  it("keeps no row for dates refunded in full beside dates that keep a share", () => {
-    assert.deepStrictEqual(
-      lines(settle([date(50), date(100), date(100)])).slice(2, 3),
-      [
-        "Einbehalt nach Erstattungsstufe (50 %, 1 Termin): 50,00 € | 9,50 € | 59,50 €",
+        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin): 0,00 € | 0,00 € | 0,00 €",
       ],
     );
   });
@@ -199,6 +190,7 @@ describe("the share a group cancellation keeps", () => {
       ),
       [
         "Einbehalt nach Erstattungsstufe (50 %, 2 Termine)",
+        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
         "Einbehalt (25 %, 1 Termin)",
       ],
     );
@@ -227,11 +219,11 @@ describe("the share a group cancellation keeps", () => {
 
   it("settles paid and unpaid groups as today", () => {
     const dates = [date(50), date(100), date(50)];
-    assert.deepStrictEqual(lines(settle(dates, true)).slice(3), [
+    assert.deepStrictEqual(lines(settle(dates, true)).slice(4), [
       "Bezahlter Betrag: -300,00 € | -57,00 € | -357,00 €",
       "Verbleibende Erstattung: -200,00 € | -38,00 € | -238,00 €",
     ]);
-    assert.deepStrictEqual(lines(settle(dates, false)).slice(3), [
+    assert.deepStrictEqual(lines(settle(dates, false)).slice(4), [
       "Bezahlter Betrag: 0,00 € | 0,00 € | 0,00 €",
       "Verbleibende Zahlung: 100,00 € | 19,00 € | 119,00 €",
     ]);
@@ -478,6 +470,7 @@ describe("cancellation receipt template variables", () => {
         .filter((label) => label.startsWith("Einbehalt"));
       assert.deepStrictEqual(labels, [
         "Einbehalt nach Erstattungsstufe (50 %, 1 Termin)",
+        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
         "Einbehalt (20 %, 1 Termin)",
       ]);
     });
