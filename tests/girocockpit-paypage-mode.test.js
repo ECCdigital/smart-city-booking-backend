@@ -1,4 +1,9 @@
 /**
+ * GiroCockpit asks GiroCheckout 2.0 for the payment page at its new address:
+ * `payment.girocheckout.de`, without the old sub-path `/api`. From
+ * 01.02.2027 the old address
+ * `payment.girosolution.de/girocheckout/api/…` takes no more transactions.
+ *
  * The payment page GiroCockpit opens shows the payment methods of the mode
  * the request asks for (ECCdigital/tickets#796): GiroCheckout's `test` is
  * `1` for the methods in test mode and `0` for those in live mode. A live
@@ -20,14 +25,17 @@ const BookingManager = require("../src/commons/data-managers/booking-manager");
 const TENANT = "amt";
 const SECRET = "projekt-passwort";
 
-describe("GiroCockpit asks for the payment methods of the tenant's mode", function () {
+describe("GiroCockpit asks GiroCheckout for the payment page", function () {
   let adapter;
   let posted;
+  let postedTo;
 
   beforeEach(function () {
     adapter = axios.defaults.adapter;
     posted = [];
+    postedTo = [];
     axios.defaults.adapter = async (config) => {
+      postedTo.push(config.url);
       posted.push(Object.fromEntries(new URLSearchParams(config.data)));
       return {
         data: { rc: 0, url: "https://pay.example.test/page" },
@@ -100,6 +108,16 @@ describe("GiroCockpit asks for the payment methods of the tenant's mode", functi
 
   for (const [what, request] of Object.entries(requests)) {
     describe(what, function () {
+      it("asks GiroCheckout 2.0 at its new address, without /api", async function () {
+        givenTenantApp({});
+
+        await request();
+
+        expect(postedTo).to.deep.equal([
+          "https://payment.girocheckout.de/girocheckout/v2/paypage/init",
+        ]);
+      });
+
       for (const [paymentMode, test] of [
         [undefined, "0"],
         ["", "0"],
