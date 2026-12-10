@@ -262,6 +262,45 @@ describe("issue: revisions, aggregation and gaps", function () {
     });
   }
 
+  for (const [prefix, expected] of [
+    ["", `${YEAR}-0001-1`],
+    ["RE", `RE-${YEAR}-0001-1`],
+    ["  ", `${YEAR}-0001-1`],
+  ]) {
+    it(`numbers a receipt with the tenant's prefix, without a dash where there is none ("${prefix}")`, async function () {
+      world({
+        bookings: [booking("B1")],
+        tenant: { receiptNumberPrefix: prefix },
+      });
+      const render = sinon
+        .stub(ReceiptService, "render")
+        .resolves({ name: "r.pdf", buffer: Buffer.from("%PDF") });
+
+      await issue({ tenantId: TENANT, bookingIds: ["B1"], type: "receipt" });
+
+      assert.strictEqual(render.firstCall.args[0].number, expected);
+    });
+  }
+
+  it("numbers an aggregated receipt without a dash where the tenant has no prefix", async function () {
+    world({
+      bookings: [booking("B1"), booking("B2")],
+      tenant: { receiptNumberPrefix: "" },
+    });
+    const render = sinon
+      .stub(ReceiptService, "render")
+      .resolves({ name: "r.pdf", buffer: Buffer.from("%PDF") });
+
+    await issue({
+      tenantId: TENANT,
+      bookingIds: ["B1", "B2"],
+      type: "receipt",
+      groupBookingId: "G1",
+    });
+
+    assert.strictEqual(render.firstCall.args[0].number, `${YEAR}-0001-1`);
+  });
+
   it("issues the second document of a type under the same number as the next revision", async function () {
     const w = world({
       bookings: [

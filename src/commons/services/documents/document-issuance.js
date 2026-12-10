@@ -30,17 +30,19 @@ const NUMBER_WIDTH = 4;
  * The booking documents: how their number is written, which field of the
  * attachment carries the document id, and who renders them.
  *
- * The number formats are the ones the documents have always carried: the
- * receipt always joins the prefix with a dash, invoice and cancellation only
- * where there is one. The withdrawal receipt (glossary "Widerrufbeleg")
- * carries the tenant's prefix, `WB` where it has none.
+ * Receipt, invoice and cancellation join the tenant's prefix with a dash only
+ * where there is one, so without a prefix the number starts with the id. The
+ * withdrawal receipt (glossary "Widerrufbeleg") carries the tenant's prefix,
+ * `WB` where it has none.
  */
 const DOCUMENT_TYPES = Object.freeze({
   receipt: {
     idField: "receiptId",
     media: BOOKING_DOCUMENT.RECEIPT,
-    number: (tenant, id, revision) =>
-      `${tenant.receiptNumberPrefix}-${id}-${revision}`,
+    number: (tenant, id, revision) => {
+      const prefix = (tenant.receiptNumberPrefix || "").trim();
+      return `${prefix ? `${prefix}-` : ""}${id}-${revision}`;
+    },
     render: (input) => ReceiptService.render(input),
   },
   invoice: {
