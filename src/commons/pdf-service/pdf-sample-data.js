@@ -145,41 +145,6 @@ function buildBaseSampleData(
   };
 }
 
-/**
- * Two bookings of a series, the first with a fixed coupon, for templates
- * that render `{{> pdfAggregatedReceiptTable bookings=bookings …}}`.
- */
-function buildSampleBookingRows(items) {
-  const rows = [
-    {
-      ...SAMPLE_BOOKING,
-      items: items.slice(0, 2),
-      coupon: {
-        description: "Rabatt (Sommeraktion)",
-        type: "fixed",
-        discount: 10,
-        discountLabel: formatters.formatNegativeCurrency(10),
-      },
-    },
-    {
-      ...SAMPLE_BOOKING,
-      id: "BK-2026-0043",
-      period: "08.08.2026, 09:00 – 08.08.2026, 17:00",
-      items: items.slice(2, 4),
-      coupon: null,
-    },
-  ];
-  return rows.map((row) => {
-    const nettoEur = sumItems(row.items) / 1.19;
-    return {
-      ...row,
-      nettoEur,
-      netto: formatters.formatCurrency(nettoEur),
-      summaryItems: buildSampleSummaryItems(row.items),
-    };
-  });
-}
-
 function buildReceiptSampleData(
   layout = DEFAULT_PDF_BOOKING_LAYOUT,
   tableMeta = null,
@@ -204,6 +169,8 @@ function buildReceiptSampleData(
     receiptNumber: "BLG-1042-1",
     layout,
     tableMeta: resolvedTableMeta,
+    // For `{{> pdfBookingItemsTable}}` in the template, as on a real receipt.
+    compactMetaHtml: buildCompactMetaHtml(booking, resolvedTableMeta),
     bookingDate: today,
     issueDate: today,
     bookingCount: 1,
@@ -215,7 +182,6 @@ function buildReceiptSampleData(
       resolveBookingTableMeta(null, HIDDEN_PDF_BOOKING_TABLE_META),
     ),
     booking,
-    bookings: buildSampleBookingRows(items),
     items,
     coupon,
     totals,
