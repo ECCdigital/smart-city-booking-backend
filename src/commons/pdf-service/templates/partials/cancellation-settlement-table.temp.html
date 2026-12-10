@@ -1,9 +1,111 @@
-{{#if booking}} {{#if tableMeta.showSingleBookingHeader}}
+{{#if (eq layout "summary")}}
+<table class="pdf-items pdf-items--summary booked-items cancellation-settlement">
+  <tbody>
+    {{#if booking}} {{#if tableMeta.showBookingId}}
+    <tr>
+      <td class="label">Buchungsnummer</td>
+      <td class="value">{{booking.id}}</td>
+    </tr>
+    {{/if}} {{/if}} {{#if showGroupHeader}} {{#if tableMeta.showBookingId}}
+    <tr>
+      <td class="label">Gruppennummer</td>
+      <td class="value">{{group.id}}</td>
+    </tr>
+    {{/if}} {{/if}} {{#each settlement.rows}}
+    <tr>
+      <td class="label">{{label}}</td>
+      <td class="value">{{brutto}}</td>
+    </tr>
+    {{/each}}
+    <tr>
+      <td class="label">{{settlement.remaining.label}} (netto)</td>
+      <td class="value">{{settlement.remaining.netto}}</td>
+    </tr>
+    <tr>
+      <td class="label">zzgl. MwSt.</td>
+      <td class="value">{{settlement.remaining.vat}}</td>
+    </tr>
+    <tr class="totals">
+      <td class="label">{{settlement.remaining.label}} (brutto)</td>
+      <td class="value">{{settlement.remaining.brutto}}</td>
+    </tr>
+    {{#if booking}} {{#if tableMeta.showBookingPeriod}}
+    <tr>
+      <td class="label">Buchungszeitraum</td>
+      <td class="value">{{booking.period}}</td>
+    </tr>
+    {{/if}} {{#if booking.summaryItems}}
+    <tr class="objects">
+      <td class="label">Buchungsobjekt</td>
+      <td class="value">
+        {{#each booking.summaryItems}}{{label}}, Menge: {{amount}}{{#unless @last}}<br />{{/unless}}{{/each}}
+      </td>
+    </tr>
+    {{/if}} {{/if}} {{#if showGroupHeader}} {{#if tableMeta.showBookingPeriod}}
+    <tr>
+      <td class="label">Buchungszeitraum</td>
+      <td class="value">{{group.period}}</td>
+    </tr>
+    {{/if}} {{/if}}
+  </tbody>
+</table>
+{{else if (eq layout "compact")}}
+<table class="pdf-items pdf-items--compact booked-items cancellation-settlement">
+  <thead>
+    {{#if compactMetaHtml}}
+    <tr class="meta">
+      <td colspan="2">{{{compactMetaHtml}}}</td>
+    </tr>
+    {{/if}} {{#if showGroupHeader}}
+    <tr class="meta">
+      <td colspan="2">
+        {{#if tableMeta.showBookingId}}Gruppe <strong>{{group.id}}</strong>{{#if tableMeta.showBookingPeriod}} &nbsp;·&nbsp; {{/if}}{{/if}}{{#if tableMeta.showBookingPeriod}}{{group.period}}{{/if}}
+      </td>
+    </tr>
+    {{/if}}
+    <tr>
+      <th class="bi-title">Position</th>
+      <th class="bi-price-total num">Brutto</th>
+    </tr>
+  </thead>
+  <tbody>
+    {{#each settlement.rows}}
+    <tr class="item">
+      <td class="bi-title">{{label}}</td>
+      <td class="bi-price-total num">{{brutto}}</td>
+    </tr>
+    {{#if @first}} {{#each ../positions}}
+    <tr class="position">
+      <td class="bi-title sub" colspan="2">{{title}} ({{#if amount}}{{amount}}x {{/if}}{{price}}{{#if priceBasis}} {{priceBasis}}{{/if}})</td>
+    </tr>
+    {{/each}} {{#if ../originalCoupon}}
+    <tr class="position position-coupon">
+      <td class="bi-title sub" colspan="2">{{../originalCoupon.description}}: {{../originalCoupon.discountLabel}}</td>
+    </tr>
+    {{/if}} {{/if}}
+    {{/each}}
+    <tr class="totals-sub netto">
+      <td colspan="2">
+        Netto {{settlement.remaining.netto}} &nbsp;·&nbsp; zzgl. MwSt. {{settlement.remaining.vat}}
+      </td>
+    </tr>
+    <tr class="brutto">
+      <td>{{settlement.remaining.label}}</td>
+      <td class="num">{{settlement.remaining.brutto}}</td>
+    </tr>
+  </tbody>
+</table>
+{{else}} {{#if booking}} {{#if tableMeta.showSingleBookingHeader}}
 <div class="pdf-booking-meta">
   {{#if tableMeta.showBookingId}}Buchungsnummer: {{booking.id}}<br />{{/if}}
   {{#if tableMeta.showBookingPeriod}}Buchungszeitraum: {{booking.period}}<br />{{/if}}
 </div>
-{{/if}} {{/if}}
+{{/if}} {{/if}} {{#if showGroupHeader}}
+<div class="pdf-booking-meta">
+  {{#if tableMeta.showBookingId}}Gruppennummer: {{group.id}}<br />{{/if}}
+  {{#if tableMeta.showBookingPeriod}}Buchungszeitraum: {{group.period}}<br />{{/if}}
+</div>
+{{/if}}
 <table class="pdf-items pdf-items--detailed booked-items cancellation-settlement">
   <thead>
     <tr>
@@ -21,6 +123,15 @@
       <td class="num">{{vat}}</td>
       <td class="num">{{brutto}}</td>
     </tr>
+    {{#if @first}} {{#each ../positions}}
+    <tr class="position">
+      <td class="bi-title sub" colspan="4">{{title}} ({{#if amount}}{{amount}}x {{/if}}{{price}}{{#if priceBasis}} {{priceBasis}}{{/if}})</td>
+    </tr>
+    {{/each}} {{#if ../originalCoupon}}
+    <tr class="position position-coupon">
+      <td class="bi-title sub" colspan="4">{{../originalCoupon.description}}: {{../originalCoupon.discountLabel}}</td>
+    </tr>
+    {{/if}} {{/if}}
     {{/each}}
     <tr class="netto brutto">
       <td>{{settlement.remaining.label}}</td>
@@ -30,3 +141,4 @@
     </tr>
   </tbody>
 </table>
+{{/if}}

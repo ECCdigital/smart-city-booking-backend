@@ -563,7 +563,11 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("2026-0014-1"));
     assert.ok(html.includes("pdf-items--detailed booked-items"));
     assert.ok(html.includes("cancellation-settlement"));
-    assert.match(html, /Einbehalt nach Erstattungsstufe\s*</);
+    assert.match(
+      html,
+      /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(0 %, 1 Termin\)/,
+    );
+    assert.match(html, /Gruppennummer: group-1/);
     assert.ok(html.includes("Automatisch nach Mandantenregel"));
     assert.ok(!html.includes("Manuell durch Administration"));
     assert.ok(html.includes("Bankverbindung für die Rückerstattung"));
@@ -1264,21 +1268,68 @@ describe("pdf sample data", () => {
     assert.ok(data.booking.paymentDate);
   });
 
-  it("cancellation sample data carries every refund field of a receipt", () => {
+  it("previews the cancellation of a single booking, refund fields at the top", () => {
     const sample = buildSampleData("cancellation");
-    const fields = PdfService._buildCancellationCalculationData({
-      hoursBeforeStart: 480,
-      appliedTierHours: 336,
-      suggestedRefundPercentage: 100,
-      appliedRefundPercentage: 100,
-      cancellationFeeEur: 0,
-      origin: "user",
-      adminOverride: false,
-    });
 
-    for (const [field, value] of Object.entries(fields)) {
-      assert.deepStrictEqual(sample[field], value, field);
-    }
+    assert.strictEqual(sample.title, "Stornorechnung");
+    assert.strictEqual(sample.bookingId, "BK-2026-0042");
+    assert.strictEqual(sample.refundCalculations, undefined);
+    assert.strictEqual(sample.bookings, undefined);
+    assert.strictEqual(sample.refundPercentage, 50);
+    assert.strictEqual(sample.appliedTierLabel, "bis 2 Tage vor Beginn");
+    assert.strictEqual(sample.coupon.discountLabel, "+5,00 €");
+  });
+
+  it("previews the settlement of the single booking with its positions and coupon", () => {
+    const text = (html) =>
+      html
+        .replace(/<[^>]+>/g, " ")
+        .replace(/&nbsp;/g, " ")
+        .replace(/\s+/g, " ");
+    const detailed = text(buildSampleData("cancellation").mainContent);
+
+    assert.match(detailed, /Buchungsnummer: BK-2026-0042/);
+    assert.doesNotMatch(detailed, /Gruppennummer/);
+    assert.match(
+      detailed,
+      /Ursprünglicher Rechnungsbetrag 2\.714,29 € 515,71 € 3\.230,00 € Sitzungsraum Rathaus – Position 1 \(1x 12,50 € brutto\)/,
+    );
+    assert.match(
+      detailed,
+      /Position 60 \(3x 41,50 € brutto\) Rabatt \(Sommeraktion\): -10,00 € Stornierung/,
+    );
+    assert.match(
+      detailed,
+      /Einbehalt nach Erstattungsstufe \(50 %\) 1\.357,15 € 257,85 € 1\.615,00 €/,
+    );
+    assert.match(
+      detailed,
+      /Verbleibende Erstattung -1\.357,14 € -257,86 € -1\.615,00 €/,
+    );
+
+    assert.match(
+      buildSampleData("cancellation", "compact").mainContent,
+      /pdf-items--compact/,
+    );
+    const summary = buildSampleData("cancellation", "summary").mainContent;
+    assert.match(summary, /pdf-items--summary/);
+    assert.doesNotMatch(summary, /class="position/);
+
+    const headless = buildSampleData("cancellation", "detailed", {
+      showBookingId: false,
+      showBookingPeriod: false,
+      showPaymentDate: false,
+      showPaymentMethod: false,
+    });
+    assert.ok(!headless.mainContent.includes("pdf-booking-meta"));
+  });
+
+  it("includes 19/119 of the gross sample amount as VAT, in cents", () => {
+    const { totals } = buildSampleData("invoice");
+
+    assert.strictEqual(totals.bruttoEur, 3240);
+    assert.strictEqual(totals.vatEur, 517.31);
+    assert.strictEqual(totals.netto.replace(/\s/g, " "), "2.722,69 €");
   });
 
   it("default templates render with sample data without errors", () => {
