@@ -18,6 +18,9 @@ const read = (relative) =>
 const CURRENT = read(
   "migrations/lib/templates/default-cancellation-receipt-4.6-partial-refund.temp.html",
 );
+const DEFAULT_4_4 = read(
+  "migrations/lib/templates/default-cancellation-receipt-4.4.temp.html",
+);
 const DEFAULT_4_5 = read(
   "migrations/lib/templates/default-cancellation-receipt-4.5.temp.html",
 );
@@ -76,6 +79,20 @@ describe("10-12-2026-cancellation-template-partial-refund migration", () => {
     assert.strictEqual(Tenant.tenants[0].cancellationTemplate, CURRENT);
     assert.strictEqual(Tenant.tenants[1].cancellationTemplate, CURRENT);
     assert.match(CURRENT, /Von dem gezahlten Betrag in Höhe von/);
+  });
+
+  it("brings the unchanged default of 4.4.1 to 4.4.4 up to the current default", async () => {
+    assert.match(
+      DEFAULT_4_4,
+      /Der bereits gezahlte Betrag in Höhe von <strong>\{\{refundAmount\}\}<\/strong> wird Ihnen erstattet/,
+    );
+    const Tenant = tenantModel([
+      { id: "from-4-4", cancellationTemplate: DEFAULT_4_4 },
+    ]);
+
+    await migration.up(fakeMongoose(Tenant));
+
+    assert.strictEqual(Tenant.tenants[0].cancellationTemplate, CURRENT);
   });
 
   it("keeps a template the tenant changed, an empty one and the current default", async () => {
