@@ -179,7 +179,7 @@ function templateVariableCatalog({ tenantId }) {
       name: "appliedTierLabel",
       label: "Angewandte Erstattungsstufe",
       description:
-        "Erstattungsstufe, die gilt, als Text (z. B. „bis 14 Tage vor Beginn“, „bis zum Beginn“); leer ohne Staffel",
+        "Erstattungsstufe, die gilt, als Text (z. B. „bis 14 Tage vor Beginn“, „bis zum Beginn“); leer ohne Staffel und bei einer Serie, deren Termine unter verschiedene Stufen fallen. Im Text mit {{#if appliedTierLabel}} absichern",
       kind: "text",
       sample: "bis 14 Tage vor Beginn",
       snippets: BOOKING_CANCEL_SNIPPETS,
