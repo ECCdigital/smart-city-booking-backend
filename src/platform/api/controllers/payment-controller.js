@@ -9,6 +9,7 @@ const AccessService = require("../../../commons/services/access/access-service")
 const { BaseError } = require("../../../errors/BaseError");
 const {
   LifecycleError,
+  STATUS,
 } = require("../../../commons/services/booking-lifecycle");
 const {
   PaymentNotificationRejected,
@@ -61,8 +62,9 @@ class PaymentController {
   static async createPayment(request, response) {
     const {
       params: { tenant: tenantId },
-      body: { bookingIds, aggregated },
+      body: { bookingIds: requestedIds, aggregated },
     } = request;
+    let bookingIds = requestedIds;
 
     logger.debug(
       `Create payment request received for tenant ${tenantId}, bookingIds ${bookingIds}, aggregated ${aggregated}`,
@@ -101,6 +103,19 @@ class PaymentController {
       response.status(400).send({ message: "Bookings not found", code: 0 });
       return;
     }
+
+    // A withdrawn date of a series is no longer paid for (ticket 1559), but
+    // a payment link sent before the withdrawal still names it.
+    const payable = bookings.filter(
+      (booking) => booking.status !== STATUS.WITHDRAWN,
+    );
+    if (payable.length === 0) {
+      logStart({ result: PAYMENT_RESULT.REJECTED, reason: "withdrawn" });
+      response.status(400).send({ message: "Bookings not found", code: 0 });
+      return;
+    }
+    bookings = payable;
+    bookingIds = bookings.map((booking) => booking.id);
 
     if (!bookings.every((booking) => booking.isCommitted)) {
       logStart({ result: PAYMENT_RESULT.REJECTED, reason: "not_committed" });

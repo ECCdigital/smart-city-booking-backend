@@ -1,6 +1,7 @@
 const assert = require("assert");
 const {
   LEGAL_DOCUMENT_TYPE,
+  getLegalDocumentAddressError,
   getLegalDocumentsError,
 } = require("../src/commons/utilities/legal-documents");
 const Tenant = require("../src/commons/entities/tenant/tenant");
@@ -153,6 +154,60 @@ describe("getLegalDocumentsError", function () {
     delete entry.reference;
 
     assert.strictEqual(getLegalDocumentsError([entry]), null);
+  });
+});
+
+/**
+ * The address of an external legal document must have a scheme (ticket
+ * 1559). A save checks it on what the request brings; an address stored
+ * before does not make the stored tenant invalid.
+ */
+describe("getLegalDocumentAddressError", function () {
+  const external = (url) => [
+    legalDocument(LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL, {
+      reference: { source: "external", mediaId: null, url },
+    }),
+  ];
+
+  it("rejects an external address without a scheme", function () {
+    for (const url of [
+      "stadt.de/widerruf.pdf",
+      "www.stadt.de",
+      "widerruf.pdf",
+    ]) {
+      assert.ok(getLegalDocumentAddressError(external(url)), url);
+    }
+  });
+
+  it("accepts an external address with http(s), scheme-relative or as a path, and a medium", function () {
+    for (const url of [
+      "https://stadt.de/widerruf.pdf",
+      "HTTP://stadt.de/widerruf.pdf",
+      "//stadt.de/widerruf.pdf",
+      "/media/widerruf.pdf",
+    ]) {
+      assert.strictEqual(
+        getLegalDocumentAddressError(external(url)),
+        null,
+        url,
+      );
+    }
+    assert.strictEqual(
+      getLegalDocumentAddressError([
+        legalDocument(LEGAL_DOCUMENT_TYPE.RIGHT_OF_WITHDRAWAL),
+      ]),
+      null,
+    );
+  });
+
+  it("leaves a stored tenant with such an address valid: it blocks no change to another field", function () {
+    const tenant = new Tenant({
+      id: "tenant-1",
+      name: "Tenant",
+      legalDocuments: external("stadt.de/widerruf.pdf"),
+    });
+
+    assert.doesNotThrow(() => tenant.validate());
   });
 });
 

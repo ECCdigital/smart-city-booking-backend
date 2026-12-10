@@ -25,6 +25,7 @@ const {
   TRANSITION,
   TRIGGER,
   TRIGGERS,
+  LIVE_STATUSES,
   nextState,
 } = require("./booking-state");
 const {
@@ -44,17 +45,89 @@ const {
 } = require("../payment/cancellation-refund-service");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { isPrivateBooking } = require("../checkout/business-booking");
-const { encryptBankDetails } = require("../../utilities/bank-details");
+const {
+  encryptBankDetails,
+  decryptBankDetails,
+  maskBankDetails,
+} = require("../../utilities/bank-details");
 const {
   ConflictError,
   NotFoundError,
   ForbiddenError,
 } = require("../../../errors/BaseError");
 const {
+  checkWithdrawalRequest,
+  openWithdrawalRequestOf,
+  requiredReasonOf,
+  seenWithdrawalRequestCondition,
+  seenWithdrawalRequestIdOf,
+  withdrawalMessageOf,
+  withoutWithdrawalRequest,
+} = require("../booking/withdrawal-request");
+const { withdrawalOffered } = require("../booking/booking-withdrawal");
+const {
   TRANSITION_RESULT,
   FAILURE_REASON,
   logTransition,
 } = require("./booking-log");
+const createComponentLogger = require("../../../middleware/logger");
+
+const logger = createComponentLogger("booking-lifecycle");
+
+/**
+ * The two steps of a withdrawal request besides
+ * the acceptance. Neither changes the state, so neither is a row of the
+ * transition table: their guard is a live booking.
+ */
+const WITHDRAWAL_REQUEST_TRANSITION = Object.freeze({
+  REQUEST: "requestWithdrawal",
+  REJECT: "rejectWithdrawal",
+});
+
+/** The guard of a step that keeps the state: a live booking. */
+function assertLive(booking, transition) {
+  if (!LIVE_STATUSES.includes(booking.status)) {
+    throw new ConflictError("invalid_transition", {
+      bookingId: booking.id,
+      status: booking.status,
+      transition,
+    });
+  }
+}
+
+/**
+ * Whether money has flowed for a booking: only then is there a refund and
+ * somewhere for it to go.
+ */
+function isPaidBooking(booking) {
+  return booking.status === STATUS.CONFIRMED && isPriced(booking);
+}
+
+/**
+ * The checked fields of a withdrawal request as its hook keeps them - the
+ * bank details encrypted - and the masked IBAN the mails name.
+ */
+function withdrawalRequestPayloadOf(input, { paid }) {
+  const { refundMethod, bankDetails } = checkWithdrawalRequest(input, {
+    paid,
+  });
+  const message = withdrawalMessageOf(input.message);
+  const payload = { refundMethod };
+  if (bankDetails) {
+    payload.bankDetails = encryptBankDetails(bankDetails);
+  }
+  if (message) {
+    payload.message = message;
+  }
+  return {
+    payload,
+    mail: {
+      refundMethod,
+      ibanMasked: bankDetails ? maskBankDetails(bankDetails).iban : "",
+      message,
+    },
+  };
+}
 
 const WORKFLOW_EVENT = Object.freeze({
   CREATE: "onCreate",
@@ -76,8 +149,60 @@ const REFUND_ORIGIN = Object.freeze({
   [TRIGGER.SYSTEM]: CANCELLATION_ORIGINS.SYSTEM,
 });
 
+/** The fields of a booking whose change makes its invoice outdated. */
+const INVOICE_RELEVANT_FIELDS = Object.freeze([
+  "timeBegin",
+  "timeEnd",
+  "priceEur",
+]);
+
+/** Whether two stored numbers are the same, none counting as one value. */
+const sameValue = (a, b) =>
+  a == null || b == null ? a == null && b == null : Number(a) === Number(b);
+
 /** A withdrawal costs nothing: what was paid is refunded in full. */
 const FULL_REFUND_PERCENTAGE = 100;
+
+/**
+ * The bank details of the first open withdrawal request among the
+ * bookings that has some, decrypted for the withdrawal receipt; `null`
+ * without.
+ */
+function requestBankDetailsOf(bookings) {
+  const request = bookings
+    .map((booking) => openWithdrawalRequestOf(booking))
+    .find((hook) => hook?.payload?.bankDetails);
+  return request ? decryptBankDetails(request.payload.bankDetails) : null;
+}
+
+/**
+ * A booking withdrawn (glossary "Widerruf"), already in the state the
+ * transition leads to from `from` (`guardedNextState`): the full refund
+ * calculated and kept as its audit. Answers the refund calculation.
+ *
+ * The withdrawal request stays at the booking as its history: a booking no
+ * longer live has no open request (`openWithdrawalRequestOf`), and the
+ * request's bank details, encrypted, remain for a withdrawal receipt issued
+ * again - the first one may fail after the booking is written.
+ */
+function withdrawnRefundOf(
+  booking,
+  { tenant, from, cancelledAt, trigger, cancelledByUserId },
+) {
+  const refund = CancellationRefundService.calculate({
+    tenant,
+    booking,
+    cancelledAt,
+    origin: REFUND_ORIGIN[trigger],
+    refundPercentage: FULL_REFUND_PERCENTAGE,
+    cancelledByUserId,
+  });
+  booking.cancellationRefund = CancellationRefundService.toBookingAudit(
+    refund,
+    { status: booking.status, cancelledFrom: from },
+  );
+  return refund;
+}
 
 function isPriced(booking) {
   return (Number(booking.priceEur) || 0) > 0;
@@ -172,6 +297,116 @@ function assertTrigger(transition, trigger) {
 }
 
 /**
+ * Stamps that the payment link went out. The stamp is no effect of its
+ * own: a stamp that fails is logged, the mail stands - the call that sent
+ * it does not fail, so nobody sends it again for the stamp.
+ *
+ * @param {function(): Promise<void>} stamp
+ * @returns {Promise<void>}
+ */
+async function stampLinkSentQuietly(stamp) {
+  try {
+    await stamp();
+  } catch (err) {
+    logger.error({ err }, "Payment link sent, not stamped");
+  }
+}
+
+/**
+ * The notice step of the payment link, followed by `onLinkSent` once the
+ * mail went out - not where it was skipped or failed (see
+ * `stampLinkSentQuietly`).
+ *
+ * @param {Object} linkNotice The step of `PAYMENT_LINK_AFTER_APPROVAL`
+ * @param {function(): Promise<void>} [onLinkSent]
+ * @returns {Object} The step
+ */
+function stampingLinkSent(linkNotice, onLinkSent) {
+  if (!onLinkSent) {
+    return linkNotice;
+  }
+  return {
+    ...linkNotice,
+    run: async (...args) => {
+      const result = await linkNotice.run(...args);
+      if (!isSkipped(result)) {
+        await stampLinkSentQuietly(onLinkSent);
+      }
+      return result;
+    },
+  };
+}
+
+/**
+ * „Geänderten Link versenden“ for a booking or a group: every booking awaits payment by a link provider,
+ * the provider is asked for one link for them - aggregated for a group -
+ * and the approval's `PAYMENT_LINK_AFTER_APPROVAL` goes to the booker with
+ * it. The caller stamps `paymentLinkSentAt` afterwards.
+ *
+ * @param {Object} payment The payment adapter
+ * @param {Object} mail The mail adapter
+ * @param {Object} options
+ * @param {string} options.tenantId
+ * @param {Object[]} options.bookings The booking, or the members in order
+ * @param {string|null} options.groupBookingId The group, for its link
+ * @param {Object} options.refs What the errors name (`bookingId` or
+ *   `groupBookingId`)
+ * @returns {Promise<void>}
+ * @throws {ConflictError} `not_payment_due` where a booking does not await
+ *   payment; `no_payment_link` where a provider is none or `invoice`, or
+ *   the tenant's provider answers no link; `payment_link_not_sent` where
+ *   the notice has nobody to go to
+ */
+async function sendLinkAgain(
+  payment,
+  mail,
+  { tenantId, bookings, groupBookingId, refs },
+) {
+  const notDue = bookings.find(
+    (booking) => booking.status !== STATUS.PAYMENT_DUE,
+  );
+  if (notDue) {
+    throw new ConflictError("not_payment_due", {
+      ...refs,
+      status: notDue.status,
+    });
+  }
+  const { paymentProvider } = bookings[0];
+  const noLink = (provider = paymentProvider) =>
+    new ConflictError("no_payment_link", {
+      ...refs,
+      paymentProvider: provider,
+    });
+  const withoutLink = bookings.find(
+    (booking) =>
+      !booking.paymentProvider ||
+      booking.paymentProvider.toLowerCase() === "invoice",
+  );
+  if (withoutLink) {
+    throw noLink(withoutLink.paymentProvider);
+  }
+  const bookingIds = bookings.map((booking) => booking.id);
+  const answer = await payment.requestPayment({
+    tenantId,
+    bookingIds,
+    paymentProvider,
+    groupBookingId,
+  });
+  if (answer?.form !== "link" || !answer.paymentUrl) {
+    throw noLink();
+  }
+  const sent = await mail.send("PAYMENT_LINK_AFTER_APPROVAL", {
+    tenantId,
+    bookingIds,
+    groupBookingId,
+    paymentUrl: answer.paymentUrl,
+  });
+  if (isSkipped(sent)) {
+    throw new ConflictError("payment_link_not_sent", refs);
+  }
+}
+
+/**
  * The payment request (glossary "Zahlungsaufforderung") as steps of the
  * notify phase (mail-stack spec, section 4): the tenant's payment provider
  * is asked and answers a value - `{ form: "link" | "invoice" | "pending",
@@ -188,9 +423,11 @@ function assertTrigger(transition, trigger) {
  * @param {function} notice The `noticeOf` of the transition
  * @param {Object} params What `payment.requestPayment` takes
  * @param {function(Object, Object): (true|string)} when The condition of the request
+ * @param {function(): Promise<void>} [onLinkSent] Runs once the payment
+ *   link went out (the stamp `paymentLinkSentAt`)
  * @returns {Object[]} The request and the three notices, as steps
  */
-function paymentRequestSteps(payment, notice, params, when) {
+function paymentRequestSteps(payment, notice, params, when, onLinkSent) {
   let answer = {};
   let noForm = SKIP_REASON.NO_PAYMENT_FORM;
   const formIs = (form) => () =>
@@ -216,10 +453,13 @@ function paymentRequestSteps(payment, notice, params, when) {
         },
       },
     ),
-    notice(
-      "PAYMENT_LINK_AFTER_APPROVAL",
-      () => ({ paymentUrl: answer.paymentUrl }),
-      { when: formIs("link") },
+    stampingLinkSent(
+      notice(
+        "PAYMENT_LINK_AFTER_APPROVAL",
+        () => ({ paymentUrl: answer.paymentUrl }),
+        { when: formIs("link") },
+      ),
+      onLinkSent,
     ),
     notice(
       "INVOICE_AFTER_APPROVAL",
@@ -309,6 +549,40 @@ function createBookingLifecycle(adapters) {
       throw new NotFoundError("booking_not_found", { bookingId });
     }
     return booking;
+  }
+
+  /**
+   * The moments of the notices of an amended booking: the
+   * stored ones, whatever the form says, and the change stamps anew - of
+   * the invoice when the amendment changes the period or the total price,
+   * of the payment link when it changes the total price. Changes the
+   * booking in place.
+   */
+  function keepNoticeMoments(current, booking) {
+    const changed = (fields) =>
+      fields.some((field) => !sameValue(current[field], booking[field]));
+    const now = clock();
+    const moments = {
+      invoiceRelevantChangedAt: changed(INVOICE_RELEVANT_FIELDS)
+        ? now
+        : current.invoiceRelevantChangedAt,
+      invoiceNoticeDismissedAt: current.invoiceNoticeDismissedAt,
+      priceChangedAt: changed(["priceEur"]) ? now : current.priceChangedAt,
+      paymentLinkSentAt: current.paymentLinkSentAt,
+      paymentLinkNoticeDismissedAt: current.paymentLinkNoticeDismissedAt,
+    };
+    for (const [field, value] of Object.entries(moments)) {
+      if (value == null) {
+        delete booking[field];
+      } else {
+        booking[field] = value;
+      }
+    }
+  }
+
+  /** Stamps `paymentLinkSentAt` on the bookings the link went to. */
+  async function stampLinkSent(tenantId, bookingIds) {
+    await store.stampPaymentLinkSent(tenantId, bookingIds, clock());
   }
 
   async function loadTenant(tenantId) {
@@ -403,6 +677,7 @@ function createBookingLifecycle(adapters) {
           groupBookingId: null,
         },
         all(paymentDue, notSelfBooking(trigger)),
+        () => stampLinkSent(tenantId, [bookingId]),
       ),
       notice(
         "BOOKING_CONFIRMATION",
@@ -481,6 +756,7 @@ function createBookingLifecycle(adapters) {
           groupBookingId: null,
         },
         paymentDue,
+        () => stampLinkSent(tenantId, [bookingId]),
       ),
       notice("NEW_BOOKING", {}, { when: withTicket(booking) }),
       provisionFailureNotice(notice),
@@ -604,6 +880,8 @@ function createBookingLifecycle(adapters) {
     if (hookId) {
       booking.removeHook(hookId);
     }
+    // A cancellation ends an open withdrawal request, its bank details too.
+    booking.hooks = withoutWithdrawalRequest(booking.hooks);
 
     const rejection =
       booking.status === STATUS.REJECTED &&
@@ -816,6 +1094,36 @@ function createBookingLifecycle(adapters) {
   }
 
   /**
+   * „Geänderten Link versenden“: the payment link of a
+   * booking awaiting payment goes to the booker again, for the amount the
+   * booking has now - the provider is asked for this booking alone, the
+   * notice is the approval's `PAYMENT_LINK_AFTER_APPROVAL`. Then
+   * `paymentLinkSentAt` is stamped. No state changes, no document, no
+   * workflow event. A mail that fails is the error of the call, nothing
+   * stamped; a stamp that fails after the mail is logged, the call
+   * succeeds.
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `booking_not_found`
+   * @throws {ConflictError} `not_payment_due` for a booking not awaiting
+   *   payment; `no_payment_link` where its provider is none or `invoice`,
+   *   or the tenant's provider answers no link; `payment_link_not_sent`
+   *   where the notice has nobody to go to
+   */
+  async function sendPaymentLink(tenantId, bookingId) {
+    const booking = await load(tenantId, bookingId);
+    await sendLinkAgain(payment, mail, {
+      tenantId,
+      bookings: [booking],
+      groupBookingId: null,
+      refs: { bookingId },
+    });
+    await stampLinkSentQuietly(() => stampLinkSent(tenantId, [bookingId]));
+  }
+
+  /**
    * The amendment (spec part 1, section 6; part 2, section 8, `amend`;
    * glossary "Änderung"): the content of a booking changes, its state
    * does not. The new booking carries the state the caller knows the
@@ -862,6 +1170,10 @@ function createBookingLifecycle(adapters) {
     // What the job of customer uploads remembers is the job's.
     booking.customerUploadNotices = current.customerUploadNotices || [];
     booking.customerUploadEndedAt = current.customerUploadEndedAt ?? null;
+    // The moments of the notices are the lifecycle's too: the change
+    // stamps move when the edit changes what invoice or payment link
+    // state, the rest is the routes'.
+    keepNoticeMoments(current, booking);
     const bookingId = booking.id;
     const confirmed = inState(booking, STATUS.CONFIRMED);
     const unpaid = inState(booking, STATUS.REQUESTED, STATUS.PAYMENT_DUE);
@@ -909,17 +1221,25 @@ function createBookingLifecycle(adapters) {
    * cancellation and the customer sent the confirmation of the withdrawal.
    * Only a private booking has a withdrawal (glossary "Geschäftliche
    * Buchung"): a business one is `ForbiddenError
-   * booking_withdrawal_not_private`, in front of the state guard.
+   * booking_withdrawal_not_private`, in front of the state guard. Behind
+   * it, the staff name the request they saw, `null` for none
+   * (`seenWithdrawalRequestIdOf`), and the booking is written only while
+   * it still carries that one.
    *
    * @param {string} tenantId
    * @param {string} bookingId
-   * @param {{ trigger: string, cancelledByUserId?: string|null }} options
+   * @param {{ trigger: string, withdrawalRequestId: string|null, cancelledByUserId?: string|null }} options
    * @returns {Promise<Object>} The outcome
    */
   async function acceptWithdrawal(
     tenantId,
     bookingId,
-    { trigger, actorId = null, cancelledByUserId = null } = {},
+    {
+      trigger,
+      actorId = null,
+      withdrawalRequestId,
+      cancelledByUserId = null,
+    } = {},
   ) {
     const transition = TRANSITION.ACCEPT_WITHDRAWAL;
     assertTrigger(transition, trigger);
@@ -935,20 +1255,19 @@ function createBookingLifecycle(adapters) {
       });
     }
     const from = booking.status;
-    booking.status = guardedNextState(run, booking, from);
-
-    const refund = CancellationRefundService.calculate({
+    const to = guardedNextState(run, booking, from);
+    const seen = seenWithdrawalRequestIdOf(booking, withdrawalRequestId);
+    // An open withdrawal request hands its bank details on to the receipt
+    // and goes; without one the acceptance runs as before.
+    const bankDetails = requestBankDetailsOf([booking]);
+    booking.status = to;
+    const refund = withdrawnRefundOf(booking, {
       tenant,
-      booking,
+      from,
       cancelledAt: clock(),
-      origin: REFUND_ORIGIN[trigger],
-      refundPercentage: FULL_REFUND_PERCENTAGE,
+      trigger,
       cancelledByUserId,
     });
-    booking.cancellationRefund = CancellationRefundService.toBookingAudit(
-      refund,
-      { status: booking.status, cancelledFrom: from },
-    );
     const files = [];
 
     const notice = noticeOf(tenantId, bookingId);
@@ -956,7 +1275,11 @@ function createBookingLifecycle(adapters) {
     const ctx = { ...run, bookingId, booking, store, stateFrom: from };
     return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
-        store.save(booking, { expectStatus: from, transition }),
+        store.save(booking, {
+          expectStatus: from,
+          transition,
+          expectHook: seenWithdrawalRequestCondition(seen),
+        }),
       ),
       step(PHASE.PROVISION, "access", "revoke", () =>
         access.revoke(tenantId, bookingId),
@@ -973,6 +1296,7 @@ function createBookingLifecycle(adapters) {
             bookings: [booking],
             options: {
               alreadyPaid: from === STATUS.CONFIRMED,
+              bankDetails: refundBankDetails(bankDetails, from) || undefined,
               refundCalculation: refund,
             },
           });
@@ -992,6 +1316,129 @@ function createBookingLifecycle(adapters) {
     ]);
   }
 
+  /**
+   * The withdrawal request (glossary "Widerrufsanfrage"): the customer's
+   * withdrawal through the storefront's form. The state stays and the booking stays booked; a hook
+   * `WITHDRAWAL_REQUEST` keeps the refund chosen and, for a transfer, the
+   * bank details encrypted. The customer gets the confirmation of receipt,
+   * the tenant its notice with the link to the booking. The period counts
+   * as kept where the request comes in within it: the acceptance does not
+   * check it again.
+   *
+   * Checked in this order: a live booking (`ConflictError
+   * invalid_transition`), the withdrawal offered (`ForbiddenError
+   * withdrawal_not_offered`: business, after 14 days, no tenant address),
+   * no request open yet (`ConflictError withdrawal_request_open`), the
+   * fields of a paid booking (`BadRequestError`, see
+   * `checkWithdrawalRequest`).
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {{ trigger: string, refundMethod?: string, bankDetails?: Object, consent?: boolean }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function requestWithdrawal(
+    tenantId,
+    bookingId,
+    {
+      trigger,
+      actorId = null,
+      refundMethod,
+      bankDetails,
+      consent,
+      message,
+    } = {},
+  ) {
+    const transition = WITHDRAWAL_REQUEST_TRANSITION.REQUEST;
+    assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
+
+    const [booking, tenant] = await Promise.all([
+      load(tenantId, bookingId),
+      loadTenant(tenantId),
+    ]);
+    assertLive(booking, transition);
+    if (!withdrawalOffered(tenant, booking, clock())) {
+      throw new ForbiddenError("withdrawal_not_offered", { bookingId });
+    }
+    if (openWithdrawalRequestOf(booking)) {
+      throw new ConflictError("withdrawal_request_open", { bookingId });
+    }
+    const { payload, mail: request } = withdrawalRequestPayloadOf(
+      { refundMethod, bankDetails, consent, message },
+      { paid: isPaidBooking(booking) },
+    );
+    const status = booking.status;
+    const hook = booking.addHook(
+      BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST,
+      payload,
+    );
+
+    const notice = noticeOf(tenantId, bookingId);
+
+    // The hook alone is written: a change of the booking meanwhile stays,
+    // and of two requests racing only one gets in.
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
+      step(PHASE.PERSIST, "store", "save", () =>
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          hook: { push: hook, conflict: "withdrawal_request_open" },
+        }),
+      ),
+      notice("WITHDRAWAL_REQUEST_RECEIVED", request),
+      notice("WITHDRAWAL_REQUEST_NOTICE", request),
+    ]);
+  }
+
+  /**
+   * The rejection of a withdrawal request (glossary "Ablehnung des
+   * Widerrufs"): the staff found it not admissible, such as under § 312g
+   * Abs. 2 Nr. 9 BGB. The state stays; the hook goes with its bank details
+   * and the customer gets the reason. A reason is mandatory
+   * (`BadRequestError reason_required`), an open request too
+   * (`NotFoundError withdrawal_request_not_found`).
+   *
+   * @param {string} tenantId
+   * @param {string} bookingId
+   * @param {{ trigger: string, reason?: string }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function rejectWithdrawal(
+    tenantId,
+    bookingId,
+    { trigger, actorId = null, reason = "" } = {},
+  ) {
+    const transition = WITHDRAWAL_REQUEST_TRANSITION.REJECT;
+    assertTrigger(transition, trigger);
+    const run = { transition, tenantId, trigger, actorId };
+    const trimmed = requiredReasonOf(reason);
+
+    const booking = await load(tenantId, bookingId);
+    const request = openWithdrawalRequestOf(booking);
+    if (!request) {
+      throw new NotFoundError("withdrawal_request_not_found", { bookingId });
+    }
+    const status = booking.status;
+    booking.hooks = withoutWithdrawalRequest(booking.hooks);
+
+    const notice = noticeOf(tenantId, bookingId);
+
+    const ctx = { ...run, bookingId, booking, store, stateFrom: status };
+    return runPipeline(ctx, [
+      step(PHASE.PERSIST, "store", "save", () =>
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          // The request the staff decided on, not one that replaced it.
+          hook: { pull: request, conflict: "withdrawal_request_not_found" },
+        }),
+      ),
+      notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),
+    ]);
+  }
+
   return {
     admit,
     confirm,
@@ -1001,6 +1448,9 @@ function createBookingLifecycle(adapters) {
     reinstate,
     amend,
     acceptWithdrawal,
+    requestWithdrawal,
+    rejectWithdrawal,
+    sendPaymentLink,
   };
 }
 
@@ -1022,5 +1472,12 @@ module.exports = {
   isPriced,
   hasTicketPosition,
   paymentRequestSteps,
+  sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
+  WITHDRAWAL_REQUEST_TRANSITION,
+  isPaidBooking,
+  requestBankDetailsOf,
+  withdrawnRefundOf,
+  withdrawalRequestPayloadOf,
 };

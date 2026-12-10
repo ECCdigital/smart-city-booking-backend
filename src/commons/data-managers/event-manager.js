@@ -4,6 +4,7 @@ const { locationPointsOf } = require("./location-points");
 const { ownCondition } = require("../services/authorization/reach");
 const { REACH } = require("../services/authorization/policy");
 const projection = require("../services/supervision/public-projection");
+const { wantsPublicationQuery } = require("../services/supervision/offer-gate");
 const {
   REVIEW_STATUS,
 } = require("../services/supervision/supervision-constants");
@@ -27,7 +28,8 @@ class EventManager {
    */
   static async _within(tenantId, scope, find, project) {
     if (scope?.reach === REACH.PUBLIC) {
-      return projection[project](tenantId, await find({}));
+      // A list asks in the scope's channel.
+      return projection[project](tenantId, await find({}), scope.channel);
     }
     return find(ownCondition("event", scope));
   }
@@ -224,6 +226,7 @@ class EventManager {
         tenantId: 1,
         "information.name": 1,
         isPublic: 1,
+        isListedInCatalog: 1,
         review: 1,
       },
     )
@@ -316,7 +319,7 @@ class EventManager {
     const maxEvents = parseInt(process.env.MAX_EVENTS, 10);
     const count = await EventModel.countDocuments({
       tenantId: tenantId,
-      isPublic: true,
+      ...wantsPublicationQuery(),
     });
     return !(maxEvents && count >= maxEvents);
   }

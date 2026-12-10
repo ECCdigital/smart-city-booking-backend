@@ -24,7 +24,6 @@ const {
   customerUploadSeriesUrl,
   hasStoreFront,
   usesSignedLink,
-  withdrawalUrl,
 } = require("./mail-links");
 const {
   getSnippetOverride,
@@ -36,7 +35,7 @@ const {
   CustomFieldService,
 } = require("../services/custom-field/custom-field-service");
 const Formatters = require("../utilities/formatters");
-const { withdrawalOffered } = require("../services/booking/booking-withdrawal");
+const { withdrawalUrlOf } = require("../services/booking/booking-withdrawal");
 const {
   LIVE_STATUSES,
   STATUS,
@@ -135,7 +134,15 @@ function overrideVariables({
       LIVE_STATUSES.includes(single.status),
   );
   const bookingRef = aggregated ? groupBookingId : single?.id;
-  const withdrawal = Boolean(bookingRef && withdrawalOffered(tenant, booking));
+  // The form of the storefront or the mail to the tenant (withdrawalUrlOf).
+  const withdrawalLink = bookingRef
+    ? withdrawalUrlOf(
+        tenant,
+        booking && { ...booking, tenantId: booking.tenantId ?? tenantId },
+        Date.now(),
+        { groupBookingId: aggregated ? groupBookingId : null },
+      )
+    : null;
   return {
     tenantName: tenant?.name ?? "",
     supportEmail: tenant?.mail ?? "",
@@ -149,9 +156,10 @@ function overrideVariables({
     bookingStatusUrl: statusView ? bookingStatusUrl(single, tenantId) : "",
     cancellationUrl: cancellable ? cancellationUrl(single, tenantId) : "",
     paymentUrl: paymentUrl ?? "",
-    withdrawalUrl: withdrawal
-      ? withdrawalUrl(tenant.mail, bookingRef, booking.name)
-      : "",
+    withdrawalUrl: withdrawalLink ?? "",
+    withdrawalIsForm: Boolean(
+      withdrawalLink && !withdrawalLink.startsWith("mailto:"),
+    ),
     ...extra,
   };
 }
@@ -562,7 +570,12 @@ async function render(
   const addRejectionLink = resolve(mailType.addRejectionLink, ctx);
   const withParticipationLink = Boolean(mailType.showsParticipationLink);
   // The payment link is the wrapper's and, on top, a variable of the overrides.
-  const { paymentUrl = null, ...extra } = templateData;
+  // The settlement is the wrapper's alone, not a variable of the overrides.
+  const {
+    paymentUrl = null,
+    cancellationSettlement = null,
+    ...extra
+  } = templateData;
   const { cancelReason = null, rejectionReason = null } = extra;
 
   const variables = overrideVariables({
@@ -597,9 +610,12 @@ async function render(
   const shell = {
     message,
     withdrawalUrl: mailType.showsWithdrawalHint ? variables.withdrawalUrl : "",
+    withdrawalIsForm:
+      mailType.showsWithdrawalHint && variables.withdrawalIsForm,
     paymentUrl,
     cancelReason,
     rejectionReason,
+    cancellationSettlement,
     showFooter: tenant.mailShowSupportFooter !== false,
     supportEmail: tenant.mail,
     messageAfter,

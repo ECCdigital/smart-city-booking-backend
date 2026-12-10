@@ -68,15 +68,24 @@ const store = {
 
   /**
    * @param {Object} booking The booking to store
-   * @param {{ expectStatus: string, transition: string, unset?: string[] }} options
+   * @param {{ expectStatus: string, transition: string, unset?: string[], hook?: { push?: Object, pull?: Object, conflict: string }, expectHook?: { type: string, id: string|null, conflict: string } }} options
    *   The state the stored booking must be in, the transition for the guard
-   *   error, and fields the write removes from the document
+   *   error, and fields the write removes from the document; or, with
+   *   `hook`, the one hook written instead of the booking
+   *   (`BookingManager.storeBookingIfStatus`) and the code of the conflict
+   *   where the booking is in its state but the hook does not fit; or, with
+   *   `expectHook`, the hook the stored booking must carry for the write
+   *   and the code of the conflict where it carries another
    * @returns {Promise<Object>} The document as it was before the write
    * @throws {ConflictError} `invalid_transition` where the booking is in
-   *   another state
+   *   another state, `hook.conflict` or `expectHook.conflict` where the
+   *   hook does not fit
    * @throws {NotFoundError} `booking_not_found` where the booking is gone
    */
-  async save(booking, { expectStatus, transition, unset = [] } = {}) {
+  async save(
+    booking,
+    { expectStatus, transition, unset = [], hook, expectHook } = {},
+  ) {
     if (!expectStatus) {
       throw new Error(
         "booking-lifecycle: store.save needs expectStatus, the state the booking is written from",
@@ -85,7 +94,7 @@ const store = {
     const previous = await BookingManager.storeBookingIfStatus(
       booking,
       expectStatus,
-      { unset },
+      hook ? { hook } : { unset, ...(expectHook && { expectHook }) },
     );
     if (previous) {
       return previous;
@@ -98,6 +107,10 @@ const store = {
     );
     if (!current) {
       throw new NotFoundError("booking_not_found", { bookingId: booking.id });
+    }
+    const fit = hook || expectHook;
+    if (fit && current.status === expectStatus) {
+      throw new ConflictError(fit.conflict, { bookingId: booking.id });
     }
     throw new ConflictError("invalid_transition", {
       bookingId: booking.id,
@@ -115,6 +128,18 @@ const store = {
    */
   async remove(tenantId, bookingId) {
     await BookingManager.removeBooking(bookingId, tenantId);
+  },
+
+  /**
+   * Notes that the payment link went to the booker of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} sentAt
+   * @returns {Promise<void>}
+   */
+  async stampPaymentLinkSent(tenantId, bookingIds, sentAt) {
+    await BookingManager.setPaymentLinkSentAt(tenantId, bookingIds, sentAt);
   },
 
   /**

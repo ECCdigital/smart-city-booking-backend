@@ -30,6 +30,11 @@ const {
 } = require("../../../commons/services/access/bookable-locker-details");
 const ReviewService = require("../../../commons/services/supervision/review-service");
 const {
+  wantsPublication,
+  settledCatalogSwitch,
+  listingChannelOf,
+} = require("../../../commons/services/supervision/offer-gate");
+const {
   OFFER_TYPES,
 } = require("../../../commons/services/supervision/supervision-constants");
 const {
@@ -142,9 +147,14 @@ class BookableController {
       }
 
       if (request.query.populate === "true") {
+        // The related bookables are a list: in the channel the query
+        // names, the websites if none (`?channel=catalog`).
         bookable._populated = await BookableController._publicPopulation(
           bookable,
-          scopeOf(request),
+          {
+            ...scopeOf(request),
+            channel: listingChannelOf(request.query.channel),
+          },
         );
       }
 
@@ -176,7 +186,8 @@ class BookableController {
    * DTOs, without a review.
    *
    * @param {Bookable} bookable
-   * @param {{reach: string, userId?: string|null}} scope The reach of the request
+   * @param {{reach: string, userId?: string|null, channel?: string}} scope
+   *   The reach of the request; the related bookables list in its channel
    * @returns {Promise<{event: Object|null, relatedBookables: Object[]}>}
    */
   static async _publicPopulation(bookable, scope) {
@@ -279,11 +290,12 @@ class BookableController {
       bookable.ownerUserId = user.id;
       // The review is the review service's alone (supervision spec §3).
       bookable.review = emptyReview();
+      bookable.isListedInCatalog = settledCatalogSwitch(request.body);
 
       if (
         (await BookableManager.checkPublicBookableCount(bookable.tenantId)) ===
           false &&
-        bookable.isPublic
+        wantsPublication(bookable)
       ) {
         throw new Error(`Maximum number of public bookables reached.`);
       }
@@ -356,7 +368,12 @@ class BookableController {
         bookable.ownerUserId = existingBookable.ownerUserId;
       }
 
-      if (!existingBookable.isPublic && bookable.isPublic) {
+      bookable.isListedInCatalog = settledCatalogSwitch(
+        request.body,
+        existingBookable,
+      );
+
+      if (!wantsPublication(existingBookable) && wantsPublication(bookable)) {
         if (
           (await BookableManager.checkPublicBookableCount(
             bookable.tenantId,

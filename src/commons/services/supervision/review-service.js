@@ -49,6 +49,7 @@ const {
   ConflictError,
 } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
+const { wantsPublication } = require("./offer-gate");
 
 const HISTORY_EVENT_BY_ACTION = Object.freeze({
   [REVIEW_ACTIONS.SUBMIT]: HISTORY_EVENT_TYPES.REVIEW_SUBMITTED,
@@ -87,7 +88,7 @@ class ReviewService {
    * @param {Object} params
    * @param {string} params.offerType One of `OFFER_TYPES`
    * @param {string} params.tenantId
-   * @param {{id: string, isPublic: boolean, review?: Object}} params.offer
+   * @param {{id: string, isPublic: boolean, isListedInCatalog: boolean, review?: Object}} params.offer
    *   The offer as it was stored
    * @param {string|null} params.actorUserId
    * @returns {Promise<Object|null>} The review after the submission, or
@@ -99,7 +100,7 @@ class ReviewService {
     offer,
     actorUserId,
   }) {
-    if (offer.isPublic !== true || (offer.review?.status ?? null) !== null) {
+    if (!wantsPublication(offer) || (offer.review?.status ?? null) !== null) {
       return null;
     }
     return ReviewService.submit({
@@ -347,6 +348,7 @@ class ReviewService {
           title: offer.title ?? null,
           submittedAt: offer.review?.submittedAt ?? null,
           isPublic: offer.isPublic === true,
+          wantsPublication: wantsPublication(offer),
         })),
       },
     });
@@ -373,6 +375,7 @@ const eventAsOffer = (event) =>
     id: event.id,
     title: event.information?.name ?? null,
     isPublic: event.isPublic,
+    isListedInCatalog: event.isListedInCatalog,
     review: event.review,
   };
 

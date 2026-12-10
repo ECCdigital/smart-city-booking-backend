@@ -658,7 +658,7 @@ describe("payment events in the log", function () {
     /** The payment page each provider opens, or its refusal. */
     function providerAnswers({ fails = false } = {}) {
       providerHttp = async (config) => {
-        if (config.url.includes("girosolution")) {
+        if (config.url.includes("/girocheckout/")) {
           return fails
             ? { data: { rc: 5000, msg: "authentication failed" } }
             : { data: { rc: 0, url: "https://giro.example.test/page" } };

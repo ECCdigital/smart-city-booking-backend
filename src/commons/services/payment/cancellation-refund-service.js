@@ -120,10 +120,29 @@ class CancellationRefundService {
   }
 
   /**
+   * Whether the customer still owes the share kept: a booking cancelled
+   * before it was paid, with a fee above zero.
+   *
+   * @param {Object} calculation What `calculate` answered
+   * @param {string} cancelledFrom The state the booking is cancelled from
+   * @returns {boolean}
+   */
+  static isPaymentDue(calculation, cancelledFrom) {
+    return (
+      !!cancelledFrom &&
+      cancelledFrom !== STATUS.CONFIRMED &&
+      (Number(calculation?.cancellationFeeEur) || 0) > 0
+    );
+  }
+
+  /**
    * The refund audit a booking carries from its cancellation on: the
    * calculation, the state it was cancelled from where it is cancelled
    * (glossary "Wiederherstellung" returns to it; a rejected request has
-   * none) or withdrawn, and the open refund state where a refund is due.
+   * none) or withdrawn, the open refund state where a refund is due and
+   * the open payment state where the fee of an unpaid booking is owed -
+   * also of a request the customer cancelled (`rejected`) under the tiers;
+   * a request the administration rejects keeps nothing.
    *
    * @param {Object} calculation What `calculate` answered
    * @param {{ status: string, cancelledFrom: string }} transition The state
@@ -139,6 +158,10 @@ class CancellationRefundService {
       ...(this.isRefundDue(calculation, cancelledFrom) && {
         refundState: REFUND_STATE.OPEN,
       }),
+      ...((status === STATUS.CANCELLED || status === STATUS.REJECTED) &&
+        this.isPaymentDue(calculation, cancelledFrom) && {
+          paymentState: REFUND_STATE.OPEN,
+        }),
     };
   }
 
@@ -147,8 +170,32 @@ class CancellationRefundService {
    * @throws {BadRequestError} `invalid_refund_state` unless it is one
    */
   static validateRefundState(refundState) {
-    if (!Object.values(REFUND_STATE).includes(refundState)) {
-      throw new BadRequestError("invalid_refund_state", { refundState });
+    this._validateSettlementState("refund", refundState);
+  }
+
+  /**
+   * The payment state takes the refund state's values: `open` while the
+   * fee is owed, `completed` once the administration marks it paid.
+   *
+   * @param {*} paymentState The value a request names as payment state
+   * @throws {BadRequestError} `invalid_payment_state` unless it is one
+   */
+  static validatePaymentState(paymentState) {
+    this._validateSettlementState("payment", paymentState);
+  }
+
+  /**
+   * The one check of `validateRefundState` and `validatePaymentState`: a
+   * value of `REFUND_STATE`, or `invalid_<kind>_state`.
+   *
+   * @param {"refund"|"payment"} kind
+   * @param {*} state The value a request names
+   */
+  static _validateSettlementState(kind, state) {
+    if (!Object.values(REFUND_STATE).includes(state)) {
+      throw new BadRequestError(`invalid_${kind}_state`, {
+        [`${kind}State`]: state,
+      });
     }
   }
 
@@ -230,6 +277,26 @@ class CancellationRefundService {
    *   below three days in days and hours ("1 Tag und 22 Stunden"); both
    *   `null` without a time span
    */
+  /**
+   * The time before the start as numbers, by the rule of `detailedLabel`:
+   * whole days from one day on, the hours beside them only below three
+   * days (else 0), below one day hours. For a client that words it in its
+   * own language. `null` without a time span or once the booking has begun.
+   *
+   * @param {Object} calculation A calculation, preview or stored audit
+   * @returns {{ days: number, hours: number }|null}
+   */
+  static timeBeforeStartParts(calculation) {
+    const hours = calculation?.hoursBeforeStart;
+    if (Number.isFinite(hours)) {
+      return hours < 0 ? null : detailedTimeBeforeStart(hours);
+    }
+    const legacyDays = calculation?.daysBeforeStart;
+    return Number.isFinite(legacyDays) && legacyDays >= 0
+      ? { days: legacyDays, hours: 0 }
+      : null;
+  }
+
   static describeTimeBeforeStart(calculation) {
     const hours = calculation?.hoursBeforeStart;
     if (Number.isFinite(hours)) {
@@ -242,16 +309,16 @@ class CancellationRefundService {
         };
       }
       const days = Math.floor(hours / HOURS_PER_DAY);
-      const rest = hours % HOURS_PER_DAY;
       const label =
         hours >= HOURS_PER_DAY ? formatDays(days) : formatHours(hours);
+      const detailed = detailedTimeBeforeStart(hours);
       return {
         hoursBeforeStart: hours,
         daysBeforeStart: days,
         label,
         detailedLabel:
-          hours >= HOURS_PER_DAY && hours < 3 * HOURS_PER_DAY && rest > 0
-            ? `${formatDays(days)} und ${formatHours(rest)}`
+          detailed.days > 0 && detailed.hours > 0
+            ? `${formatDays(detailed.days)} und ${formatHours(detailed.hours)}`
             : label,
       };
     }
@@ -388,6 +455,7 @@ class CancellationRefundService {
         hoursBeforeStart: null,
         daysBeforeStart: null,
         timeBeforeStartLabel: null,
+        appliedTierLabel: null,
         hasCancellationFee: false,
       };
     }
@@ -411,9 +479,19 @@ class CancellationRefundService {
       hoursBeforeStart: timeBeforeStart.hoursBeforeStart,
       daysBeforeStart: timeBeforeStart.daysBeforeStart,
       timeBeforeStartLabel: timeBeforeStart.label,
+      appliedTierLabel: this.describeAppliedTier(calculation).label,
       hasCancellationFee: cancellationFeeEur > 0,
     };
   }
+}
+
+/** Days from one day on, the hours beside them only below three days. */
+function detailedTimeBeforeStart(hours) {
+  if (hours < HOURS_PER_DAY) return { days: 0, hours };
+  return {
+    days: Math.floor(hours / HOURS_PER_DAY),
+    hours: hours < 3 * HOURS_PER_DAY ? hours % HOURS_PER_DAY : 0,
+  };
 }
 
 function formatDays(days, dative = false) {

@@ -9,7 +9,14 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const mailService = require("../../../commons/mail-service");
 const {
   CancellationRefundService,
+  refundBankDetails,
 } = require("../../../commons/services/payment/cancellation-refund-service");
+const {
+  withdrawalRequestBankDetailsOf,
+} = require("../../../commons/services/booking/withdrawal-request");
+const {
+  countingMembersOf,
+} = require("../../../commons/services/booking-lifecycle/booking-state");
 const {
   issueByAdministration,
 } = require("../../../commons/services/documents/document-issuance");
@@ -17,6 +24,7 @@ const {
   groupBookingLifecycle,
   bookingDeletion,
   assertDeletionConfirmed,
+  STATUS,
   TRANSITION,
   TRIGGER,
 } = require("../../../commons/services/booking-lifecycle");
@@ -497,10 +505,9 @@ class GroupBookingController {
         return GroupBookingController._notFound(res, groupBookingId);
       }
 
-      const errors = BookingService.reprintErrors(
-        "receipt",
-        groupBooking.bookings,
-      );
+      // A withdrawn date no longer counts for its series (ticket 1559).
+      const members = countingMembersOf(groupBooking.bookings);
+      const errors = BookingService.reprintErrors("receipt", members);
       if (errors.length > 0) {
         return res.status(200).json({ success: false, data: null, errors });
       }
@@ -510,7 +517,7 @@ class GroupBookingController {
       await issueByAdministration(
         {
           tenantId,
-          bookingIds: groupBooking.bookingIds,
+          bookingIds: members.map((booking) => booking.id),
           type: "receipt",
           groupBookingId,
         },
@@ -558,10 +565,10 @@ class GroupBookingController {
         });
       }
 
-      const errors = BookingService.reprintErrors(
-        "invoice",
-        groupBooking.bookings,
-      );
+      // A withdrawn date no longer counts for its series (ticket 1559).
+      const members = countingMembersOf(groupBooking.bookings);
+      const bookingIds = members.map((booking) => booking.id);
+      const errors = BookingService.reprintErrors("invoice", members);
       if (errors.length > 0) {
         return res.status(200).json({ success: false, data: null, errors });
       }
@@ -569,7 +576,7 @@ class GroupBookingController {
       const { file } = await issueByAdministration(
         {
           tenantId,
-          bookingIds: groupBooking.bookingIds,
+          bookingIds,
           type: "invoice",
           groupBookingId,
         },
@@ -582,7 +589,7 @@ class GroupBookingController {
         try {
           await mailService.notify("INVOICE", {
             tenantId,
-            bookingIds: groupBooking.bookingIds,
+            bookingIds,
             groupBookingId,
             attachments: [file],
           });
@@ -613,10 +620,137 @@ class GroupBookingController {
   }
 
   /**
+   * „Keine neue Rechnung“ for the aggregated invoice: the notice of every
+   * member stays away until its period or price changes again. Answers
+   * the group with its members.
+   */
+  static async dismissGroupBookingInvoiceNotice(req, res, next) {
+    try {
+      const tenantId = req.params.tenant;
+      const groupBookingId = req.params.id;
+
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await BookingManager.setInvoiceNoticeDismissedAt(
+        tenantId,
+        groupBooking.bookingIds,
+        Date.now(),
+      );
+      logger.info({ tenantId, groupBookingId }, "Invoice notice dismissed");
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
+   * „Geänderten Link versenden“ for a series: the aggregated payment link
+   * goes to the booker again, for the total the members have now. Same
+   * right as the aggregated invoice. Answers the group with its members;
+   * 409 `not_payment_due`, `no_payment_link` or `payment_link_not_sent`.
+   */
+  static async sendGroupBookingPaymentLink(req, res) {
+    const tenantId = req.params.tenant;
+    const groupBookingId = req.params.id;
+    try {
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await groupBookingLifecycle.sendPaymentLink(tenantId, groupBooking.id);
+      logger.info({ tenantId, groupBookingId }, "Payment link sent again");
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      answerTransitionError(error, res, {
+        code: "send_group_payment_link_failed",
+        fallback: { message: "Could not send payment link" },
+      });
+    }
+  }
+
+  /**
+   * „Nicht versenden“ for a series: the notice that the payment link
+   * changed stays away on every member until its price changes again.
+   * Answers the group with its members.
+   */
+  static async dismissGroupBookingPaymentLinkNotice(req, res, next) {
+    try {
+      const tenantId = req.params.tenant;
+      const groupBookingId = req.params.id;
+
+      const groupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        false,
+        scopeOf(req),
+      );
+      if (!groupBooking) {
+        return GroupBookingController._notFound(res, groupBookingId);
+      }
+
+      await BookingManager.setPaymentLinkNoticeDismissedAt(
+        tenantId,
+        groupBooking.bookingIds,
+        Date.now(),
+      );
+      logger.info(
+        { tenantId, groupBookingId },
+        "Payment link notice dismissed",
+      );
+
+      const updatedGroupBooking = await GroupBookingManager.getGroupBooking(
+        tenantId,
+        groupBookingId,
+        true,
+        scopeOf(req),
+      );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
+      return res.status(200).send(updatedGroupBooking);
+    } catch (error) {
+      next(error);
+    }
+  }
+
+  /**
    * Reprints the aggregated cancellation document of a cancelled group as a
    * further revision, from the refund audits the cancellation left at the
-   * members. Same right as the receipt reprint; a group with a member that
-   * has no cancellation answers 409 `not_cancelled`. Nothing is mailed.
+   * members; a withdrawn date does not count, as for the cancellation
+   * itself. Of a series withdrawn in full it reprints the aggregated
+   * withdrawal receipt instead, with the bank details the requests keep as
+   * history (ticket 1559). Same right as the receipt reprint; a group with a
+   * member that has no cancellation answers 409 `not_cancelled`, dates
+   * withdrawn on their own with receipts of their own 409
+   * `document_numbers_differ`. Nothing is mailed.
    */
   static async createGroupBookingCancellationReceipt(req, res) {
     try {
@@ -634,7 +768,7 @@ class GroupBookingController {
         return GroupBookingController._notFound(res, groupBookingId);
       }
 
-      const bookings = groupBooking.bookings;
+      const bookings = countingMembersOf(groupBooking.bookings);
       const notCancelled = bookings.find(
         (booking) => !booking.cancellationRefund,
       );
@@ -645,22 +779,50 @@ class GroupBookingController {
         });
         return res.status(error.statusCode).json(error.toJSON());
       }
+      const bookingIds = bookings.map((booking) => booking.id);
+      const refundCalculations = bookings.map((booking) => ({
+        bookingId: booking.id,
+        ...booking.cancellationRefund,
+      }));
 
+      const withdrawn = bookings[0].status === STATUS.WITHDRAWN;
+      const { cancelledFrom } = bookings[0].cancellationRefund;
       await issueByAdministration(
-        {
-          tenantId,
-          bookingIds: groupBooking.bookingIds,
-          type: "cancellation",
-          groupBookingId,
-          options: {
-            alreadyPaid: groupBooking.areSomeBookingsPaid(),
-            cancellationReason: bookings[0].rejectionReason,
-            refundCalculations: bookings.map((booking) => ({
-              bookingId: booking.id,
-              ...booking.cancellationRefund,
-            })),
-          },
-        },
+        withdrawn
+          ? {
+              tenantId,
+              bookingIds,
+              type: "withdrawal",
+              groupBookingId,
+              options: {
+                alreadyPaid: cancelledFrom === STATUS.CONFIRMED,
+                // The account of the requests accepted, kept at the dates.
+                bankDetails:
+                  refundBankDetails(
+                    bookings
+                      .map((booking) => withdrawalRequestBankDetailsOf(booking))
+                      .find(Boolean),
+                    cancelledFrom,
+                  ) || undefined,
+                refundCalculations,
+              },
+            }
+          : {
+              tenantId,
+              bookingIds,
+              type: "cancellation",
+              groupBookingId,
+              options: {
+                alreadyPaid: bookings.some((booking) => booking.isPayed),
+                // A member is paid as of the state it was cancelled from; a
+                // series paid in part settles what was paid, not all of it.
+                paidBookingIds: bookings
+                  .filter((booking) => booking.isPayed)
+                  .map((booking) => booking.id),
+                cancellationReason: bookings[0].rejectionReason,
+                refundCalculations,
+              },
+            },
         { actorId: req.user?.id },
       );
 
@@ -677,6 +839,9 @@ class GroupBookingController {
         errors: [],
       });
     } catch (error) {
+      if (error instanceof ConflictError) {
+        return ApiResponse.fail(res, error);
+      }
       failRequestWith(res, error);
       res.status(500).send({ message: error.message });
     }

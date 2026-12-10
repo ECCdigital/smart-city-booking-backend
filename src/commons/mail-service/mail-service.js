@@ -1,4 +1,6 @@
 const crypto = require("crypto");
+const fs = require("fs");
+const path = require("path");
 const Handlebars = require("handlebars");
 const createComponentLogger = require("../../middleware/logger");
 const { personHash } = require("../../middleware/log-hash");
@@ -34,6 +36,15 @@ Handlebars.registerPartial(
     <a href="mailto:{{supportEmail}}">kontaktieren</a>.
   </p>
 `,
+);
+
+// The money of a cancellation, below the booking details of both wrappers.
+Handlebars.registerPartial(
+  "cancellationSettlement",
+  fs.readFileSync(
+    path.join(__dirname, "templates", "cancellation-settlement.hbs"),
+    "utf-8",
+  ),
 );
 
 const logger = createComponentLogger("mail-service");
