@@ -82,7 +82,13 @@ const PAY_METHOD_LABELS = {
   BLUECODE: "Bluecode",
 };
 
-function translatePayMethod(value) {
+/**
+ * The payment method in words. Without one, a booking paid by invoice
+ * (`paymentProvider` `invoice`) names the invoice: the administration marks
+ * it as paid and may leave the method out.
+ */
+function translatePayMethod(value, paymentProvider) {
+  if (!value && paymentProvider === "invoice") return "Rechnung";
   return PAY_METHOD_LABELS[value] || "Unbekannt";
 }
 
