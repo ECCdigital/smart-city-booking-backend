@@ -12,7 +12,9 @@ const {
   installHarness,
   bookable,
   TENANT,
+  TENANT_B,
   OWNER,
+  OWNER_B,
 } = require("./helpers/booking-lifecycle-harness");
 const { installRouteWorld } = require("./helpers/route-world");
 const {
@@ -80,7 +82,10 @@ describe("location check on the create and update routes", function () {
       h.bookables[entity.id] = bookable({ ...entity });
       return entity;
     });
-    restub(EventManager, "getEvent", async (id) => events[id] ?? null);
+    // An event of the tenant asked for, as the manager reads it.
+    restub(EventManager, "getEvent", async (id, tenantId) =>
+      events[id]?.tenantId === tenantId ? events[id] : null,
+    );
     restub(EventManager, "storeEvent", async (entity) => {
       written.push(entity.location);
       return entity;
@@ -582,6 +587,123 @@ describe("location check on the create and update routes", function () {
 
         expect(res.status).to.equal(201);
         expect(written).to.deep.equal([location]);
+      });
+    });
+  }
+
+  /**
+   * A copy (duplicating in the Admin UI) names its original with
+   * `duplicateOf`: the copy's location is compared with the original's as
+   * stored, as on an update (ECCdigital/tickets#1610).
+   */
+  const ORIGINALS = {
+    bookable: {
+      store: (id, tenantId, location) => {
+        h.bookables[id] = bookable({
+          id,
+          tenantId,
+          title: "Original",
+          ownerUserId: tenantId === TENANT ? OWNER : OWNER_B,
+          location,
+        });
+      },
+      copy: (originalId, location) =>
+        call(
+          "post",
+          `/bookables?duplicateOf=${originalId}`,
+          withLocation({ title: "Original (Kopie)", type: "room" }, location),
+        ),
+    },
+    event: {
+      store: (id, tenantId, location) => {
+        events[id] = new Event({
+          id,
+          tenantId,
+          ownerUserId: tenantId === TENANT ? OWNER : OWNER_B,
+          information: { name: "Original" },
+          location,
+        });
+      },
+      copy: (originalId, location) =>
+        call(
+          "post",
+          `/events?duplicateOf=${originalId}`,
+          withLocation({ information: { name: "Original (Kopie)" } }, location),
+        ),
+    },
+  };
+
+  /** Old locations without a point, as stored before the point was due. */
+  const OLD_LOCATIONS = {
+    legacy: {
+      display_address: "Rathausplatz 1, Kiel",
+      address: { street: "Rathausplatz", house_number: "1", city: "Kiel" },
+      meta: { source: "legacy" },
+      coordinates: { type: "Point", points: [null, null] },
+    },
+    nominatim: {
+      display_address: "Rathausplatz 1, Kiel",
+      address: { street: "Rathausplatz", house_number: "1", city: "Kiel" },
+      meta: { source: "nominatim" },
+      coordinates: { type: "Point", points: [null, null] },
+    },
+    "text only": "Rathausplatz 1, Kiel",
+  };
+
+  const ORIGINAL_ID = "original";
+  const copyOf = (location) => JSON.parse(JSON.stringify(location));
+
+  for (const [site, { store, copy }] of Object.entries(ORIGINALS)) {
+    describe(`the copy of ${site === "event" ? "an" : "a"} ${site}`, function () {
+      for (const [what, old] of Object.entries(OLD_LOCATIONS)) {
+        it(`stores the original's old location without a point: ${what}`, async function () {
+          store(ORIGINAL_ID, TENANT, copyOf(old));
+
+          const res = await copy(ORIGINAL_ID, copyOf(old));
+
+          expect(res.status).to.equal(201);
+          expect(written).to.deep.equal([old]);
+        });
+      }
+
+      it("stores the original's location with a point", async function () {
+        store(ORIGINAL_ID, TENANT, withPoint());
+
+        const res = await copy(ORIGINAL_ID, withPoint());
+
+        expect(res.status).to.equal(201);
+        expect(written).to.deep.equal([withPoint()]);
+      });
+
+      /** A copy refused for its location without a point. */
+      const expectPointRequired = (res) => {
+        expect(res.status).to.equal(400);
+        expect(res.body.details.map((d) => d.field)).to.deep.equal([
+          "location.coordinates",
+        ]);
+        expect(written).to.deep.equal([]);
+      };
+
+      it("refuses a location without a point that differs from the original's", async function () {
+        store(ORIGINAL_ID, TENANT, copyOf(OLD_LOCATIONS.legacy));
+        const changed = copyOf(OLD_LOCATIONS.legacy);
+        changed.address.house_number = "2";
+
+        expectPointRequired(await copy(ORIGINAL_ID, changed));
+      });
+
+      it("refuses an old location without a point when the original is of another tenant", async function () {
+        store(ORIGINAL_ID, TENANT_B, copyOf(OLD_LOCATIONS.legacy));
+
+        expectPointRequired(
+          await copy(ORIGINAL_ID, copyOf(OLD_LOCATIONS.legacy)),
+        );
+      });
+
+      it("refuses an old location without a point when the original is unknown", async function () {
+        expectPointRequired(
+          await copy("unbekannt", copyOf(OLD_LOCATIONS.legacy)),
+        );
       });
     });
   }

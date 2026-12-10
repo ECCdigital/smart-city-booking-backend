@@ -1,0 +1,73 @@
+# swagger/routes/bookables.yaml
+
+/api/{tenant}/bookables:
+  post:
+    tags:
+      - Bookables
+    summary: Create a bookable
+    description: |
+      Creates a bookable in the tenant of the path (a `tenantId` in the body
+      is overwritten), owned by the signed-in user. The review is the review
+      service's alone; a body with `isPublic: true` or
+      `isListedInCatalog: true` is a publication wish and submits the
+      bookable. A body without `isListedInCatalog` takes it from `isPublic`;
+      a listing switch that is no boolean is refused (`invalid_type_boolean`).
+
+      `location` (glossary „Standort“) is checked: a new one with an
+      address, a display text or an addition needs a point, a point alone
+      is enough, and the known fields must have their form; a refusal names
+      its field, e.g. `location.coordinates`. A copy that names its original
+      with `duplicateOf` keeps the original's stored location, also an old
+      one without a point (ECCdigital/tickets#1610).
+
+      Needs `manageBookables.create` (`bookable.create`), and the right to
+      read the media the bookable references (`media.read`).
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/DuplicateOfParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+            description: |
+              The fields of the bookable; `id`, `tenantId`, `ownerUserId` and
+              `review` are set by the server.
+            properties:
+              title:
+                type: string
+              type:
+                type: string
+                description: e.g. `room`, `resource`, `ticket`
+              isPublic:
+                type: boolean
+                description: „Auf Webseiten anzeigen“
+              isListedInCatalog:
+                type: boolean
+                description: „Im Katalog anzeigen“; without it, as `isPublic`
+              location:
+                type: object
+    responses:
+      "201":
+        description: Created - the bookable as stored, its new `id` included
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      "400":
+        description: >-
+          A field the server checks is refused, e.g. a location with an
+          address and without a point that is not the stored location of the
+          original named in `duplicateOf` (`location.coordinates`,
+          `required`)
+      "401":
+        description: Not authenticated
+      "403":
+        description: >-
+          Missing `manageBookables.create`, or the picker right does not
+          cover a referenced medium

@@ -8,7 +8,7 @@ const read = (relative) =>
 
 // The copy every tenant created from v4.4.1 on stores, and the default now.
 const PREVIOUS = read(
-  "migrations/templates/default-invoice-template-v4.4.1.temp.html",
+  "migrations/lib/templates/default-invoice-template-v4.4.1.temp.html",
 );
 const CURRENT = read(
   "src/commons/pdf-service/templates/default-invoice-template.temp.html",
