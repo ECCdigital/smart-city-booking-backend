@@ -185,22 +185,38 @@ class StoredSecretService {
   }
 
   /**
-   * Marks the tenant's or instance's own secrets the body leaves out as kept:
-   * an update only writes the fields the body names, so a secret left out
-   * would stay as stored even next to a new server. Marked, `restore` keeps
-   * it under the rule of the marker.
+   * Marks the secrets the body leaves out as kept: the tenant's or
+   * instance's own, which an update leaves as stored even next to a new
+   * server, and those of each application the body names, which would
+   * otherwise be stored empty. Marked, `restore` keeps them under the rule
+   * of the marker. An application the body leaves out stays out.
    *
    * @param {Object} next The tenant or instance about to be stored, mutated
    * @param {Object} body The body of the update
    * @returns {Object} `next`
    */
   static markOmitted(next, body) {
+    const has = (object, field) =>
+      Object.prototype.hasOwnProperty.call(object || {}, field);
+
     for (const field of Object.keys(OWN_SECRETS)) {
-      if (
-        !Object.prototype.hasOwnProperty.call(body || {}, field) &&
-        next[field]
-      ) {
+      if (!has(body, field) && next[field]) {
         next[field] = STORED_SECRET;
+      }
+    }
+
+    if (!has(body, "applications") || !Array.isArray(next.applications)) {
+      return next;
+    }
+    for (const app of next.applications) {
+      const sent = (body.applications || []).find((candidate) =>
+        sameApp(candidate, app),
+      );
+      if (!sent) continue;
+      for (const field of Object.keys(secretsOf(app))) {
+        if (!has(sent, field)) {
+          app[field] = STORED_SECRET;
+        }
       }
     }
     return next;
