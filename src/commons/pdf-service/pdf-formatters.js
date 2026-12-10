@@ -4,6 +4,8 @@
  * PDF templates.
  */
 
+const Formatters = require("../utilities/formatters");
+
 function formatDateTime(value) {
   if (value == null) return "-";
   const date = new Date(value);
@@ -83,13 +85,16 @@ const PAY_METHOD_LABELS = {
 };
 
 /**
- * The payment method in words. Without one, a booking paid by invoice
- * (`paymentProvider` `invoice`) names the invoice: the administration marks
- * it as paid and may leave the method out.
+ * The payment method in words. Without one, a booking paid by invoice names
+ * the invoice (`Formatters.invoicePayMethod`): the administration marks it as
+ * paid and may leave the method out.
  */
 function translatePayMethod(value, paymentProvider) {
-  if (!value && paymentProvider === "invoice") return "Rechnung";
-  return PAY_METHOD_LABELS[value] || "Unbekannt";
+  return (
+    Formatters.invoicePayMethod(value, paymentProvider) ||
+    PAY_METHOD_LABELS[value] ||
+    "Unbekannt"
+  );
 }
 
 module.exports = {
