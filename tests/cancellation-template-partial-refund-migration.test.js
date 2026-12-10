@@ -14,8 +14,9 @@ const migration = require("../migrations/scripts/10-12-2026-cancellation-templat
 const read = (relative) =>
   fs.readFileSync(path.join(__dirname, "..", relative), "utf8");
 
+// The fixed copy of the new default the migration writes.
 const CURRENT = read(
-  "src/commons/pdf-service/templates/default-cancellation-receipt.temp.html",
+  "migrations/lib/templates/default-cancellation-receipt-4.6-partial-refund.temp.html",
 );
 const DEFAULT_4_5 = read(
   "migrations/lib/templates/default-cancellation-receipt-4.5.temp.html",
@@ -55,6 +56,15 @@ const fakeMongoose = (Tenant) => ({
 });
 
 describe("10-12-2026-cancellation-template-partial-refund migration", () => {
+  it("writes a fixed copy that equals today's default", () => {
+    assert.strictEqual(
+      CURRENT,
+      read(
+        "src/commons/pdf-service/templates/default-cancellation-receipt.temp.html",
+      ),
+    );
+  });
+
   it("brings the unchanged default of 4.5 and of 4.6 before the fix up to the current default", async () => {
     const Tenant = tenantModel([
       { id: "from-4-5", cancellationTemplate: DEFAULT_4_5 },
