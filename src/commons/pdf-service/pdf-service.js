@@ -22,7 +22,6 @@ const {
   HIDDEN_PDF_BOOKING_TABLE_META,
 } = require("./pdf-booking-table-meta");
 const { DOMAIN } = require("../services/authorization/reach");
-const { escapeRegex } = require("../utilities/regex-utils");
 const {
   CancellationRefundService,
 } = require("../services/payment/cancellation-refund-service");
@@ -1187,38 +1186,80 @@ class PdfService {
       }
     }
 
-    if (templateType === "receipt") {
-      errors.push(...PdfService._missingReceiptTable(source));
-    }
-
+    let ast = null;
     try {
-      Handlebars.parse(source);
+      ast = Handlebars.parse(source);
     } catch (err) {
       errors.push(`Invalid Handlebars syntax: ${err.message}`);
+    }
+
+    if (ast && templateType === "receipt") {
+      errors.push(...PdfService._missingReceiptTable(ast));
     }
 
     return errors;
   }
 
   /**
-   * What a receipt template lacks of its booking table, as messages; empty
-   * when it has one. With `bookingItemsTable` it names each meta tag missing.
+   * The expressions a parsed template renders: its mustaches (path and
+   * whether they escape) and the partials it calls, in blocks too. Comments
+   * render nothing and are left out; whitespace control does not matter.
    */
-  static _missingReceiptTable(source) {
-    const hasVariable = (name) =>
-      new RegExp(`\\{\\{\\{?\\s*${escapeRegex(name)}\\s*\\}?\\}\\}`).test(
-        source,
-      );
-    const hasPartial = (name) =>
-      new RegExp(`\\{\\{>\\s*${escapeRegex(name)}\\b`).test(source);
+  static _collectTemplateExpressions(ast) {
+    const mustaches = [];
+    const partials = new Set();
+    const visit = (node) => {
+      if (!node) return;
+      switch (node.type) {
+        case "Program":
+          node.body.forEach(visit);
+          break;
+        case "MustacheStatement":
+          if (node.path && node.path.type === "PathExpression") {
+            mustaches.push({
+              path: node.path.original,
+              escaped: node.escaped,
+            });
+          }
+          break;
+        case "PartialStatement":
+          partials.add(node.name.original);
+          break;
+        case "PartialBlockStatement":
+          partials.add(node.name.original);
+          visit(node.program);
+          break;
+        case "BlockStatement":
+        case "DecoratorBlock":
+          visit(node.program);
+          visit(node.inverse);
+          break;
+        default:
+          break;
+      }
+    };
+    visit(ast);
+    return { mustaches, partials };
+  }
+
+  /**
+   * What a parsed receipt template lacks of its booking table, as messages;
+   * empty when it has one. The two tables are HTML and count only unescaped
+   * (`{{{…}}}`); with `bookingItemsTable` it names each meta tag missing.
+   */
+  static _missingReceiptTable(ast) {
+    const { mustaches, partials } = PdfService._collectTemplateExpressions(ast);
+    const hasHtml = (name) =>
+      mustaches.some((m) => m.path === name && m.escaped === false);
+    const hasVariable = (name) => mustaches.some((m) => m.path === name);
 
     if (
-      hasVariable(RECEIPT_TABLE_VARIABLE) ||
-      RECEIPT_TABLE_PARTIALS.some(hasPartial)
+      hasHtml(RECEIPT_TABLE_VARIABLE) ||
+      RECEIPT_TABLE_PARTIALS.some((name) => partials.has(name))
     ) {
       return [];
     }
-    if (hasVariable(RECEIPT_ITEMS_TABLE_VARIABLE)) {
+    if (hasHtml(RECEIPT_ITEMS_TABLE_VARIABLE)) {
       return RECEIPT_ITEMS_TABLE_REQUIRES.filter(
         (name) => !hasVariable(name),
       ).map(
@@ -1229,10 +1270,10 @@ class PdfService {
     const metaTags = RECEIPT_ITEMS_TABLE_REQUIRES.map(
       (name) => `{{${name}}}`,
     ).join(", ");
-    const partials = RECEIPT_TABLE_PARTIALS.map((name) => `{{> ${name}}}`);
+    const partialTags = RECEIPT_TABLE_PARTIALS.map((name) => `{{> ${name}}}`);
     return [
       `Missing required element: {{{${RECEIPT_TABLE_VARIABLE}}}}, ` +
-        `a table partial (${partials.join(", ")}) ` +
+        `a table partial (${partialTags.join(", ")}) ` +
         `or {{{${RECEIPT_ITEMS_TABLE_VARIABLE}}}} with ${metaTags}`,
     ];
   }

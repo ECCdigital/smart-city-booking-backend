@@ -1563,6 +1563,53 @@ describe("PdfService.validateTemplate for receipts", () => {
     assert.ok(errors[0].includes("{{{bookingEntries}}}"), errors[0]);
   });
 
+  it("rejects an escaped {{bookingEntries}}, which prints the table's markup", () => {
+    const errors = PdfService.validateTemplate(
+      receipt("{{bookingEntries}}"),
+      "receipt",
+    );
+
+    assert.strictEqual(errors.length, 1);
+    assert.ok(errors[0].includes("{{{bookingEntries}}}"), errors[0]);
+  });
+
+  it("accepts the table with whitespace control", () => {
+    for (const body of [
+      "{{~{bookingEntries}~}}",
+      "{{~> pdfBookingItemsTable}}",
+      `{{~{bookingItemsTable}~}} ${META}`,
+    ]) {
+      assert.deepStrictEqual(
+        PdfService.validateTemplate(receipt(body), "receipt"),
+        [],
+        body,
+      );
+    }
+  });
+
+  it("does not count a table inside a comment", () => {
+    const errors = PdfService.validateTemplate(
+      receipt("{{!-- {{{bookingEntries}}} --}}"),
+      "receipt",
+    );
+
+    assert.strictEqual(errors.length, 1);
+  });
+
+  it("counts the booking tags inside blocks", () => {
+    assert.deepStrictEqual(
+      PdfService.validateTemplate(
+        receipt(
+          "{{{bookingItemsTable}}} {{booking.id}} {{booking.period}}" +
+            "{{#if booking.paymentDate}}{{booking.paymentDate}}{{/if}}" +
+            "{{#if booking.paymentMethod}}{{booking.paymentMethod}}{{else}}-{{/if}}",
+        ),
+        "receipt",
+      ),
+      [],
+    );
+  });
+
   it("checks no booking table without a template type", () => {
     assert.deepStrictEqual(
       PdfService.validateTemplate(receipt("{{receiptNumber}}")),
