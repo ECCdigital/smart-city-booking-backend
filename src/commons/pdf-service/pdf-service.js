@@ -1901,9 +1901,10 @@ class PdfService {
   }
 
   /**
-   * Builds receipt PDF filenames from the receipt number. Without a tenant
-   * prefix the number starts with a dash (`-2026-0001-1`, the format receipts
-   * have always carried); the file name leaves it out.
+   * Builds receipt PDF filenames from the receipt number. The number already
+   * includes an optional tenant prefix when configured. Earlier receipts start
+   * with a dash where there is none (`-2026-0001-1`); the file name leaves it
+   * out.
    */
   static _buildReceiptFilename(documentType, receiptNumber) {
     const label =
