@@ -30,7 +30,7 @@ describe("GET /api/tenants/:tenant/readiness", function () {
     h = await installHarness({
       tenant: {
         contactName: "Erika Muster",
-        // The invoice names an account, so it takes the payment.
+        // The invoice names an account, so the payment is fulfilled.
         applications: [
           {
             type: "payment",

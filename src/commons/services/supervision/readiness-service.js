@@ -258,12 +258,8 @@ function isPaidPlatformEvent(event) {
   return hasPositivePrice(event.attendees?.priceCategories);
 }
 
-/**
- * The fields each payment app needs: the credentials of an online
- * provider, the IBAN the invoice names as the account to pay to.
- */
+/** The credentials each online payment provider reads from its app. */
 const PAYMENT_APP_REQUIRED_FIELDS = Object.freeze({
-  invoice: ["iban"],
   giroCockpit: ["paymentMerchantId", "paymentProjectId", "paymentSecret"],
   pmPayment: ["paymentMerchantId", "paymentProjectId", "paymentSecret"],
   ePayBL: [
@@ -302,13 +298,14 @@ function completePaymentApps(tenant) {
 }
 
 /**
- * Whether an active invoice lacks its bank account: its invoices would ask
- * for a transfer without naming where to. Said even where an online app
- * takes the payment of every offer, as long as bookers may pick the invoice.
+ * Whether an active invoice lacks its bank account (the IBAN): its invoices
+ * would ask for a transfer without naming where to. The invoice still takes
+ * the payment of its offers, so this is a hint of its own, said even where an
+ * online app takes the payment of every offer.
  */
 const invoiceLacksBankAccount = (tenant) =>
   activePaymentApps(tenant).some(
-    (app) => app.id === INVOICE_APP_ID && !isComplete(app),
+    (app) => app.id === INVOICE_APP_ID && !app.iban,
   );
 
 /**

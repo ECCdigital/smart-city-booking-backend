@@ -330,6 +330,19 @@ describe("readiness check", function () {
       expect(payment.hint).to.contain("IBAN");
     });
 
+    it("still lets an invoice without an IBAN take the payment, giving only the IBAN hint", function () {
+      const result = evaluate({
+        tenant: tenant({ applications: [{ ...invoice, iban: "" }] }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("missing");
+      expect(payment.offers).to.deep.equal([]);
+      expect(payment.hint).to.equal(
+        "Bei der Zahlart Rechnung fehlt die IBAN der Bankverbindung, die Rechnung nennt kein Konto für die Überweisung.",
+      );
+    });
+
     it("names the missing bank account even where an online app takes the payment", function () {
       const result = evaluate({
         tenant: tenant({
