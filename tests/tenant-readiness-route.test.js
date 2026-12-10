@@ -28,7 +28,18 @@ describe("GET /api/tenants/:tenant/readiness", function () {
 
   before(async function () {
     h = await installHarness({
-      tenant: { contactName: "Erika Muster" },
+      tenant: {
+        contactName: "Erika Muster",
+        // The invoice names an account, so it takes the payment.
+        applications: [
+          {
+            type: "payment",
+            id: "invoice",
+            active: true,
+            iban: "DE02120300000000202051",
+          },
+        ],
+      },
       bookables: {
         [FIXTURE_ID]: bookable({
           id: FIXTURE_ID,

@@ -327,9 +327,10 @@
       publication wish `isPublic`), `schedule` (every such offer has a valid
       period, or - for a bookable - entries behind each enabled time
       restriction), `payment` (every such paid platform offer has an active and
-      completely configured payment app; the invoice counts; free and
-      externally booked events need none; a dynamic external price counts as
-      paid), `mail` (mail switched on for the instance and the transport the
+      completely configured payment app; the invoice counts with an IBAN; free
+      and externally booked events need none; a dynamic external price counts
+      as paid; while such an offer exists, an active invoice without an IBAN
+      is `missing` even where an online app takes the payment), `mail` (mail switched on for the instance and the transport the
       tenant's mails take complete; `transport` names it, never a credential).
     security:
       - bearerAuth: []

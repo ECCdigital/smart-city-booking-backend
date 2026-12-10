@@ -252,6 +252,120 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("238,00"));
   });
 
+  describe("the default invoice of a tenant without payment details", () => {
+    const COMPLETE_APP = {
+      daysUntilPaymentDue: 14,
+      bank: "Musterbank",
+      iban: "DE02120300000000202051",
+      bic: "BYLADEM1001",
+    };
+
+    async function renderInvoice({ tenant = {}, app = {} } = {}) {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        invoiceTemplate: "",
+        paymentPurposeSuffix: "Musterstadt",
+        location: "Kiel",
+        ...tenant,
+      });
+      sinon
+        .stub(TenantManager, "getTenantApp")
+        .resolves({ ...COMPLETE_APP, ...app });
+      sinon.stub(BookingManager, "getBooking").resolves(makeBooking());
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateSingleInvoice(
+        "tenant-1",
+        "booking-1",
+        "RE-1-1",
+      );
+      return result.buffer.toString();
+    }
+
+    it("leaves out the payment period without one", async () => {
+      const html = await renderInvoice({ app: { daysUntilPaymentDue: null } });
+
+      assert.ok(!html.includes("innerhalb von"));
+      assert.ok(html.includes("Verwendungszweck"));
+      assert.ok(html.includes("RE-1-1 Musterstadt"));
+    });
+
+    it("looks as before with payment period, bank account and location", async () => {
+      const html = await renderInvoice();
+
+      assert.ok(
+        html.includes(
+          "Bitte überweisen Sie den Betrag innerhalb von 14 Tagen mit dem Verwendungszweck <strong>RE-1-1 Musterstadt</strong> auf folgendes Konto:",
+        ),
+      );
+      assert.ok(html.includes("Bankverbindung"));
+      assert.ok(
+        html.includes(
+          "Musterbank<br>IBAN: DE02120300000000202051<br>BIC: BYLADEM1001",
+        ),
+      );
+      assert.ok(html.includes(`Kiel, ${formatters.formatDate(new Date())}`));
+    });
+
+    it("names neither IBAN nor BIC without them, and leaves out the box without any bank detail", async () => {
+      const html = await renderInvoice({
+        app: { bank: "", iban: "", bic: "" },
+      });
+
+      assert.ok(!html.includes("IBAN:"));
+      assert.ok(!html.includes("BIC:"));
+      assert.ok(!html.includes("Bankverbindung"));
+      assert.ok(!html.includes("auf folgendes Konto:"));
+    });
+
+    it("names the IBAN alone without a BIC", async () => {
+      const html = await renderInvoice({ app: { bank: "", bic: "" } });
+
+      assert.ok(html.includes("Bankverbindung"));
+      assert.ok(html.includes("IBAN: DE02120300000000202051"));
+      assert.ok(!html.includes("BIC:"));
+    });
+
+    it("dates the invoice without a comma when the tenant has no location", async () => {
+      const html = await renderInvoice({ tenant: { location: "" } });
+      const today = formatters.formatDate(new Date());
+
+      assert.ok(html.includes(`Rechnungsnummer: RE-1-1<br>${today}</div>`));
+      assert.ok(!html.includes(`, ${today}`));
+    });
+
+    it("leaves out payment period and bank account on an aggregated invoice as well", async () => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        invoiceTemplate: "",
+        paymentPurposeSuffix: "Musterstadt",
+        location: "",
+      });
+      sinon.stub(TenantManager, "getTenantApp").resolves({
+        daysUntilPaymentDue: null,
+        bank: "",
+        iban: "",
+        bic: "",
+      });
+      sinon
+        .stub(BookingManager, "getBookings")
+        .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateAggregatedInvoice(
+        "tenant-1",
+        ["booking-1", "booking-2"],
+        "RE-1-1",
+        { groupBookingId: "group-1" },
+      );
+
+      const html = result.buffer.toString();
+      assert.ok(!html.includes("innerhalb von"));
+      assert.ok(!html.includes("Bankverbindung"));
+      assert.ok(!html.includes(`, ${formatters.formatDate(new Date())}`));
+    });
+  });
+
   it("fills bookingDate of an aggregated invoice with the first booking's date", async () => {
     sinon.stub(TenantManager, "getTenant").resolves({
       id: "tenant-1",
