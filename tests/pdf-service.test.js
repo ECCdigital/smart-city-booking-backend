@@ -111,6 +111,41 @@ describe("pdf-formatters", () => {
   });
 });
 
+describe("template helper payMethod", () => {
+  const render = (source, booking) => Handlebars.compile(source)({ booking });
+
+  it("names the invoice of a booking marked as paid without a payment method", () => {
+    assert.strictEqual(
+      render("{{payMethod booking.paymentMethod booking.paymentProvider}}", {
+        paymentMethod: "",
+        paymentProvider: "invoice",
+      }),
+      "Rechnung",
+    );
+  });
+
+  it("keeps the payment method the administration gave", () => {
+    assert.strictEqual(
+      render("{{payMethod booking.paymentMethod booking.paymentProvider}}", {
+        paymentMethod: "TRANSFER",
+        paymentProvider: "invoice",
+      }),
+      "Überweisung",
+    );
+  });
+
+  it("still takes the payment method alone", () => {
+    assert.strictEqual(
+      render("{{payMethod booking.paymentMethod}}", { paymentMethod: "CASH" }),
+      "Bar",
+    );
+    assert.strictEqual(
+      render("{{payMethod booking.paymentMethod}}", { paymentMethod: "" }),
+      "Unbekannt",
+    );
+  });
+});
+
 describe("PdfService.validateTemplate", () => {
   it("accepts all default templates", () => {
     for (const name of [

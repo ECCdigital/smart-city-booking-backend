@@ -47,3 +47,7 @@ The default leaves out what is empty: the payment period, each line of the bank 
 - `totals` — the totals of the table, negative, for a series the sum of its dates
 - `mainContent` — the settlement table, laid out like the cancellation receipt's (partial `pdfCancellationSettlementTable`): original invoice, its reversal („Widerruf“), the amount paid and the rest, „Verbleibende Erstattung“ where something was paid, „Verbleibender Betrag“ of 0 otherwise; no row for a share kept, a withdrawal costs nothing
 - `settlement` — its rows: `rows[]` and `remaining`, as for the cancellation receipt
+
+## Helpers
+
+- `payMethod` — the payment method in words: `{{payMethod booking.paymentMethod booking.paymentProvider}}`. The provider is optional; given, a booking paid by invoice without a payment method reads „Rechnung“ instead of „Unbekannt“.
