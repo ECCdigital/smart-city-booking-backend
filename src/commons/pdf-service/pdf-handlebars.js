@@ -40,12 +40,7 @@ registerHelperIfMissing("formatNegativeCurrency", (value) =>
   formatNegativeCurrency(value),
 );
 registerHelperIfMissing("formatAmount", (value) => formatAmount(value));
-// `{{payMethod booking.paymentMethod booking.paymentProvider}}`: the provider
-// is optional and names the invoice where no payment method was given.
-registerHelperIfMissing("payMethod", (value, ...rest) => {
-  const paymentProvider = rest.length > 1 ? rest[0] : undefined;
-  return translatePayMethod(value, paymentProvider);
-});
+registerHelperIfMissing("payMethod", (value) => translatePayMethod(value));
 registerHelperIfMissing("eq", (a, b) => a === b);
 
 const PARTIALS = {
