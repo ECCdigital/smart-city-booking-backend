@@ -22,7 +22,7 @@ Tenant PDF templates use Handlebars. Cancellation templates receive the existing
 - `mainContent` — the settlement table (partial `pdfCancellationSettlementTable`): original invoice, its reversal, the share kept with its VAT, the amount paid and the rest, „Verbleibende Erstattung“ where negative, „Verbleibende Zahlung“ where positive
 - `settlement` — its rows: `rows[]` and `remaining`, each with `label`, `netto`, `vat`, `brutto` (formatted) and `nettoEur`, `vatEur`, `bruttoEur`
 
-Custom cancellation templates are not rewritten automatically. Tenants using a custom `cancellationTemplate` must update wording that promises a full refund or complete invoice reversal before enabling partial refunds.
+Custom cancellation templates are not rewritten automatically; only a copy still equal to a previous default is brought up to the current one by a migration (`10-12-2026-cancellation-template-partial-refund`). Tenants using a custom `cancellationTemplate` must update wording that promises a full refund or complete invoice reversal before enabling partial refunds.
 
 ## Withdrawal receipt („Widerrufbeleg“)
 
