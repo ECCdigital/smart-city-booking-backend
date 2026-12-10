@@ -6,12 +6,13 @@ const migration = require("../migrations/scripts/10-12-2026-update-unchanged-inv
 const read = (relative) =>
   fs.readFileSync(path.join(__dirname, "..", relative), "utf8");
 
-// The copy every tenant created from v4.4.1 on stores, and the default now.
+// The copy every tenant created from v4.4.1 on stores, and the fixed copy
+// of the new default the migration writes.
 const PREVIOUS = read(
   "migrations/lib/templates/default-invoice-template-v4.4.1.temp.html",
 );
 const CURRENT = read(
-  "src/commons/pdf-service/templates/default-invoice-template.temp.html",
+  "migrations/lib/templates/default-invoice-template-4.6-without-empty-details.temp.html",
 );
 
 /** Tenants in memory, matched by `updateMany` on equal field values. */
@@ -33,6 +34,15 @@ function fakeTenants(templates) {
 }
 
 describe("10-12-2026-update-unchanged-invoice-template migration", () => {
+  it("writes a fixed copy that equals today's default", () => {
+    assert.strictEqual(
+      CURRENT,
+      read(
+        "src/commons/pdf-service/templates/default-invoice-template.temp.html",
+      ),
+    );
+  });
+
   it("starts from the default with the payment period always printed", () => {
     assert.ok(
       PREVIOUS.includes("innerhalb von {{daysUntilPaymentDue}} Tagen mit dem"),
