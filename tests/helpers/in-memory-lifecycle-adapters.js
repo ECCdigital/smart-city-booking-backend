@@ -83,10 +83,24 @@ const DEFAULT_TENANT = Object.freeze({
 });
 
 /**
+ * Whether a stored row carries the hook `expectHook` names: of its type
+ * by its id, or none of the type where the id is `null`
+ * (`BookingManager.storeBookingIfStatus`).
+ */
+function carriesHook(row, { type, id }) {
+  const hooks = (row.hooks || []).filter((hook) => hook.type === type);
+  return id === null
+    ? hooks.length === 0
+    : hooks.some((hook) => hook.id === id);
+}
+
+/**
  * The booking store: rows keyed by id, handed out as `Booking` entities.
  * `save` is the conditional write of the spec (section 5): it only writes
  * where the stored state is `expectStatus` and answers the previous row;
- * otherwise it throws `ConflictError invalid_transition`. `restore` puts a
+ * otherwise it throws `ConflictError invalid_transition`, and with
+ * `expectHook` the conflict it names where the row carries another hook.
+ * `restore` puts a
  * previous row back, `remove` takes a row out. `failOn` takes `save` or `save <bookingId>`. The
  * recorded `save` call names the fields a write removes where it does.
  * `groups` are the group bookings the seam knows, by id, handed out as
@@ -121,7 +135,10 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         .filter((row) => row && row.tenantId === tenantId)
         .map((row) => new Booking(clone(row)));
     },
-    async save(booking, { expectStatus, transition, unset = [] } = {}) {
+    async save(
+      booking,
+      { expectStatus, transition, unset = [], expectHook } = {},
+    ) {
       store.calls.push({
         op: "save",
         args:
@@ -139,6 +156,9 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
           status: row?.status,
           transition,
         });
+      }
+      if (expectHook && !carriesHook(row, expectHook)) {
+        throw new ConflictError(expectHook.conflict, { bookingId: booking.id });
       }
       const previous = clone(row);
       const next = toDocument(booking);
@@ -161,6 +181,13 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         status: previous.status,
         restored: true,
       });
+    },
+    /** The stamp of a payment link sent, on the rows. */
+    async stampPaymentLinkSent(tenantId, ids, sentAt) {
+      for (const id of ids) {
+        const row = rows.get(id);
+        if (row && row.tenantId === tenantId) row.paymentLinkSentAt = sentAt;
+      }
     },
     /** The `$push` of an issued document, as the issuance does it. */
     attach(id, attachment) {

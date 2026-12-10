@@ -44,9 +44,29 @@ const CUSTOMER_UPLOAD_FIELDS = Object.freeze([
 ]);
 
 /**
+ * The moments of the invoice and payment link notices that their routes
+ * and the payment link mail write with atomic updates of their own
+ * (`setInvoiceNoticeDismissedAt`, `setPaymentLinkSentAt`,
+ * `setPaymentLinkNoticeDismissedAt`). Like the customer uploads, a write
+ * of the whole booking never carries them, and a restore keeps them as
+ * stored: a dismissal or a link sent in between is not undone.
+ */
+const NOTICE_FIELDS = Object.freeze([
+  "invoiceNoticeDismissedAt",
+  "paymentLinkSentAt",
+  "paymentLinkNoticeDismissedAt",
+]);
+
+/** The fields a write of the whole booking leaves to their atomic writes. */
+const WRITTEN_APART = Object.freeze([
+  ...CUSTOMER_UPLOAD_FIELDS,
+  ...NOTICE_FIELDS,
+]);
+
+/**
  * A booking split for a write: `rest` to set, `onInsert` the fields of
- * customer uploads it carries, for a new booking alone. Leaves the entity
- * as it is.
+ * customer uploads and notices it carries, for a new booking alone.
+ * Leaves the entity as it is.
  *
  * @param {Booking} bookingEntity
  * @returns {{rest: Object, onInsert: Object}}
@@ -55,7 +75,7 @@ function splitForWrite(bookingEntity) {
   const rest = {};
   const onInsert = {};
   for (const [field, value] of Object.entries(bookingEntity)) {
-    if (!CUSTOMER_UPLOAD_FIELDS.includes(field)) {
+    if (!WRITTEN_APART.includes(field)) {
       rest[field] = value;
     } else if (value !== undefined) {
       onInsert[field] = value;
@@ -69,6 +89,18 @@ const unsetOf = (unsetFields) =>
   unsetFields.length === 0
     ? {}
     : { $unset: Object.fromEntries(unsetFields.map((field) => [field, ""])) };
+
+/**
+ * The filter of `storeBookingIfStatus` with `expectHook`: the hook of the
+ * type by its id, or none of the type where the id is `null`; nothing
+ * without a condition.
+ */
+function hookConditionOf(expectHook) {
+  if (!expectHook) return {};
+  return expectHook.id === null
+    ? { "hooks.type": { $ne: expectHook.type } }
+    : { hooks: { $elemMatch: { type: expectHook.type, id: expectHook.id } } };
+}
 
 /**
  * Data Manager for Booking objects.
@@ -435,15 +467,39 @@ class BookingManager {
    * snapshot an abort restores with {@link replaceBooking}. No match answers
    * `null`; the caller reads the state and raises the guard error.
    *
+   * With `hook` the write is of one hook alone, the rest of the stored
+   * booking untouched: `push` adds the hook where the booking carries none
+   * of its type yet, `pull` removes the hook it names by its id where the
+   * booking still carries that very hook - not one that replaced it
+   * meanwhile. So a step that changes only a hook - a withdrawal request,
+   * its rejection - never writes back fields another write changed.
+   *
+   * With `expectHook` the whole booking is written, but only where the
+   * stored one still carries the hook of that type by its id - or, with
+   * the id `null`, none of that type: the acceptance of a withdrawal takes
+   * over the request the staff saw, not one that replaced it.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[] }} [options] Fields to remove from the
-   *   document with the write (`reinstate` drops the refund audit)
+   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object }, expectHook?: { type: string, id: string|null } }} [options]
+   *   Fields to remove from the document with the write (`reinstate` drops
+   *   the refund audit), or the one hook to add or to remove, or the hook
+   *   the stored booking must carry
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
     const bookingEntity =
       booking instanceof Booking ? booking : new Booking(booking);
+
+    // A hook alone writes nothing else of the booking, so only the hook
+    // is checked (`BookingHook.create`), not the booking as it was read.
+    if (options.hook) {
+      return await BookingManager._storeHookIfStatus(
+        bookingEntity,
+        expectStatus,
+        options.hook,
+      );
+    }
 
     bookingEntity.validate();
 
@@ -451,8 +507,8 @@ class BookingManager {
     for (const field of unsetFields) {
       delete bookingEntity[field];
     }
-    // Never the fields of customer uploads: the booking exists, and they
-    // are their atomic writes'.
+    // Never the fields of customer uploads and notices: the booking
+    // exists, and they are their atomic writes'.
     const { rest } = splitForWrite(bookingEntity);
     const update = { $set: rest, ...unsetOf(unsetFields) };
 
@@ -461,8 +517,31 @@ class BookingManager {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
         status: expectStatus,
+        ...hookConditionOf(options.expectHook),
       },
       update,
+      { upsert: false, new: false },
+    ).lean();
+  }
+
+  /**
+   * The write of `storeBookingIfStatus` with `hook`: one hook added where
+   * the booking carries none of its type, or one hook removed by its id
+   * where the booking still carries it; both under the state.
+   */
+  static async _storeHookIfStatus(bookingEntity, expectStatus, { push, pull }) {
+    return await BookingModel.findOneAndUpdate(
+      {
+        id: bookingEntity.id,
+        tenantId: bookingEntity.tenantId,
+        status: expectStatus,
+        ...(push
+          ? { "hooks.type": { $ne: push.type } }
+          : { "hooks.id": pull.id }),
+      },
+      push
+        ? { $push: { hooks: { ...push } } }
+        : { $pull: { hooks: { id: pull.id } } },
       { upsert: false, new: false },
     ).lean();
   }
@@ -488,26 +567,70 @@ class BookingManager {
     { refundState, completedAt, completedByUserId = null },
     scope,
   ) {
+    return BookingManager._setSettlementState(
+      "refund",
+      tenantId,
+      bookingId,
+      { state: refundState, completedAt, completedByUserId },
+      scope,
+    );
+  }
+
+  /**
+   * Sets the payment state of a booking that carries one - the fee an
+   * unpaid booking owes after its cancellation - as `setRefundState` does
+   * the refund state.
+   *
+   * @param {string} tenantId Tenant ID
+   * @param {string} bookingId Booking ID
+   * @param {{ paymentState: string, completedAt?: number, completedByUserId?: string|null }} state
+   * @param {{reach: string, userId?: string|null}} scope The reach the
+   *   caller writes under (ADR 0002)
+   * @returns {Promise<Booking|null>} The booking as written, or null
+   */
+  static async setPaymentState(
+    tenantId,
+    bookingId,
+    { paymentState, completedAt, completedByUserId = null },
+    scope,
+  ) {
+    return BookingManager._setSettlementState(
+      "payment",
+      tenantId,
+      bookingId,
+      { state: paymentState, completedAt, completedByUserId },
+      scope,
+    );
+  }
+
+  /**
+   * The one write of `setRefundState` and `setPaymentState`: the fields
+   * `<kind>State`, `<kind>CompletedAt` and `<kind>CompletedByUserId` of the
+   * refund audit.
+   */
+  static async _setSettlementState(
+    kind,
+    tenantId,
+    bookingId,
+    { state, completedAt, completedByUserId },
+    scope,
+  ) {
+    const stateField = `cancellationRefund.${kind}State`;
     const completion = {
-      "cancellationRefund.refundCompletedAt": completedAt,
-      "cancellationRefund.refundCompletedByUserId": completedByUserId,
+      [`cancellationRefund.${kind}CompletedAt`]: completedAt,
+      [`cancellationRefund.${kind}CompletedByUserId`]: completedByUserId,
     };
     const rawBooking = await BookingModel.findOneAndUpdate(
       {
         id: bookingId,
         tenantId: tenantId,
-        "cancellationRefund.refundState": { $exists: true, $ne: refundState },
+        [stateField]: { $exists: true, $ne: state },
         ...condition(scope),
       },
-      refundState === REFUND_STATE.COMPLETED
-        ? {
-            $set: {
-              "cancellationRefund.refundState": refundState,
-              ...completion,
-            },
-          }
+      state === REFUND_STATE.COMPLETED
+        ? { $set: { [stateField]: state, ...completion } }
         : {
-            $set: { "cancellationRefund.refundState": refundState },
+            $set: { [stateField]: state },
             $unset: Object.fromEntries(
               Object.keys(completion).map((field) => [field, ""]),
             ),
@@ -526,8 +649,8 @@ class BookingManager {
    * Puts a previous document back as a whole, as
    * {@link storeBookingIfStatus} answered it: what the document did not
    * carry is gone again, unlike a `$set` of it. The fields of customer
-   * uploads stay as stored now, in the same write: an upload or check
-   * since the snapshot is not undone.
+   * uploads and notices stay as stored now, in the same write: an upload,
+   * check, dismissal or link sent since the snapshot is not undone.
    *
    * @param {Object} document The document to put back
    * @returns {Promise<void>}
@@ -538,7 +661,7 @@ class BookingManager {
     delete fields.__v;
     // An update pipeline on the driver: the snapshot as a literal (no value
     // of it read as an expression), `_id` and the fields of customer
-    // uploads from the stored document.
+    // uploads and notices from the stored document.
     await BookingModel.collection.updateOne(
       { id: fields.id, tenantId: fields.tenantId },
       [
@@ -547,10 +670,7 @@ class BookingManager {
             $mergeObjects: [
               { $literal: fields },
               Object.fromEntries(
-                ["_id", ...CUSTOMER_UPLOAD_FIELDS].map((field) => [
-                  field,
-                  `$${field}`,
-                ]),
+                ["_id", ...WRITTEN_APART].map((field) => [field, `$${field}`]),
               ),
             ],
           },
@@ -895,6 +1015,57 @@ class BookingManager {
         ? { id: bookingId, tenantId }
         : { id: bookingId, tenantId, customerUploadEndedAt: null },
       { $set: { customerUploadEndedAt: endedAt } },
+    );
+  }
+
+  /**
+   * Records that an admin answered „Keine neue Rechnung“ to the notice that
+   * the invoice no longer fits, on each of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} dismissedAt
+   * @returns {Promise<void>}
+   */
+  static async setInvoiceNoticeDismissedAt(tenantId, bookingIds, dismissedAt) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { invoiceNoticeDismissedAt: dismissedAt } },
+    );
+  }
+
+  /**
+   * Records that the payment link went to the booker of the bookings.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} sentAt
+   * @returns {Promise<void>}
+   */
+  static async setPaymentLinkSentAt(tenantId, bookingIds, sentAt) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { paymentLinkSentAt: sentAt } },
+    );
+  }
+
+  /**
+   * Records that an admin answered „Nicht versenden“ to the notice that
+   * the payment link of the bookings changed, a booking's or a series'.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {number} dismissedAt
+   * @returns {Promise<void>}
+   */
+  static async setPaymentLinkNoticeDismissedAt(
+    tenantId,
+    bookingIds,
+    dismissedAt,
+  ) {
+    await BookingModel.updateMany(
+      { id: { $in: bookingIds }, tenantId },
+      { $set: { paymentLinkNoticeDismissedAt: dismissedAt } },
     );
   }
 

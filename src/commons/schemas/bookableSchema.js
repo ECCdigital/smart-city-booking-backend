@@ -4,6 +4,7 @@ const { customFieldDefinitionSchema } = require("./customFieldDefinition");
 const { uploadFieldDefinitionSchema } = require("./uploadFieldDefinition");
 const { mediaReferenceSchema } = require("./mediaSchema");
 const { reviewField } = require("./reviewSchema");
+const { DEFAULT_SORT_PRIORITY } = require("../entities/bookable/sort-priority");
 
 const priceCategorySchemaDefinition = {
   priceEur: { type: Number, required: true },
@@ -110,6 +111,13 @@ const bookableSchemaDefinition = {
   title: { type: String, required: true },
   description: { type: String, default: "" },
   isPublic: { type: Boolean, default: false },
+  // Listed in the catalog of the storefront; `isPublic` lists it on
+  // websites.
+  isListedInCatalog: { type: Boolean, default: false },
+  // The sort priority (glossary "Sortierpriorität", ADR 0005): a whole
+  // number, higher stands further ahead. The entity rounds and holds it to
+  // 0..100, leniently, so there is no min/max here to fail validation.
+  sortPriority: { type: Number, default: DEFAULT_SORT_PRIORITY },
   // The review of the offer (glossary "Prüfstatus"): the review service's
   // alone, never taken from a store or update body.
   review: reviewField,

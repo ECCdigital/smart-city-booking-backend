@@ -119,7 +119,8 @@ function logEffect(ctx, bookingIds, row) {
  * One line of an intervention of the administration per booking, with the
  * staff member as `actorHash`: on info, `failed` on error with its `err`.
  *
- * @param {string} logEvent `booking.delete`, `booking.refund_state`, `document.issue`
+ * @param {string} logEvent `booking.delete`, `booking.refund_state`,
+ *   `booking.payment_state`, `document.issue`
  * @param {Object} fields
  * @param {string} fields.tenantId
  * @param {string[]} fields.bookingIds
@@ -128,7 +129,7 @@ function logEffect(ctx, bookingIds, row) {
  * @param {string} fields.result `ok` or `failed`
  * @param {Error} [fields.err] Of a failed one
  * @param {Object} [fields.rest] The event's own fields (`refundState`,
- *   `documentNumber`)
+ *   `paymentState`, `documentNumber`)
  */
 function logIntervention(
   logEvent,

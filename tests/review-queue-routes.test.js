@@ -100,6 +100,7 @@ describe("GET /api/instances/review-queue", function () {
           title: "Saal",
           submittedAt: SUBMITTED_AT,
           isPublic: false,
+          isListedInCatalog: false,
           adminPath: "/rooms/edit?id=b1",
         },
         {
@@ -110,6 +111,7 @@ describe("GET /api/instances/review-queue", function () {
           title: "Konzert",
           submittedAt: "2026-09-02T10:00:00.000Z",
           isPublic: true,
+          isListedInCatalog: false,
           adminPath: "/events/edit?id=e1",
         },
       ],

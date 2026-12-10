@@ -179,6 +179,7 @@ describe("ReviewQueueService.listActiveReviewQueue", function () {
           title: "Saal",
           submittedAt: day(1),
           isPublic: true,
+          isListedInCatalog: false,
           adminPath: "/rooms/edit?id=b-pending",
         },
       ],
@@ -209,11 +210,19 @@ describe("ReviewQueueService.listActiveReviewQueue", function () {
     expect(result.total).to.equal(3);
     expect(
       result.items.map(
-        ({ offerType, offerId, title, isPublic, adminPath }) => ({
+        ({
           offerType,
           offerId,
           title,
           isPublic,
+          isListedInCatalog,
+          adminPath,
+        }) => ({
+          offerType,
+          offerId,
+          title,
+          isPublic,
+          isListedInCatalog,
           adminPath,
         }),
       ),
@@ -223,6 +232,7 @@ describe("ReviewQueueService.listActiveReviewQueue", function () {
         offerId: "b-unlisted",
         title: "Saal",
         isPublic: false,
+        isListedInCatalog: false,
         adminPath: "/rooms/edit?id=b-unlisted",
       },
       {
@@ -230,6 +240,7 @@ describe("ReviewQueueService.listActiveReviewQueue", function () {
         offerId: "e-past",
         title: "Sommerfest 2020",
         isPublic: true,
+        isListedInCatalog: false,
         adminPath: "/events/edit?id=e-past",
       },
       {
@@ -237,6 +248,7 @@ describe("ReviewQueueService.listActiveReviewQueue", function () {
         offerId: "e-unlisted",
         title: "Konzert",
         isPublic: false,
+        isListedInCatalog: false,
         adminPath: "/events/edit?id=e-unlisted",
       },
     ]);

@@ -135,6 +135,7 @@ class ReviewQueueService {
             title: offerTitleOf(type, offer),
             submittedAt: offer.review?.submittedAt ?? null,
             isPublic: offer.isPublic === true,
+            isListedInCatalog: offer.isListedInCatalog === true,
             adminPath: source.adminPath(offer),
           });
         }

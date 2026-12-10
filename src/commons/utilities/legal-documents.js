@@ -1,4 +1,8 @@
-const { validateMediaReference } = require("../schemas/mediaSchema");
+const {
+  MEDIA_REFERENCE_SOURCE,
+  isAddressableUrl,
+  validateMediaReference,
+} = require("../schemas/mediaSchema");
 
 /**
  * The legal document types a tenant can file (spec §2.2). The label of the four
@@ -88,8 +92,30 @@ function getLegalDocumentsError(documents) {
   return null;
 }
 
+/**
+ * The address of an external legal document a save brings (ticket 1559):
+ * one without a scheme (`stadt.de/widerruf.pdf`) would read as relative
+ * to whatever page links it (`isAddressableUrl`). Checked on what a
+ * request brings only - an address stored before makes no stored tenant
+ * invalid, the public export leaves it out.
+ *
+ * @param {Array} documents - The legal documents of the request.
+ * @returns {string|null} The violation, or null.
+ */
+function getLegalDocumentAddressError(documents) {
+  const unaddressable = (Array.isArray(documents) ? documents : []).some(
+    (legalDocument) =>
+      legalDocument?.reference?.source === MEDIA_REFERENCE_SOURCE.EXTERNAL &&
+      !isAddressableUrl(legalDocument.reference.url),
+  );
+  return unaddressable
+    ? "reference url must start with http://, https:// or /"
+    : null;
+}
+
 module.exports = {
   LEGAL_DOCUMENT_TYPE,
   LEGAL_DOCUMENT_TYPES,
+  getLegalDocumentAddressError,
   getLegalDocumentsError,
 };

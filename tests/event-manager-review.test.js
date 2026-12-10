@@ -125,6 +125,7 @@ describe("EventManager: the review", function () {
       tenantId: 1,
       "information.name": 1,
       isPublic: 1,
+      isListedInCatalog: 1,
       review: 1,
     });
     expect(sort.firstCall.args[0]).to.deep.equal({

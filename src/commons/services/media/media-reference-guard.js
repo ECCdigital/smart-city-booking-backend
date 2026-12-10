@@ -1,5 +1,6 @@
 const MediaManager = require("../../data-managers/media-manager");
 const { DOMAIN } = require("../authorization/reach");
+const { wantsPublication } = require("../supervision/offer-gate");
 const { BadRequestError } = require("../../../errors/BaseError");
 const { collectMediaIds } = require("./media-reference");
 const { referenceable } = require("./media-rights");
@@ -120,7 +121,7 @@ class MediaReferenceGuard {
       tenantId: bookable.tenantId,
       reaches,
       references: MediaReferenceGuard.bookableReferences(bookable),
-      requirePublic: Boolean(bookable.isPublic),
+      requirePublic: wantsPublication(bookable),
     });
   }
 
@@ -137,7 +138,7 @@ class MediaReferenceGuard {
       tenantId: event.tenantId || tenantId,
       reaches,
       references: MediaReferenceGuard.eventReferences(event),
-      requirePublic: Boolean(event.isPublic),
+      requirePublic: wantsPublication(event),
     });
   }
 

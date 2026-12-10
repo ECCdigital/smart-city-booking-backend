@@ -1,0 +1,307 @@
+/api/{tenant}/events:
+  post:
+    tags:
+      - Events
+    summary: Create an event
+    description: |
+      Creates an event in the tenant of the path (a `tenantId` in the body
+      is overwritten), owned by the signed-in user. The review is the review
+      service's alone; a body with `isPublic: true` or
+      `isListedInCatalog: true` is a publication wish and submits the event.
+      A body without `isListedInCatalog` takes it from `isPublic`; a listing
+      switch that is no boolean is refused (`invalid_type_boolean`). With
+      `withTickets=true` a ticket (a bookable of type `ticket`, bookable and
+      listed in both channels) is created for the event too.
+      Needs `manageBookables.create` (`event.create`), and the right to
+      read the media the event references (`media.read`).
+      ECCdigital/tickets#1313.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/EventTenantParam"
+      - name: withTickets
+        in: query
+        required: false
+        description: "`true` creates a ticket for the event as well"
+        schema:
+          type: string
+          enum: ["true", "false"]
+          default: "false"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            additionalProperties: true
+            description: |
+              The fields of the event; `id`, `tenantId`, `ownerUserId` and
+              `review` are set by the server.
+            properties:
+              information:
+                type: object
+                description: Name, teaser, description, dates, tags, flags
+              isPublic:
+                type: boolean
+                description: „Auf Webseiten anzeigen“
+              isListedInCatalog:
+                type: boolean
+                description: „Im Katalog anzeigen“; without it, as `isPublic`
+              format:
+                type: integer
+                enum: [0, 1, 2]
+                description: 0 presence, 1 hybrid, 2 online
+              location:
+                type: object
+              eventLocation:
+                type: object
+              eventOrganizer:
+                type: object
+              attendees:
+                type: object
+              images:
+                type: array
+                items:
+                  type: object
+              attachments:
+                type: array
+                items:
+                  type: object
+              schedules:
+                type: array
+                items:
+                  type: object
+    responses:
+      "201":
+        description: Created - the event as stored, its new `id` included
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CreatedEvent"
+      "400":
+        description: >-
+          A medium the event references is unknown, or an intern medium on a
+          public event (`media_reference_unknown`); an invalid location
+      "401":
+        description: Not authenticated
+      "403":
+        description: >-
+          Missing `manageBookables.create`, or the picker right does not
+          cover a referenced medium
+
+/api/{tenant}/events/{id}/bookings:
+  get:
+    tags:
+      - Events
+    summary: The bookings of an event
+    description: |
+      Every booking of the event, whoever it is assigned to, for whoever may
+      change the event (`event.bookings`: `manageBookables.updateOwn` for
+      the events the caller owns, `manageBookables.updateAny` for all) - the
+      rights of its attendee list (`GET /csv/{tenant}/events/{id}/bookings`).
+      The ticket of each booking item (`bookableItems[]._bookableUsed`)
+      answers as the public bookable, without `ownerUserId`,
+      `permittedUsers`, `permittedRoles`, `bookingDiscounts` and
+      `externalProviders` (ECCdigital/tickets#1308). No references of
+      customer uploads; `customerUploadState` is `null`.
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/EventTenantParam"
+      - $ref: "#/components/parameters/EventIdParam"
+    responses:
+      "200":
+        description: The bookings of the event
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/EventBooking"
+      "401":
+        description: Not authenticated
+      "403":
+        description: >-
+          A signed-in user without the right to change events
+          (`manageBookables.updateOwn`/`updateAny`)
+      "404":
+        description: >-
+          `event_not_found` - no such event, or one out of reach (under
+          `updateOwn` an event another user owns)
+
+/api/{tenant}/events/{id}/tickets:
+  get:
+    tags:
+      - Events
+    summary: The tickets of an event
+    description: |
+      Every bookable of type `ticket` of the event, also one another user
+      owns, at the levels of its bookings (`event.tickets`:
+      `manageBookables.updateOwn` for the events the caller owns,
+      `manageBookables.updateAny` for all). Each ticket in its public form
+      plus `ownerUserId`, so a client can tell which ticket the caller may
+      change; no permitted users or roles, no discounts, no provider
+      configuration (ECCdigital/tickets#1312).
+    security:
+      - bearerAuth: []
+    parameters:
+      - $ref: "#/components/parameters/EventTenantParam"
+      - $ref: "#/components/parameters/EventIdParam"
+    responses:
+      "200":
+        description: The tickets of the event
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                $ref: "#/components/schemas/EventTicket"
+      "401":
+        description: Not authenticated
+      "403":
+        description: >-
+          A signed-in user without the right to change events
+          (`manageBookables.updateOwn`/`updateAny`)
+      "404":
+        description: >-
+          `event_not_found` - no such event, or one out of reach (under
+          `updateOwn` an event another user owns)
+
+components:
+  parameters:
+    EventTenantParam:
+      name: tenant
+      in: path
+      required: true
+      description: Tenant identifier
+      schema:
+        type: string
+    EventIdParam:
+      name: id
+      in: path
+      required: true
+      description: Event identifier
+      schema:
+        type: string
+  schemas:
+    CreatedEvent:
+      type: object
+      additionalProperties: true
+      description: The event as stored, with the fields the server set
+      properties:
+        id:
+          type: string
+          description: The new id of the event
+        tenantId:
+          type: string
+        ownerUserId:
+          type: string
+          description: The signed-in user who created it
+        isPublic:
+          type: boolean
+        isListedInCatalog:
+          type: boolean
+        format:
+          type: integer
+          enum: [0, 1, 2]
+        information:
+          type: object
+        review:
+          type: object
+          description: The review of the event, set by the review service
+    PublicTicket:
+      type: object
+      additionalProperties: true
+      description: |
+        A ticket in its public form (`Bookable.exportPublic`): no
+        `ownerUserId`, `permittedUsers`, `permittedRoles`,
+        `bookingDiscounts` or `externalProviders`.
+      properties:
+        id:
+          type: string
+        tenantId:
+          type: string
+        type:
+          type: string
+          enum: [ticket]
+        eventId:
+          type: string
+        title:
+          type: string
+        description:
+          type: string
+        isBookable:
+          type: boolean
+        amount:
+          type: integer
+          nullable: true
+        maxAmountPerBooking:
+          type: integer
+          nullable: true
+        priceCategories:
+          type: array
+          items:
+            type: object
+        priceValueAddedTax:
+          type: number
+        images:
+          type: array
+          items:
+            type: object
+        imgUrl:
+          type: string
+        attachments:
+          type: array
+          items:
+            type: object
+        cancellationPolicy:
+          type: object
+          nullable: true
+    EventTicket:
+      allOf:
+        - $ref: "#/components/schemas/PublicTicket"
+        - type: object
+          properties:
+            ownerUserId:
+              type: string
+              description: The user who owns the ticket
+    EventBooking:
+      type: object
+      additionalProperties: true
+      description: A booking of the event, its ticket in the public form
+      properties:
+        id:
+          type: string
+        tenantId:
+          type: string
+        status:
+          type: string
+        timeBegin:
+          type: integer
+        timeEnd:
+          type: integer
+        name:
+          type: string
+        mail:
+          type: string
+        assignedUserId:
+          type: string
+          nullable: true
+        priceEur:
+          type: number
+        customerUploadState:
+          type: string
+          nullable: true
+          description: Always `null` here
+        bookableItems:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+            properties:
+              bookableId:
+                type: string
+              amount:
+                type: integer
+              _bookableUsed:
+                $ref: "#/components/schemas/PublicTicket"

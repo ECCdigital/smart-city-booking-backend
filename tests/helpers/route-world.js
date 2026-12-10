@@ -160,11 +160,11 @@ function reaches(record, resource, tenantId, scope) {
 
 /**
  * The offers as the manager answers them under the reach: under `public`
- * through the real projection - `listed` for a list, `reached` for a
- * read by id - and whole otherwise.
+ * through the real projection - `listed` for a list in the scope's
+ * `channel`, `reached` for a read by id - and whole otherwise.
  */
 async function projected(offers, tenantId, scope, project) {
-  return isPublic(scope) ? project(tenantId, offers) : offers;
+  return isPublic(scope) ? project(tenantId, offers, scope.channel) : offers;
 }
 
 /**
@@ -262,6 +262,7 @@ function installRouteWorld({
       tenantId,
       ownerUserId,
       isPublic: true,
+      isListedInCatalog: true,
       information: {
         name: "Sommerkonzert",
         startDate: "2027-06-21",

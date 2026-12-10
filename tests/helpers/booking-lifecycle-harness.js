@@ -616,6 +616,18 @@ async function installHarness({
       if (!previous || previous.status !== expectStatus) {
         return null;
       }
+      // The hook the stored booking must carry (`expectHook`).
+      const expected = options.expectHook;
+      if (expected) {
+        const hooks = (previous.hooks || []).filter(
+          (hook) => hook.type === expected.type,
+        );
+        const fits =
+          expected.id === null
+            ? hooks.length === 0
+            : hooks.some((hook) => hook.id === expected.id);
+        if (!fits) return null;
+      }
       if (shouldFail("store.save", label(entity.id))) {
         record("store.save", label(entity.id));
       }
@@ -661,6 +673,40 @@ async function installHarness({
       }
       doc.cancellationRefund = refund;
       return entityFor(doc, scope);
+    });
+  // The atomic write of the dismissed invoice notice, a `$set` per member.
+  sinon
+    .stub(BookingManager, "setInvoiceNoticeDismissedAt")
+    .callsFake(async (tenantId, ids, dismissedAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.invoiceNoticeDismissedAt = dismissedAt;
+          record("store.dismissInvoiceNotice", label(id));
+        }
+      }
+    });
+  // The stamp of a payment link sent, unrecorded: the mail row says it.
+  sinon
+    .stub(BookingManager, "setPaymentLinkSentAt")
+    .callsFake(async (tenantId, ids, sentAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.paymentLinkSentAt = sentAt;
+        }
+      }
+    });
+  sinon
+    .stub(BookingManager, "setPaymentLinkNoticeDismissedAt")
+    .callsFake(async (tenantId, ids, dismissedAt) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        if (ofTenant(doc, tenantId)) {
+          doc.paymentLinkNoticeDismissedAt = dismissedAt;
+          record("store.dismissPaymentLinkNotice", label(id));
+        }
+      }
     });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {
     store.set(document.id, clone(document));
@@ -744,6 +790,20 @@ async function installHarness({
       if (!groupWithinReach(doc, scope)) return null;
       return populate ? populated(doc) : new GroupBooking(clone(doc));
     });
+  sinon
+    .stub(GroupBookingManager, "getGroupBookingsByBookingIds")
+    .callsFake(async (tenantId, bookingIds, populate = false, scope) =>
+      [...groups.values()]
+        .filter(
+          (group) =>
+            ofTenant(group, tenantId) &&
+            group.bookingIds.some((id) => bookingIds.includes(id)) &&
+            groupWithinReach(group, scope),
+        )
+        .map((doc) =>
+          populate ? populated(doc) : new GroupBooking(clone(doc)),
+        ),
+    );
   sinon
     .stub(GroupBookingManager, "storeGroupBooking")
     .callsFake(async (groupBooking) => {

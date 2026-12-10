@@ -45,7 +45,13 @@ const TENANT_SNAPSHOT = {
   contactName: "Erika Amt",
   mail: "amt@stadt.de",
   phone: "+49 555 1",
-  accessApps: [{ id: "ifbs", customerService: CUSTOMER_SERVICE }],
+  accessApps: [
+    {
+      id: "ifbs",
+      title: "iFBS Fahrradboxen",
+      customerService: CUSTOMER_SERVICE,
+    },
+  ],
 };
 
 /** The core data every route answers for the event of the ticket. */
@@ -75,6 +81,7 @@ function tenant(overrides = {}) {
         type: "access",
         id: "ifbs",
         active: true,
+        title: "iFBS Fahrradboxen",
         apiKey: { iv: "iv", data: "secret" },
         customerService: CUSTOMER_SERVICE,
       },
@@ -269,30 +276,39 @@ describe("booking-bound customer routes: tenant snapshot and event core data", f
     // The withdrawal of a private customer: the mail to the tenant, for a
     // booking without a company within 14 days of the booking.
     it("carries the withdrawal link of a private customer's booking within 14 days, else null", async function () {
-      installWorld();
-      const DAY = 24 * 60 * 60 * 1000;
-      const now = Date.now();
+      // Without a storefront: the mail (with one, the form).
+      const storeFrontUrl = process.env.STORE_FRONT_URL;
+      delete process.env.STORE_FRONT_URL;
+      try {
+        installWorld();
+        const DAY = 24 * 60 * 60 * 1000;
+        const now = Date.now();
 
-      const [fresh, company, old] = await assignedOf([
-        roomBooking({
-          name: "Erika Musterfrau",
-          company: "",
-          timeCreated: now - DAY,
-        }),
-        roomBooking({
-          id: "B-5",
-          company: "Musterfirma GmbH",
-          timeCreated: now,
-        }),
-        roomBooking({ id: "B-6", company: "", timeCreated: now - 15 * DAY }),
-      ]);
+        const [fresh, company, old] = await assignedOf([
+          roomBooking({
+            name: "Erika Musterfrau",
+            company: "",
+            timeCreated: now - DAY,
+          }),
+          roomBooking({
+            id: "B-5",
+            company: "Musterfirma GmbH",
+            timeCreated: now,
+          }),
+          roomBooking({ id: "B-6", company: "", timeCreated: now - 15 * DAY }),
+        ]);
 
-      expect(fresh.withdrawalUrl).to.match(
-        /^mailto:amt@stadt\.de\?subject=Widerruf%20der%20Buchung%20B-1&body=/,
-      );
-      expect(fresh.withdrawalUrl).to.include("Erika%20Musterfrau");
-      expect(company.withdrawalUrl).to.equal(null);
-      expect(old.withdrawalUrl).to.equal(null);
+        expect(fresh.withdrawalUrl).to.match(
+          /^mailto:amt@stadt\.de\?subject=Widerruf%20der%20Buchung%20B-1&body=/,
+        );
+        expect(fresh.withdrawalUrl).to.include("Erika%20Musterfrau");
+        expect(company.withdrawalUrl).to.equal(null);
+        expect(old.withdrawalUrl).to.equal(null);
+      } finally {
+        if (storeFrontUrl !== undefined) {
+          process.env.STORE_FRONT_URL = storeFrontUrl;
+        }
+      }
     });
 
     it("answers each booking without its internal fields (ECCdigital/tickets#255)", async function () {

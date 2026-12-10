@@ -194,6 +194,7 @@ describe("event review routes", function () {
           title: "Sommerkonzert",
           submittedAt: occasion.payload.offers[0].submittedAt,
           isPublic: false,
+          wantsPublication: false,
         },
       ]);
     });

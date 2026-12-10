@@ -24,6 +24,7 @@ const {
   STATUS,
   TRANSITION,
   nextState,
+  countingMembersOf,
   groupStateOf,
 } = require("./booking-state");
 const {
@@ -45,8 +46,24 @@ const {
   isPriced,
   hasTicketPosition,
   paymentRequestSteps,
+  sendLinkAgain,
+  stampLinkSentQuietly,
   provisionFailureNotice,
+  WITHDRAWAL_REQUEST_TRANSITION,
+  isPaidBooking,
+  requestBankDetailsOf,
+  withdrawnRefundOf,
+  withdrawalRequestPayloadOf,
 } = require("./booking-lifecycle");
+const {
+  REQUEST_CHANGED,
+  openWithdrawalRequestOf,
+  requiredReasonOf,
+  seenWithdrawalRequestCondition,
+  withoutWithdrawalRequest,
+} = require("../booking/withdrawal-request");
+const { withdrawableOf } = require("../booking/booking-withdrawal");
+const { isPrivateBooking } = require("../checkout/business-booking");
 const {
   TRANSITION_RESULT,
   FAILURE_REASON,
@@ -56,8 +73,41 @@ const {
   CancellationRefundService,
   refundBankDetails,
 } = require("../payment/cancellation-refund-service");
-const { ConflictError, NotFoundError } = require("../../../errors/BaseError");
+const {
+  BadRequestError,
+  ConflictError,
+  ForbiddenError,
+  NotFoundError,
+} = require("../../../errors/BaseError");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
+const { decryptBankDetails } = require("../../utilities/bank-details");
+
+/**
+ * The refund a member's open withdrawal request asks for, in a form two
+ * requests compare by: the way and, for a transfer, the account. `null`
+ * for an unpaid date, which gets nothing back. A paid date whose request
+ * came before the payment asks for no way: that is an instruction of its
+ * own, not one to borrow from another date.
+ */
+function refundInstructionOf(booking) {
+  if (!isPaidBooking(booking)) return null;
+  const payload = openWithdrawalRequestOf(booking)?.payload ?? {};
+  const bank = payload.bankDetails
+    ? decryptBankDetails(payload.bankDetails)
+    : {};
+  const plain = (value) =>
+    String(value ?? "")
+      .replace(/\s+/g, "")
+      .toUpperCase();
+  return JSON.stringify([
+    payload.refundMethod ?? null,
+    plain(bank.iban),
+    plain(bank.bic),
+    String(bank.accountHolder ?? "")
+      .trim()
+      .toLowerCase(),
+  ]);
+}
 
 /** Whether the group as a whole has a price. */
 function isPricedGroup(bookings) {
@@ -172,15 +222,14 @@ function createGroupBookingLifecycle(adapters) {
 
   /**
    * The group and its members in the group's order, the members in one
-   * shared state.
+   * shared state. A withdrawn member does not count (`countingMembersOf`):
+   * the group is narrowed to the others, which the transition works on.
    */
   async function load(run) {
-    const { group, bookings } = await loadMembers(
-      run.tenantId,
-      run.groupBookingId,
-    );
+    const loaded = await loadMembers(run.tenantId, run.groupBookingId);
+    const bookings = countingMembersOf(loaded.bookings);
     const from = sharedStatusOf(run, bookings);
-    return { group, bookings, from };
+    return { group: narrowed(loaded.group, bookings), bookings, from };
   }
 
   /** The group and its members in the group's order, in whatever state. */
@@ -224,6 +273,29 @@ function createGroupBookingLifecycle(adapters) {
   }
 
   /**
+   * The write of the one hook of every member whose state stays, each
+   * expected in its own state: `hookOf(booking)` names the hook added
+   * (`push`) or removed (`pull`) and the conflict where it does not fit
+   * (`BookingManager.storeBookingIfStatus`).
+   */
+  function saveHooksEach(bookings, transition, hookOf) {
+    return bookings.map((booking) =>
+      step(
+        PHASE.PERSIST,
+        "store",
+        "save",
+        () =>
+          store.save(booking, {
+            expectStatus: booking.status,
+            transition,
+            hook: hookOf(booking),
+          }),
+        { bookingId: booking.id },
+      ),
+    );
+  }
+
+  /**
    * One access operation per member, under a condition read per member:
    * `true`, or the code why the member's step is skipped.
    */
@@ -259,10 +331,13 @@ function createGroupBookingLifecycle(adapters) {
   }
 
   /** The aggregated notice of the group over the mail adapter. */
-  function noticeOf(tenantId, group) {
+  function noticeOf(tenantId, group, members = null) {
     return noticesOf(mail, {
       tenantId,
-      bookingIds: group.bookingIds,
+      // A notice that concerns some of the dates only names those.
+      bookingIds: members
+        ? members.map((booking) => booking.id)
+        : group.bookingIds,
       groupBookingId: group.id,
     });
   }
@@ -297,6 +372,19 @@ function createGroupBookingLifecycle(adapters) {
   /** What every line of a transition of the group names. */
   function runOf(transition, tenantId, groupBookingId, trigger, actorId) {
     return { transition, tenantId, groupBookingId, trigger, actorId };
+  }
+
+  /**
+   * The group narrowed to the members a run works on: a withdrawal names
+   * some dates of the series only.
+   */
+  function narrowed(group, members) {
+    return { ...group, bookingIds: members.map((booking) => booking.id) };
+  }
+
+  /** The state each member is in, for a run that keeps it. */
+  function statesOf(members) {
+    return new Map(members.map((booking) => [booking.id, booking.status]));
   }
 
   /**
@@ -373,6 +461,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         all(paymentDue, notSelfBooking(trigger)),
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       notice(
         "BOOKING_CONFIRMATION",
@@ -443,6 +532,7 @@ function createGroupBookingLifecycle(adapters) {
           groupBookingId: group.id,
         },
         paymentDue,
+        () => store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
       ),
       ...organizerEach(bookings),
       provisionFailureNotice(notice),
@@ -555,6 +645,8 @@ function createGroupBookingLifecycle(adapters) {
     const refunds = bookings.map((booking) => {
       booking.status = nextStateOf(run, group, from, booking);
       booking.rejectionReason = reason;
+      // A cancellation ends an open withdrawal request, its bank details too.
+      booking.hooks = withoutWithdrawalRequest(booking.hooks);
       const refund = CancellationRefundService.calculate({
         tenant,
         booking,
@@ -709,7 +801,330 @@ function createGroupBookingLifecycle(adapters) {
     ]);
   }
 
-  return { admit, confirm, pay, cancel, reinstate };
+  /**
+   * The withdrawal request of a series at once: every date the withdrawal
+   * is still offered for and that has no request open yet - a single date
+   * goes through the booking's own `requestWithdrawal`. Each of them keeps
+   * its state and gets the hook `WITHDRAWAL_REQUEST` with the same refund
+   * and bank details; the customer gets one confirmation of receipt, the
+   * tenant one notice with the link to the group, both naming those dates.
+   * None left: `ConflictError withdrawal_request_open` where a request is
+   * open, `ForbiddenError withdrawal_not_offered` otherwise. The fields are
+   * asked for where one of the dates is paid.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, refundMethod?: string, bankDetails?: Object, consent?: boolean, message?: string }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function requestWithdrawal(
+    tenantId,
+    groupBookingId,
+    {
+      trigger,
+      actorId = null,
+      refundMethod,
+      bankDetails,
+      consent,
+      message,
+    } = {},
+  ) {
+    const transition = WITHDRAWAL_REQUEST_TRANSITION.REQUEST;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
+
+    const [{ group, bookings }, tenant] = await Promise.all([
+      loadMembers(tenantId, groupBookingId),
+      loadTenant(tenantId),
+    ]);
+    const members = withdrawableOf(tenant, bookings, clock());
+    if (members.length === 0) {
+      if (bookings.some((booking) => openWithdrawalRequestOf(booking))) {
+        throw new ConflictError("withdrawal_request_open", { groupBookingId });
+      }
+      throw new ForbiddenError("withdrawal_not_offered", { groupBookingId });
+    }
+    const { payload, mail: request } = withdrawalRequestPayloadOf(
+      { refundMethod, bankDetails, consent, message },
+      { paid: members.some((booking) => isPaidBooking(booking)) },
+    );
+    const hooks = new Map(
+      members.map((booking) => [
+        booking.id,
+        booking.addHook(BOOKING_HOOK_TYPES.WITHDRAWAL_REQUEST, { ...payload }),
+      ]),
+    );
+
+    const notice = noticeOf(tenantId, group, members);
+    const ctx = ctxOf(
+      run,
+      narrowed(group, members),
+      members,
+      statesOf(members),
+    );
+
+    return runPipeline(ctx, [
+      ...saveHooksEach(members, transition, (booking) => ({
+        push: hooks.get(booking.id),
+        conflict: "withdrawal_request_open",
+      })),
+      notice("WITHDRAWAL_REQUEST_RECEIVED", request),
+      notice("WITHDRAWAL_REQUEST_NOTICE", { ...request, groupId: group.id }),
+    ]);
+  }
+
+  /**
+   * The acceptance of a series' withdrawal requests at once (glossary
+   * "Widerruf"): every date with a request open, as the single
+   * `acceptWithdrawal` does it - withdrawn with a full refund, access
+   * revoked, the request's bank details on the receipt - the other dates
+   * untouched. One withdrawal receipt for them all, aggregated over the
+   * group where there are several, and one mail. They must share one
+   * state, so that the receipt reads one way (`ConflictError
+   * invalid_transition`; accept them one by one then), and ask for the
+   * same refund - way and account - so that it goes where each asked
+   * (`ConflictError withdrawal_requests_differ`; accept them one by one
+   * then); none open: `NotFoundError withdrawal_request_not_found`. The
+   * staff name the requests they saw (`withdrawalRequestIds`, else
+   * `BadRequestError withdrawal_request_ids_required`); where the requests
+   * open are other ones, `ConflictError withdrawal_request_changed`, and
+   * each date is written only while it still carries its request.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, withdrawalRequestIds: string[], cancelledByUserId?: string|null }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function acceptWithdrawal(
+    tenantId,
+    groupBookingId,
+    {
+      trigger,
+      actorId = null,
+      withdrawalRequestIds,
+      cancelledByUserId = null,
+    } = {},
+  ) {
+    const transition = TRANSITION.ACCEPT_WITHDRAWAL;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
+
+    const [{ group, bookings }, tenant] = await Promise.all([
+      loadMembers(tenantId, groupBookingId),
+      loadTenant(tenantId),
+    ]);
+    if (!Array.isArray(withdrawalRequestIds)) {
+      throw new BadRequestError("withdrawal_request_ids_required", {
+        groupBookingId,
+      });
+    }
+    const members = bookings.filter((booking) =>
+      openWithdrawalRequestOf(booking),
+    );
+    // The requests open now are the ones the staff saw, no more, no less.
+    const requests = new Map(
+      members.map((booking) => [
+        booking.id,
+        openWithdrawalRequestOf(booking).id,
+      ]),
+    );
+    const seen = new Set(withdrawalRequestIds);
+    if (
+      seen.size !== requests.size ||
+      [...requests.values()].some((id) => !seen.has(id))
+    ) {
+      throw new ConflictError(REQUEST_CHANGED, { groupBookingId });
+    }
+    if (members.length === 0) {
+      throw new NotFoundError("withdrawal_request_not_found", {
+        groupBookingId,
+      });
+    }
+    const business = members.find((booking) => !isPrivateBooking(booking));
+    if (business) {
+      throw new ForbiddenError("booking_withdrawal_not_private", {
+        bookingId: business.id,
+      });
+    }
+    const instructions = new Set(
+      members.map((booking) => refundInstructionOf(booking)).filter(Boolean),
+    );
+    if (instructions.size > 1) {
+      throw new ConflictError("withdrawal_requests_differ", {
+        groupBookingId,
+        bookingIds: members.map((booking) => booking.id),
+      });
+    }
+    const from = sharedStatusOf(run, members);
+    const withdrawn = narrowed(group, members);
+    // The first request with bank details hands them on to the receipt.
+    const bankDetails = requestBankDetailsOf(members);
+    const cancelledAt = clock();
+    for (const booking of members) {
+      booking.status = nextStateOf(run, withdrawn, from, booking);
+    }
+    const refunds = members.map((booking) => ({
+      bookingId: booking.id,
+      ...withdrawnRefundOf(booking, {
+        tenant,
+        from,
+        cancelledAt,
+        trigger,
+        cancelledByUserId,
+      }),
+    }));
+    const aggregated = members.length > 1;
+    const files = [];
+
+    const notice = noticeOf(tenantId, group, members);
+
+    return runPipeline(ctxOf(run, withdrawn, members, from), [
+      ...members.map((booking) =>
+        step(
+          PHASE.PERSIST,
+          "store",
+          "save",
+          () =>
+            store.save(booking, {
+              expectStatus: from,
+              transition,
+              expectHook: seenWithdrawalRequestCondition(
+                requests.get(booking.id),
+              ),
+            }),
+          { bookingId: booking.id },
+        ),
+      ),
+      ...accessEach(members, "revoke"),
+      step(
+        PHASE.DOCUMENT,
+        "documents",
+        "issue",
+        async () => {
+          const issued = await documents.issue({
+            tenantId,
+            bookingIds: members.map((booking) => booking.id),
+            type: "withdrawal",
+            ...(aggregated ? { groupBookingId: group.id } : {}),
+            bookings: members,
+            options: {
+              alreadyPaid: from === STATUS.CONFIRMED,
+              bankDetails: refundBankDetails(bankDetails, from) || undefined,
+              ...(aggregated
+                ? { refundCalculations: refunds }
+                : { refundCalculation: refunds[0] }),
+            },
+          });
+          files.push(issued.file);
+          return issued;
+        },
+        { when: pricedGroup(members) },
+      ),
+      ...emitEach(members, WORKFLOW_EVENT.REJECT, trigger),
+      notice("BOOKING_WITHDRAWAL", { attachments: files }),
+    ]);
+  }
+
+  /**
+   * The rejection of a group's withdrawal request: the hook goes from every
+   * member that has it, the states stay, and the customer gets one mail
+   * with the reason. A reason is mandatory (`BadRequestError
+   * reason_required`), an open request at a member too (`NotFoundError
+   * withdrawal_request_not_found`).
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, reason?: string }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function rejectWithdrawal(
+    tenantId,
+    groupBookingId,
+    { trigger, actorId = null, reason = "" } = {},
+  ) {
+    const transition = WITHDRAWAL_REQUEST_TRANSITION.REJECT;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
+    const trimmed = requiredReasonOf(reason);
+
+    const { group, bookings } = await loadMembers(tenantId, groupBookingId);
+    const members = bookings.filter((booking) =>
+      openWithdrawalRequestOf(booking),
+    );
+    if (members.length === 0) {
+      throw new NotFoundError("withdrawal_request_not_found", {
+        groupBookingId,
+      });
+    }
+    // The requests the staff decided on, not ones that replaced them.
+    const requests = new Map(
+      members.map((booking) => [booking.id, openWithdrawalRequestOf(booking)]),
+    );
+    for (const booking of members) {
+      booking.hooks = withoutWithdrawalRequest(booking.hooks);
+    }
+
+    // The mail names the dates whose request is rejected, not the others.
+    const notice = noticeOf(tenantId, group, members);
+    const ctx = ctxOf(
+      run,
+      narrowed(group, members),
+      members,
+      statesOf(members),
+    );
+
+    return runPipeline(ctx, [
+      ...saveHooksEach(members, transition, (booking) => ({
+        pull: requests.get(booking.id),
+        conflict: "withdrawal_request_not_found",
+      })),
+      notice("WITHDRAWAL_REQUEST_REJECTED", { reason: trimmed }),
+    ]);
+  }
+
+  /**
+   * „Geänderten Link versenden“ for a series: the aggregated payment link
+   * of a group whose members all await payment goes to the booker again,
+   * for the total the members have now - a withdrawn date left out - as
+   * the group's approval sends it.
+   * Then `paymentLinkSentAt` is stamped on every member. No state changes.
+   * A mail that fails is the error of the call, nothing stamped; a stamp
+   * that fails after the mail is logged, the call succeeds.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @returns {Promise<void>}
+   * @throws {NotFoundError} `group_booking_not_found`, `booking_not_found`
+   * @throws {ConflictError} `not_payment_due`, `no_payment_link`,
+   *   `payment_link_not_sent` (see `sendLinkAgain`)
+   */
+  async function sendPaymentLink(tenantId, groupBookingId) {
+    const loaded = await loadMembers(tenantId, groupBookingId);
+    // A withdrawn date is no longer paid for.
+    const bookings = countingMembersOf(loaded.bookings);
+    const group = narrowed(loaded.group, bookings);
+    await sendLinkAgain(payment, mail, {
+      tenantId,
+      bookings,
+      groupBookingId: group.id,
+      refs: { groupBookingId },
+    });
+    await stampLinkSentQuietly(() =>
+      store.stampPaymentLinkSent(tenantId, group.bookingIds, clock()),
+    );
+  }
+
+  return {
+    admit,
+    confirm,
+    pay,
+    cancel,
+    reinstate,
+    sendPaymentLink,
+    requestWithdrawal,
+    acceptWithdrawal,
+    rejectWithdrawal,
+  };
 }
 
 /** The group lifecycle over the production adapters. */
