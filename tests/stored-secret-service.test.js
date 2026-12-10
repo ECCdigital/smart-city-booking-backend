@@ -516,10 +516,25 @@ describe("StoredSecretService", function () {
   });
 
   describe("a tenant update that leaves a secret out", function () {
-    async function update(body) {
-      sandbox
-        .stub(TenantManager, "getTenant")
-        .callsFake(async () => storedTenant());
+    /** The stored tenant with pmPayment beside the other applications. */
+    function withPmPayment() {
+      const tenant = storedTenant();
+      tenant.applications.push(
+        ...ApplicationFactory.createAll([
+          {
+            type: "payment",
+            id: "pmPayment",
+            paymentMerchantId: "pm-1",
+            paymentProjectId: "p-1",
+            paymentSecret: "pm-secret",
+          },
+        ]),
+      );
+      return tenant;
+    }
+
+    async function update(body, stored = storedTenant) {
+      sandbox.stub(TenantManager, "getTenant").callsFake(async () => stored());
       sandbox.stub(MediaReferenceGuard, "assertTenantStorable").resolves();
       const storeTenant = sandbox
         .stub(TenantManager, "storeTenant")
@@ -551,6 +566,117 @@ describe("StoredSecretService", function () {
       assert.strictEqual(
         storeTenant.firstCall.args[0].noreplyPassword,
         "smtp-pass",
+      );
+    });
+
+    it("keeps the stored secret of an application while its account stays", async function () {
+      const { storeTenant } = await update(
+        {
+          applications: [
+            {
+              type: "payment",
+              id: "pmPayment",
+              paymentMerchantId: "pm-1",
+              paymentProjectId: "p-1",
+            },
+          ],
+        },
+        withPmPayment,
+      );
+
+      assert.strictEqual(
+        appOf(storeTenant.firstCall.args[0], "pmPayment").paymentSecret,
+        "pm-secret",
+      );
+    });
+
+    it("refuses a left out secret of an application for another account", async function () {
+      const { storeTenant, res } = await update(
+        {
+          applications: [
+            {
+              type: "payment",
+              id: "pmPayment",
+              paymentMerchantId: "pm-2",
+              paymentProjectId: "p-1",
+            },
+          ],
+        },
+        withPmPayment,
+      );
+
+      assert.ok(storeTenant.notCalled);
+      assert.strictEqual(res.status.firstCall.args[0], 400);
+      assert.strictEqual(res.send.firstCall.args[0].code, "secret_required");
+      assert.deepStrictEqual(res.send.firstCall.args[0].params.missing, [
+        {
+          type: "payment",
+          id: "pmPayment",
+          field: "paymentSecret",
+          reason: "payment_merchant_id_changed",
+        },
+      ]);
+    });
+
+    it("removes a secret of an application sent empty", async function () {
+      const { storeTenant } = await update(
+        {
+          applications: [
+            {
+              type: "payment",
+              id: "pmPayment",
+              paymentMerchantId: "pm-1",
+              paymentProjectId: "p-1",
+              paymentSecret: "",
+            },
+          ],
+        },
+        withPmPayment,
+      );
+
+      assert.strictEqual(
+        appOf(storeTenant.firstCall.args[0], "pmPayment").paymentSecret,
+        "",
+      );
+    });
+
+    it("stores a new secret of an application", async function () {
+      const { storeTenant } = await update(
+        {
+          applications: [
+            {
+              type: "payment",
+              id: "pmPayment",
+              paymentMerchantId: "pm-1",
+              paymentProjectId: "p-1",
+              paymentSecret: "pm-new",
+            },
+          ],
+        },
+        withPmPayment,
+      );
+
+      assert.strictEqual(
+        appOf(storeTenant.firstCall.args[0], "pmPayment").paymentSecret,
+        "pm-new",
+      );
+    });
+
+    it("keeps the stored secret of an access application", async function () {
+      const { storeTenant } = await update({
+        applications: [
+          {
+            type: "access",
+            id: "pareva",
+            serverUrl: "https://pareva.example",
+            user: "u",
+          },
+        ],
+      });
+
+      assert.strictEqual(
+        appOf(storeTenant.firstCall.args[0], "pareva").password,
+        "pareva-pass",
       );
     });
   });
