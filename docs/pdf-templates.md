@@ -24,6 +24,14 @@ Tenant PDF templates use Handlebars. Cancellation templates receive the existing
 
 Custom cancellation templates are not rewritten automatically; only a copy still equal to a previous default is brought up to the current one by a migration (`10-12-2026-cancellation-template-partial-refund`). Tenants using a custom `cancellationTemplate` must update wording that promises a full refund or complete invoice reversal before enabling partial refunds.
 
+## Invoice („Rechnung“)
+
+`invoiceTemplate` replaces the default `default-invoice-template.temp.html`. Beside the booking, item, total and address values it receives `daysUntilPaymentDue`, `purposeOfPayment`, `bank`, `iban`, `bic` and `location`, each possibly empty, and:
+
+- `hasBankDetails` — whether the invoice app names a bank, an IBAN or a BIC
+
+The default leaves out what is empty: the payment period, each line of the bank account, the box „Bankverbindung“ without any of them, and the location before the date. The migration `10-12-2026-update-unchanged-invoice-template` gives the current default to tenants whose stored copy still equals the default of v4.4.1 to v4.5.1; changed copies stay as they are.
+
 ## Withdrawal receipt („Widerrufbeleg“)
 
 `withdrawalTemplate` replaces the default `default-withdrawal-receipt.temp.html`; `withdrawalNumberPrefix` prefixes the number (`WB` where empty). A withdrawal costs nothing, so the template has no fee or tier values. It receives the booking, item, total and address values plus:

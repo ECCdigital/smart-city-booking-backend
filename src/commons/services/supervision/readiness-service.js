@@ -258,8 +258,12 @@ function isPaidPlatformEvent(event) {
   return hasPositivePrice(event.attendees?.priceCategories);
 }
 
-/** The credentials each online payment provider reads from its app. */
+/**
+ * The fields each payment app needs: the credentials of an online
+ * provider, the IBAN the invoice names as the account to pay to.
+ */
 const PAYMENT_APP_REQUIRED_FIELDS = Object.freeze({
+  invoice: ["iban"],
   giroCockpit: ["paymentMerchantId", "paymentProjectId", "paymentSecret"],
   pmPayment: ["paymentMerchantId", "paymentProjectId", "paymentSecret"],
   ePayBL: [
@@ -278,20 +282,34 @@ const isRestricted = (holder) =>
   (holder?.permittedUsers || []).length > 0 ||
   (holder?.permittedRoles || []).length > 0;
 
+const activePaymentApps = (tenant) =>
+  (tenant.applications || []).filter(
+    (app) => app?.type === "payment" && app.active === true,
+  );
+
+const isComplete = (app) =>
+  (PAYMENT_APP_REQUIRED_FIELDS[app.id] || []).every((field) =>
+    Boolean(app[field]),
+  );
+
 /**
  * The active and completely configured payment apps of a tenant. An app
  * the table does not know is taken at its `active` flag - nothing more can
  * be said about it here.
  */
 function completePaymentApps(tenant) {
-  return (tenant.applications || []).filter((app) => {
-    if (app?.type !== "payment" || app.active !== true) {
-      return false;
-    }
-    const required = PAYMENT_APP_REQUIRED_FIELDS[app.id] || [];
-    return required.every((field) => Boolean(app[field]));
-  });
+  return activePaymentApps(tenant).filter(isComplete);
 }
+
+/**
+ * Whether an active invoice lacks its bank account: its invoices would ask
+ * for a transfer without naming where to. Said even where an online app
+ * takes the payment of every offer, as long as bookers may pick the invoice.
+ */
+const invoiceLacksBankAccount = (tenant) =>
+  activePaymentApps(tenant).some(
+    (app) => app.id === INVOICE_APP_ID && !isComplete(app),
+  );
 
 /**
  * Whether the intended booker circle of an offer can pay: any complete
@@ -326,19 +344,29 @@ function paymentCriterion(tenant, relevant) {
     payable,
   );
 
-  if (offers.length === 0) {
+  const lacksBankAccount = invoiceLacksBankAccount(tenant);
+
+  if (offers.length === 0 && !lacksBankAccount) {
     return criterion(
       CRITERION_KEYS.PAYMENT,
       STATES.FULFILLED,
       "Für die kostenpflichtigen Angebote ist eine Zahlungsart eingerichtet.",
     );
   }
-  return criterion(
-    CRITERION_KEYS.PAYMENT,
-    STATES.MISSING,
-    "Für diese kostenpflichtigen Angebote ist keine vollständig eingerichtete Zahlungsart nutzbar (Rechnung zählt).",
-    { offers },
-  );
+  const hints = [];
+  if (offers.length > 0) {
+    hints.push(
+      "Für diese kostenpflichtigen Angebote ist keine vollständig eingerichtete Zahlungsart nutzbar (Rechnung zählt).",
+    );
+  }
+  if (lacksBankAccount) {
+    hints.push(
+      "Bei der Zahlart Rechnung fehlt die IBAN der Bankverbindung, die Rechnung nennt kein Konto für die Überweisung.",
+    );
+  }
+  return criterion(CRITERION_KEYS.PAYMENT, STATES.MISSING, hints.join(" "), {
+    offers,
+  });
 }
 
 /**

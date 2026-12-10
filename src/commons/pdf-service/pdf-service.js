@@ -551,6 +551,9 @@ class PdfService {
       bank: invoiceApp.bank,
       iban: invoiceApp.iban,
       bic: invoiceApp.bic,
+      hasBankDetails: Boolean(
+        invoiceApp.bank || invoiceApp.iban || invoiceApp.bic,
+      ),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
       location: tenant.location,
@@ -612,6 +615,9 @@ class PdfService {
       bank: invoiceApp.bank,
       iban: invoiceApp.iban,
       bic: invoiceApp.bic,
+      hasBankDetails: Boolean(
+        invoiceApp.bank || invoiceApp.iban || invoiceApp.bic,
+      ),
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
       mainContent,
       location: tenant.location,
