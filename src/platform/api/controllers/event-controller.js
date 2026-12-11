@@ -7,6 +7,7 @@ const EventService = require("../../../commons/services/event-service");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
 const LocationGuard = require("../../../commons/services/location/location-guard");
+const { originalLocation } = require("./original-location");
 const { BaseError, NotFoundError } = require("../../../errors/BaseError");
 const { answerMetaValues } = require("./meta-values-answer");
 const {
@@ -127,8 +128,12 @@ class EventController {
         throw new Error(`Maximum number of  public  events reached.`);
       }
 
-      // A new event has no stored location to compare with.
-      event.location = LocationGuard.storable(event.location, null);
+      // A new event has no stored location to compare with, a copy its
+      // original's (`duplicateOf`).
+      event.location = LocationGuard.storable(
+        event.location,
+        await originalLocation(request, EventManager.getEvent),
+      );
       await MediaReferenceGuard.assertEventStorable(
         event,
         tenant,

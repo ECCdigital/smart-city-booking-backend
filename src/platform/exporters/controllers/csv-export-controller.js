@@ -85,7 +85,10 @@ class CsvExportController {
           isCommitted: b.isCommitted ? "Ja" : "Nein",
           isPayed: b.isPayed ? "Ja" : "Nein",
           priceEur: Formatters.formatCurrency(b.priceEur),
-          paymentMethod: Formatters.translatePayMethod(b.paymentMethod),
+          paymentMethod: Formatters.translatePayMethod(
+            b.paymentMethod,
+            b.paymentProvider,
+          ),
           proofs: PROOF_STATE_LABELS[proofStates.get(b.id)?.state] ?? "",
         };
       });

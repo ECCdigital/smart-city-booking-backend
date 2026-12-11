@@ -263,7 +263,12 @@ describe("readiness check", function () {
       paymentProjectId: "p",
       paymentSecret: "s",
     };
-    const invoice = { type: "payment", id: "invoice", active: true };
+    const invoice = {
+      type: "payment",
+      id: "invoice",
+      active: true,
+      iban: "DE02120300000000202051",
+    };
 
     it("is not required when every relevant offer is free", function () {
       const result = evaluate({
@@ -313,6 +318,72 @@ describe("readiness check", function () {
         bookables: [paid()],
       });
       expect(criterion(result, "payment").state).to.equal("fulfilled");
+    });
+
+    it("names the missing bank account of an active invoice without an IBAN", function () {
+      const result = evaluate({
+        tenant: tenant({ applications: [{ ...invoice, iban: "" }] }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("missing");
+      expect(payment.hint).to.contain("IBAN");
+    });
+
+    it("counts an IBAN of only blanks as missing", function () {
+      const result = evaluate({
+        tenant: tenant({ applications: [{ ...invoice, iban: "   " }] }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("missing");
+      expect(payment.hint).to.contain("IBAN");
+    });
+
+    it("still lets an invoice without an IBAN take the payment, giving only the IBAN hint", function () {
+      const result = evaluate({
+        tenant: tenant({ applications: [{ ...invoice, iban: "" }] }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("missing");
+      expect(payment.offers).to.deep.equal([]);
+      expect(payment.hint).to.equal(
+        "Bei der Zahlart Rechnung fehlt die IBAN der Bankverbindung, die Rechnung nennt kein Konto für die Überweisung.",
+      );
+    });
+
+    it("names the missing bank account even where an online app takes the payment", function () {
+      const result = evaluate({
+        tenant: tenant({
+          applications: [giroCockpit, { ...invoice, iban: "" }],
+        }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("missing");
+      expect(payment.hint).to.contain("IBAN");
+      expect(payment.offers).to.deep.equal([]);
+    });
+
+    it("asks no bank account of an invoice that is not active", function () {
+      const result = evaluate({
+        tenant: tenant({
+          applications: [giroCockpit, { ...invoice, active: false, iban: "" }],
+        }),
+        bookables: [paid()],
+      });
+      const payment = criterion(result, "payment");
+      expect(payment.state).to.equal("fulfilled");
+      expect(payment.hint).to.not.contain("IBAN");
+    });
+
+    it("asks no bank account while no offer costs money", function () {
+      const result = evaluate({
+        tenant: tenant({ applications: [{ ...invoice, iban: "" }] }),
+        bookables: [bookable()],
+      });
+      expect(criterion(result, "payment").state).to.equal("not_required");
     });
 
     it("does not count an invoice limited to some users for an offer open to everyone", function () {

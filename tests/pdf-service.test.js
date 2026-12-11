@@ -84,6 +84,38 @@ describe("pdf-formatters", () => {
     assert.strictEqual(formatters.translatePayMethod("CASH"), "Bar");
     assert.strictEqual(formatters.translatePayMethod("NOPE"), "Unbekannt");
   });
+
+  it("names the invoice where the administration gave no payment method", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("", "invoice"),
+      "Rechnung",
+    );
+    assert.strictEqual(
+      formatters.translatePayMethod(undefined, "invoice"),
+      "Rechnung",
+    );
+  });
+
+  it("names the invoice whatever the case of its provider", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("", "Invoice"),
+      "Rechnung",
+    );
+  });
+
+  it("keeps the payment method the administration gave for an invoice", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("TRANSFER", "invoice"),
+      "Überweisung",
+    );
+  });
+
+  it("keeps Unbekannt without a payment method for an online provider", () => {
+    assert.strictEqual(
+      formatters.translatePayMethod("", "pmPayment"),
+      "Unbekannt",
+    );
+  });
 });
 
 describe("PdfService.validateTemplate", () => {
@@ -220,6 +252,82 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("bezahlt am"));
   });
 
+  describe("payment method of a booking paid by invoice", () => {
+    const PAYMENT_METHOD_ROW = /Zahlungsmethode:\s*([^<]*?)\s*<br/;
+
+    const singleReceiptMethod = async (fields) => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        receiptTemplate: "",
+      });
+      sinon.stub(BookingManager, "getBooking").resolves(makeBooking(fields));
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateSingleReceipt(
+        "tenant-1",
+        "booking-1",
+        "BLG-1-1",
+      );
+      return result.buffer.toString().match(PAYMENT_METHOD_ROW)?.[1];
+    };
+
+    it("names Rechnung on the receipt without a payment method", async () => {
+      assert.strictEqual(
+        await singleReceiptMethod({
+          paymentMethod: "",
+          paymentProvider: "invoice",
+        }),
+        "Rechnung",
+      );
+    });
+
+    it("names the payment method the administration gave", async () => {
+      assert.strictEqual(
+        await singleReceiptMethod({
+          paymentMethod: "TRANSFER",
+          paymentProvider: "invoice",
+        }),
+        "Überweisung",
+      );
+    });
+
+    it("keeps Unbekannt for an online provider without a payment method", async () => {
+      assert.strictEqual(
+        await singleReceiptMethod({
+          paymentMethod: "",
+          paymentProvider: "pmPayment",
+        }),
+        "Unbekannt",
+      );
+    });
+
+    it("names Rechnung on the aggregated receipt of a series without a payment method", async () => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        receiptTemplate: "",
+      });
+      const fields = { paymentMethod: "", paymentProvider: "invoice" };
+      sinon
+        .stub(BookingManager, "getBookings")
+        .resolves([
+          makeBooking(fields),
+          makeBooking({ ...fields, id: "booking-2" }),
+        ]);
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateAggregatedReceipt(
+        "tenant-1",
+        ["booking-1", "booking-2"],
+        "BLG-1-1",
+        { groupBookingId: "group-1" },
+      );
+      const html = result.buffer.toString();
+
+      assert.ok(html.includes("Rechnung"));
+      assert.ok(!html.includes("Unbekannt"));
+    });
+  });
+
   it("renders an aggregated invoice without _bookableUsed (regression)", async () => {
     sinon.stub(TenantManager, "getTenant").resolves({
       id: "tenant-1",
@@ -250,6 +358,120 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("booking-2"));
     assert.ok(html.includes("Sitzungsraum"));
     assert.ok(html.includes("238,00"));
+  });
+
+  describe("the default invoice of a tenant without payment details", () => {
+    const COMPLETE_APP = {
+      daysUntilPaymentDue: 14,
+      bank: "Musterbank",
+      iban: "DE02120300000000202051",
+      bic: "BYLADEM1001",
+    };
+
+    async function renderInvoice({ tenant = {}, app = {} } = {}) {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        invoiceTemplate: "",
+        paymentPurposeSuffix: "Musterstadt",
+        location: "Kiel",
+        ...tenant,
+      });
+      sinon
+        .stub(TenantManager, "getTenantApp")
+        .resolves({ ...COMPLETE_APP, ...app });
+      sinon.stub(BookingManager, "getBooking").resolves(makeBooking());
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateSingleInvoice(
+        "tenant-1",
+        "booking-1",
+        "RE-1-1",
+      );
+      return result.buffer.toString();
+    }
+
+    it("leaves out the payment period without one", async () => {
+      const html = await renderInvoice({ app: { daysUntilPaymentDue: null } });
+
+      assert.ok(!html.includes("innerhalb von"));
+      assert.ok(html.includes("Verwendungszweck"));
+      assert.ok(html.includes("RE-1-1 Musterstadt"));
+    });
+
+    it("looks as before with payment period, bank account and location", async () => {
+      const html = await renderInvoice();
+
+      assert.ok(
+        html.includes(
+          "Bitte überweisen Sie den Betrag innerhalb von 14 Tagen mit dem Verwendungszweck <strong>RE-1-1 Musterstadt</strong> auf folgendes Konto:",
+        ),
+      );
+      assert.ok(html.includes("Bankverbindung"));
+      assert.ok(
+        html.includes(
+          "Musterbank<br>IBAN: DE02120300000000202051<br>BIC: BYLADEM1001",
+        ),
+      );
+      assert.ok(html.includes(`Kiel, ${formatters.formatDate(new Date())}`));
+    });
+
+    it("names neither IBAN nor BIC without them, and leaves out the box without any bank detail", async () => {
+      const html = await renderInvoice({
+        app: { bank: "", iban: "", bic: "" },
+      });
+
+      assert.ok(!html.includes("IBAN:"));
+      assert.ok(!html.includes("BIC:"));
+      assert.ok(!html.includes("Bankverbindung"));
+      assert.ok(!html.includes("auf folgendes Konto:"));
+    });
+
+    it("names the IBAN alone without a BIC", async () => {
+      const html = await renderInvoice({ app: { bank: "", bic: "" } });
+
+      assert.ok(html.includes("Bankverbindung"));
+      assert.ok(html.includes("IBAN: DE02120300000000202051"));
+      assert.ok(!html.includes("BIC:"));
+    });
+
+    it("dates the invoice without a comma when the tenant has no location", async () => {
+      const html = await renderInvoice({ tenant: { location: "" } });
+      const today = formatters.formatDate(new Date());
+
+      assert.ok(html.includes(`Rechnungsnummer: RE-1-1<br>${today}</div>`));
+      assert.ok(!html.includes(`, ${today}`));
+    });
+
+    it("leaves out payment period and bank account on an aggregated invoice as well", async () => {
+      sinon.stub(TenantManager, "getTenant").resolves({
+        id: "tenant-1",
+        invoiceTemplate: "",
+        paymentPurposeSuffix: "Musterstadt",
+        location: "",
+      });
+      sinon.stub(TenantManager, "getTenantApp").resolves({
+        daysUntilPaymentDue: null,
+        bank: "",
+        iban: "",
+        bic: "",
+      });
+      sinon
+        .stub(BookingManager, "getBookings")
+        .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+      sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+      const result = await PdfService.generateAggregatedInvoice(
+        "tenant-1",
+        ["booking-1", "booking-2"],
+        "RE-1-1",
+        { groupBookingId: "group-1" },
+      );
+
+      const html = result.buffer.toString();
+      assert.ok(!html.includes("innerhalb von"));
+      assert.ok(!html.includes("Bankverbindung"));
+      assert.ok(!html.includes(`, ${formatters.formatDate(new Date())}`));
+    });
   });
 
   it("fills bookingDate of an aggregated invoice with the first booking's date", async () => {
@@ -421,6 +643,116 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("cancellation-settlement"));
     assert.match(html, /Einbehalt nach Erstattungsstufe \(50 %\)/);
     assert.match(html, /Verbleibende Erstattung[\s\S]*?-59,50/);
+  });
+
+  /** The text of the refund note above the settlement table, without tags. */
+  function refundNote(html) {
+    const match = html.match(/<div class="refund-note">([\s\S]*?)<\/div>/);
+    return match
+      ? match[1]
+          .replace(/<[^>]+>/g, "")
+          .replace(/\s+/g, " ")
+          .trim()
+      : null;
+  }
+
+  /** A paid booking of 119 € cancelled with the given percentage refunded. */
+  function paidCalculation(percentage, bookingId) {
+    const refundAmountEur = Math.round(119 * percentage) / 100;
+    return {
+      bookingId,
+      cancelledAt: Date.parse("2026-07-20T12:00:00+02:00"),
+      hoursBeforeStart: 290,
+      originalAmountEur: 119,
+      suggestedRefundPercentage: percentage,
+      appliedRefundPercentage: percentage,
+      refundAmountEur,
+      cancellationFeeEur: Math.round((119 - refundAmountEur) * 100) / 100,
+      appliedTierHours: 0,
+      origin: "user",
+      adminOverride: false,
+    };
+  }
+
+  it("names the amount paid and the share refunded of a paid booking refunded in part", async () => {
+    const html = await renderSingleCancellation(paidCalculation(50));
+
+    assert.strictEqual(
+      refundNote(html),
+      "Von dem gezahlten Betrag in Höhe von 119,00 € werden Ihnen 59,50 € erstattet. Der einbehaltene Betrag beläuft sich auf 59,50 €.",
+    );
+    assert.ok(!html.includes("Der bereits gezahlte Betrag"));
+  });
+
+  it("keeps the sentence of a full refund of a paid booking", async () => {
+    const html = await renderSingleCancellation(paidCalculation(100));
+
+    assert.strictEqual(
+      refundNote(html),
+      "Der bereits gezahlte Betrag in Höhe von 119,00 € wird Ihnen erstattet.",
+    );
+  });
+
+  it("promises no refund of a paid booking refunded with 0 %", async () => {
+    const html = await renderSingleCancellation(paidCalculation(0));
+
+    assert.strictEqual(
+      refundNote(html),
+      "Eine Erstattung erfolgt nicht. Der einbehaltene Betrag beläuft sich auf 119,00 €.",
+    );
+    assert.ok(!/wird Ihnen erstattet|werden Ihnen .* erstattet/.test(html));
+  });
+
+  it("names the sums of a series paid in full and refunded in part", async () => {
+    sinon.stub(TenantManager, "getTenant").resolves({
+      id: "tenant-1",
+      cancellationTemplate: "",
+      location: "Musterstadt",
+    });
+    sinon
+      .stub(BookingManager, "getBookings")
+      .resolves([makeBooking(), makeBooking({ id: "booking-2" })]);
+    sinon.stub(BookableManager, "getBookables").resolves(BOOKABLES);
+
+    const result = await PdfService.generateAggregatedCancellationReceipt(
+      "tenant-1",
+      ["booking-1", "booking-2"],
+      "2026-0017-1",
+      "RE-1-1",
+      {
+        alreadyPaid: true,
+        groupBookingId: "group-1",
+        refundCalculations: [
+          paidCalculation(50, "booking-1"),
+          paidCalculation(50, "booking-2"),
+        ],
+      },
+    );
+
+    assert.strictEqual(
+      refundNote(result.buffer.toString()),
+      "Von dem gezahlten Betrag in Höhe von 238,00 € werden Ihnen 119,00 € erstattet. Der einbehaltene Betrag beläuft sich auf 119,00 €.",
+    );
+  });
+
+  it("gives the visual editor the refund note the default cancellation template renders", () => {
+    // The Admin UI rebuilds a template it opens visually from the block list
+    // in its first line, so a sentence missing there is lost on saving.
+    const template = loadDefaultTemplate(
+      "default-cancellation-receipt.temp.html",
+    );
+    const [marker, ...body] = template.split("\n");
+    const blocks = JSON.parse(
+      Buffer.from(
+        marker.match(/^<!--MAILBLOCKS:v=1;b64=([A-Za-z0-9+/=]+)-->$/)[1],
+        "base64",
+      ).toString(),
+    );
+    const refundBlock = blocks[0].columns[0].blocks.find((block) =>
+      block.html?.includes('class="refund-note"'),
+    );
+
+    assert.ok(body.includes(refundBlock.html));
   });
 
   /** Renders the default single cancellation receipt; without a calculation the fallback one. */

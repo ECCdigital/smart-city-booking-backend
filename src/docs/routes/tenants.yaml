@@ -104,8 +104,9 @@
       an application's secret its server and account (`secrets` of its
       class). Otherwise the save is refused, `400 secret_required`, with
       `params.missing` naming `{ type?, id?, field, reason }` per secret;
-      the secret has to be typed again. A mail secret the body leaves out
-      counts as the marker.
+      the secret has to be typed again. A secret the body leaves out counts
+      as the marker: a mail secret, and one of an application in
+      `applications`.
     security:
       - bearerAuth: []
     requestBody:
@@ -327,9 +328,10 @@
       publication wish `isPublic`), `schedule` (every such offer has a valid
       period, or - for a bookable - entries behind each enabled time
       restriction), `payment` (every such paid platform offer has an active and
-      completely configured payment app; the invoice counts; free and
-      externally booked events need none; a dynamic external price counts as
-      paid), `mail` (mail switched on for the instance and the transport the
+      completely configured payment app; the invoice counts with an IBAN; free
+      and externally booked events need none; a dynamic external price counts
+      as paid; while such an offer exists, an active invoice without an IBAN
+      is `missing` even where an online app takes the payment), `mail` (mail switched on for the instance and the transport the
       tenant's mails take complete; `transport` names it, never a credential).
     security:
       - bearerAuth: []

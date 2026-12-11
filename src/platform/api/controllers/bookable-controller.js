@@ -25,6 +25,7 @@ const {
 const BookableService = require("../../../commons/services/bookable-service");
 const MediaReferenceGuard = require("../../../commons/services/media/media-reference-guard");
 const LocationGuard = require("../../../commons/services/location/location-guard");
+const { originalLocation } = require("./original-location");
 const {
   withLockerDetails,
 } = require("../../../commons/services/access/bookable-locker-details");
@@ -300,7 +301,14 @@ class BookableController {
         throw new Error(`Maximum number of public bookables reached.`);
       }
 
-      bookable.location = LocationGuard.storable(bookable.location, null);
+      // A copy is compared with its original's location (`duplicateOf`).
+      // `getBookable` reads `this`, so it is not handed over bare.
+      bookable.location = LocationGuard.storable(
+        bookable.location,
+        await originalLocation(request, (id, tenantId, scope) =>
+          BookableManager.getBookable(id, tenantId, scope),
+        ),
+      );
       await BookableController._validateAccessPointIds(bookable, tenant);
       BookableController._dropAccessPointAmounts(bookable);
       BookableController._validateAccessBuffers(bookable);

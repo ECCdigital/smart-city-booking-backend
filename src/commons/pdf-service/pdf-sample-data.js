@@ -208,6 +208,7 @@ function buildInvoiceSampleData(
     bank: "Musterbank",
     iban: "DE02 1203 0000 0000 2020 51",
     bic: "BYLADEM1001",
+    hasBankDetails: true,
     invoiceAddress: SAMPLE_ADDRESS,
     mainContent: renderedTable,
     location: "Musterstadt",

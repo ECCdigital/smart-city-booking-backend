@@ -12,6 +12,9 @@
       switch that is no boolean is refused (`invalid_type_boolean`). With
       `withTickets=true` a ticket (a bookable of type `ticket`, bookable and
       listed in both channels) is created for the event too.
+      `location` (glossary „Standort“) is checked: a new one with an
+      address, a display text or an addition needs a point. A copy that names its original with `duplicateOf` keeps
+      the original's stored location, also an old one without a point.
       Needs `manageBookables.create` (`event.create`), and the right to
       read the media the event references (`media.read`).
       ECCdigital/tickets#1313.
@@ -27,6 +30,7 @@
           type: string
           enum: ["true", "false"]
           default: "false"
+      - $ref: "#/components/parameters/DuplicateOfParam"
     requestBody:
       required: true
       content:
@@ -81,7 +85,10 @@
       "400":
         description: >-
           A medium the event references is unknown, or an intern medium on a
-          public event (`media_reference_unknown`); an invalid location
+          public event (`media_reference_unknown`); an invalid location, e.g.
+          one with an address and without a point that is not the stored
+          location of the original named in `duplicateOf`
+          (`location.coordinates`, `required`)
       "401":
         description: Not authenticated
       "403":

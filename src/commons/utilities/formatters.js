@@ -8,6 +8,9 @@ const MAIL_BOOKING_PERIOD_FORMATS = [
 
 const TIME_ZONE = "Europe/Berlin";
 
+/** The id of the invoice payment app, and the `paymentProvider` it sets. */
+const INVOICE_APP_ID = "invoice";
+
 const dateTimeFormatter = new Intl.DateTimeFormat("de-DE", {
   day: "2-digit",
   month: "2-digit",
@@ -111,7 +114,21 @@ class Formatters {
     }
   }
 
-  static translatePayMethod(value) {
+  /**
+   * The payment method of a booking paid by invoice (`paymentProvider`
+   * `invoice`) that the administration marked as paid without naming one:
+   * „Rechnung“. `null` where a method is given or the provider is another.
+   * The provider counts in any case, as checkout keeps „Invoice“ as given.
+   */
+  static invoicePayMethod(value, paymentProvider) {
+    return !value && paymentProvider?.toLowerCase() === INVOICE_APP_ID
+      ? "Rechnung"
+      : null;
+  }
+
+  static translatePayMethod(value, paymentProvider) {
+    const invoice = Formatters.invoicePayMethod(value, paymentProvider);
+    if (invoice) return invoice;
     switch (value) {
       case "CASH":
         return "Bar";

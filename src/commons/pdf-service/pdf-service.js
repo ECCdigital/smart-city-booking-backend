@@ -248,6 +248,10 @@ const MAX_TEMPLATE_SIZE_BYTES = 200 * 1024;
 
 const DEFAULT_TEMPLATE_CACHE = new Map();
 
+/** Whether the invoice app names a bank, an IBAN or a BIC: the invoice then shows its box „Bankverbindung“. */
+const hasBankDetails = (invoiceApp) =>
+  Boolean(invoiceApp.bank || invoiceApp.iban || invoiceApp.bic);
+
 class PdfService {
   /**
    * Renders a full HTML document to a PDF buffer.
@@ -378,8 +382,8 @@ class PdfService {
     return formatters.formatAmount(value);
   }
 
-  static translatePayMethod(value) {
-    return formatters.translatePayMethod(value);
+  static translatePayMethod(value, paymentProvider) {
+    return formatters.translatePayMethod(value, paymentProvider);
   }
 
   static async generateSingleReceipt(tenantId, bookingId, receiptNumber) {
@@ -551,6 +555,7 @@ class PdfService {
       bank: invoiceApp.bank,
       iban: invoiceApp.iban,
       bic: invoiceApp.bic,
+      hasBankDetails: hasBankDetails(invoiceApp),
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
       location: tenant.location,
@@ -612,6 +617,7 @@ class PdfService {
       bank: invoiceApp.bank,
       iban: invoiceApp.iban,
       bic: invoiceApp.bic,
+      hasBankDetails: hasBankDetails(invoiceApp),
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
       mainContent,
       location: tenant.location,
@@ -1517,7 +1523,10 @@ class PdfService {
       id: booking.id,
       period,
       paymentDate,
-      paymentMethod: formatters.translatePayMethod(booking.paymentMethod),
+      paymentMethod: formatters.translatePayMethod(
+        booking.paymentMethod,
+        booking.paymentProvider,
+      ),
       hasPayment: options.includePayment === true && booking.timePaid > 0,
       summaryItems: PdfService._buildSummaryItems(booking, allBookables),
     };
@@ -1892,9 +1901,10 @@ class PdfService {
   }
 
   /**
-   * Builds receipt PDF filenames from the receipt number. Without a tenant
-   * prefix the number starts with a dash (`-2026-0001-1`, the format receipts
-   * have always carried); the file name leaves it out.
+   * Builds receipt PDF filenames from the receipt number. The number already
+   * includes an optional tenant prefix when configured. Earlier receipts start
+   * with a dash where there is none (`-2026-0001-1`); the file name leaves it
+   * out.
    */
   static _buildReceiptFilename(documentType, receiptNumber) {
     const label =
@@ -1970,7 +1980,10 @@ class PdfService {
         id: booking.id,
         period,
         paymentDate,
-        paymentMethod: formatters.translatePayMethod(booking.paymentMethod),
+        paymentMethod: formatters.translatePayMethod(
+          booking.paymentMethod,
+          booking.paymentProvider,
+        ),
         nettoEur: tableTotals.nettoEur,
         netto: tableTotals.netto,
         vat: tableTotals.vat,
