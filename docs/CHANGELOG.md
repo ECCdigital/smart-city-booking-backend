@@ -7,6 +7,10 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+## [4.6.0] — rc.0, 2026-12-11
+
+Upgrading from 4.5: read the [upgrade notes](migrations/v4.6-upgrade.md) first. Roll out backend, Admin UI 4.6.0 and Storefront 1.5.0 together, the backend first.
+
 ### Added
 
 - Tax details of the tenant ([ECCdigital/tickets#1600](https://github.com/ECCdigital/tickets/issues/1600)): the invoice application keeps `tenantVatId` („USt-ID“) and `tenantTaxNumber` („Steuernummer“), in plain text and trimmed at their edges, the VAT ID in capitals, empty when not set. Saving a tenant refuses a VAT ID other than two letters of country code, then digits and letters (e.g. DE123456789), with 400. The templates of invoice and aggregated invoice, cancellation and withdrawal receipt (single and aggregated) get both as `{{tenantVatId}}` and `{{tenantTaxNumber}}`, the preview sample values; the default templates are unchanged. The users' `vatId` stays as it is
