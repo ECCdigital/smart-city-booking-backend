@@ -1,0 +1,1163 @@
+<!doctype html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>PROTOTYP · Prüfliste der Release-Prüfung 4.6.0 (#1651)</title>
+<!--
+  PROTOTYPE, throwaway. Answers ECCdigital/tickets#1651: which flows does the
+  release check of Biletado 4.6.0 cover at the release candidate rc.0 on ibus
+  (Fr 11.12. to Mo 14.12.), how deep, who checks them (agent in the browser on
+  ibus or locally at dumps, or a human), which of them form the smoke test of
+  the final version (Di 15.12.), and how the list is cut into check tickets.
+  Built from the prototype of 4.5 (branch prototype/1328-release-check-4.5):
+  same model, but one stage only (no pre-check on a SHA), closed tickets of the
+  map marked as done, a short re-check per new release candidate. One file, no
+  build, state lives in the URL hash.
+-->
+<style>
+  :root {
+    --accent: #3b5bdb; --accent-soft: #edf2ff; --ink: #1f2328; --muted: #656d76;
+    --line: #e3e5e8; --bg: #f7f7f8; --card: #fff;
+    --red: #c92a2a; --red-soft: #fff5f5; --amber: #b35c00; --amber-soft: #fff8e1; --grey: #adb5bd;
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif; color: var(--ink); background: var(--bg); }
+  code { font: 12.5px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; background: #f1f3f5; padding: 0 3px; border-radius: 3px; }
+  button { font: inherit; cursor: pointer; }
+  .wrap { max-width: 1180px; margin: 0 auto; padding: 0 24px; }
+  .proto { background: #212529; color: #f8f9fa; font-size: 12px; padding: 6px 0; }
+  .proto b { color: #ffd43b; }
+  header h1 { font-size: 24px; margin: 28px 0 6px; letter-spacing: -0.01em; }
+  .lead { font-size: 15px; color: #343a40; max-width: 860px; margin: 0 0 10px; }
+  details.frame { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 16px; margin: 12px 0 20px; }
+  details.frame summary { cursor: pointer; font-weight: 600; }
+  details.frame ul { margin: 8px 0; padding-left: 20px; }
+  details.frame li { margin: 3px 0; }
+
+  /* State panel */
+  .summary { position: sticky; top: 0; z-index: 5; background: #f7f7f8; border-bottom: 1px solid var(--line); }
+  .summary .wrap { padding-top: 10px; padding-bottom: 10px; }
+  .stats { display: flex; flex-wrap: wrap; gap: 8px; align-items: stretch; }
+  .stat { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; min-width: 112px; }
+  .stat .k { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+  .stat .v { font-size: 17px; font-weight: 600; }
+  .stat .d { font-size: 12px; font-weight: 600; margin-left: 4px; }
+  .stat .d.up { color: var(--red); } .stat .d.down { color: #2b8a3e; }
+  .stat.bad { border-color: var(--red); background: var(--red-soft); }
+  .stat.warn { border-color: #f0b46a; background: var(--amber-soft); }
+  .stat.flash { box-shadow: 0 0 0 2px var(--accent); }
+  .stat-actions { margin-left: auto; display: flex; gap: 6px; align-items: center; }
+  .last { font-size: 13px; color: var(--muted); margin-top: 6px; min-height: 24px; display: flex; gap: 12px; align-items: center; }
+  .last b { color: var(--ink); }
+
+  .btn { border: 1px solid var(--line); background: var(--card); border-radius: 6px; padding: 5px 10px; color: var(--ink); }
+  .btn:hover { border-color: var(--accent); }
+  .btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; }
+  .btn.small { padding: 2px 8px; font-size: 12px; }
+  .btn[disabled] { opacity: 0.45; cursor: default; }
+
+  /* Walkthroughs */
+  .panel { background: var(--card); border: 1px solid var(--line); border-radius: 10px; margin: 20px 0; }
+  .panel > h2 { font-size: 15px; margin: 0; padding: 12px 16px; border-bottom: 1px solid var(--line); }
+  .wt-tabs { display: flex; gap: 4px; padding: 10px 16px 0; flex-wrap: wrap; }
+  .wt-tab { border: 1px solid var(--line); border-bottom: none; background: #f8f9fa; border-radius: 6px 6px 0 0; padding: 6px 12px; }
+  .wt-tab[aria-selected="true"] { background: var(--card); color: var(--accent); font-weight: 600; box-shadow: inset 0 2px 0 var(--accent); }
+  .wt-body { border-top: 1px solid var(--line); padding: 14px 16px 16px; }
+  .wt-body p { margin: 0 0 8px; max-width: 860px; }
+  .wt-watch { color: var(--muted); }
+  .steps { display: flex; flex-direction: column; gap: 6px; margin-top: 10px; max-width: 640px; }
+  .step { text-align: left; border: 1px solid var(--line); background: #fff; border-radius: 6px; padding: 7px 12px; }
+  .step .n { display: inline-block; width: 20px; color: var(--muted); }
+  .step.next { border-color: var(--accent); background: var(--accent-soft); font-weight: 600; }
+  .step.done { color: var(--muted); }
+  .step.done .n::before { content: "✓"; color: #2b8a3e; }
+  .step.done .n span { display: none; }
+
+  /* Main tabs */
+  .tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--line); margin-top: 8px; flex-wrap: wrap; }
+  .tab { border: none; background: none; padding: 9px 14px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+  .tab[aria-selected="true"] { color: var(--ink); border-bottom-color: var(--accent); font-weight: 600; }
+  .tab .cnt { font-size: 11px; background: #e9ecef; border-radius: 10px; padding: 0 6px; margin-left: 4px; }
+  .tab .cnt.bad { background: var(--red); color: #fff; }
+  #view { padding: 16px 0 80px; }
+
+  .filters { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; margin-bottom: 14px; font-size: 13px; }
+  .filters label { display: inline-flex; gap: 5px; align-items: center; }
+  .filters input[type=search] { border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; min-width: 200px; }
+  .legend { font-size: 12.5px; color: var(--muted); margin: 0 0 14px; }
+
+  .area { margin-bottom: 22px; }
+  .area-head { display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap; padding: 0 2px 6px; }
+  .area-head h3 { margin: 0; font-size: 16px; }
+  .area-head .meta { color: var(--muted); font-size: 12.5px; }
+  .area-head .added { font-size: 11.5px; color: var(--amber); background: var(--amber-soft); border-radius: 4px; padding: 0 6px; }
+  .area-head .acts { margin-left: auto; display: flex; gap: 4px; }
+
+  .row { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; margin-bottom: 6px; }
+  .row.out .title { color: var(--muted); }
+  .row.conflict { border-color: var(--red); }
+  .row.just { box-shadow: 0 0 0 2px var(--accent); }
+  .row-top { display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
+  .row-name { flex: 1 1 340px; min-width: 260px; display: flex; gap: 6px; align-items: baseline; flex-wrap: wrap; }
+  .risk { width: 9px; height: 9px; border-radius: 50%; display: inline-block; flex: none; transform: translateY(-1px); }
+  .risk.hoch { background: var(--red); } .risk.mittel { background: #f59f00; } .risk.niedrig { background: var(--grey); }
+  .title { border: none; background: none; padding: 0; font-weight: 600; text-align: left; color: var(--ink); }
+  .title:hover { color: var(--accent); }
+  .tag { font-size: 11px; border-radius: 4px; padding: 0 6px; background: #f1f3f5; color: #495057; white-space: nowrap; }
+  .tag.w1 { background: #e7f5ff; color: #1864ab; }
+  .tag.w2 { background: #f3f0ff; color: #5f3dc4; }
+  .tag.smoke { background: #ebfbee; color: #2b8a3e; }
+  .tag.need { background: #fff; border: 1px solid var(--line); }
+  .tag.changed { background: var(--accent-soft); color: var(--accent); }
+  .tag.q { background: var(--amber-soft); color: var(--amber); }
+  .controls { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+  .seg { display: inline-flex; border: 1px solid var(--line); border-radius: 6px; overflow: hidden; }
+  .seg button { border: none; background: #fff; padding: 3px 8px; font-size: 12.5px; color: #495057; border-right: 1px solid var(--line); }
+  .seg button:last-child { border-right: none; }
+  .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; }
+  .seg button.prop:not([aria-pressed="true"]) { box-shadow: inset 0 -2px 0 #bac8ff; }
+  select { font: inherit; font-size: 12.5px; border: 1px solid var(--line); border-radius: 6px; padding: 3px 4px; background: #fff; }
+  .chk { font-size: 12.5px; display: inline-flex; gap: 4px; align-items: center; white-space: nowrap; }
+  .alerts { margin-top: 6px; display: flex; flex-direction: column; gap: 3px; }
+  .alert { font-size: 12.5px; border-radius: 5px; padding: 3px 8px; }
+  .alert.c { background: var(--red-soft); color: var(--red); }
+  .alert.w { background: var(--amber-soft); color: var(--amber); }
+  .details { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); display: grid; grid-template-columns: 130px 1fr; gap: 4px 12px; font-size: 13px; }
+  .details .k { color: var(--muted); }
+  .details input[type=text] { width: 100%; border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; font: inherit; }
+
+  .groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 12px; }
+  .group { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; }
+  .group h4 { margin: 0 0 2px; font-size: 14.5px; }
+  .group .meta { color: var(--muted); font-size: 12.5px; margin-bottom: 6px; }
+  .group ul { margin: 0; padding-left: 18px; font-size: 13px; }
+  .group li { margin: 2px 0; }
+  .group li .m { color: var(--muted); }
+  .note { color: var(--muted); max-width: 860px; margin: 0 0 14px; }
+  .area-picks { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-bottom: 14px; font-size: 13px; }
+  .issue-list { list-style: none; padding: 0; margin: 0 0 20px; }
+  .issue-list li { background: var(--card); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; margin-bottom: 5px; font-size: 13px; }
+  .issue-list li.c { border-left: 3px solid var(--red); }
+  .issue-list li.w { border-left: 3px solid #f59f00; }
+  .issue-list li.q { border-left: 3px solid var(--accent); }
+  .link { display: inline; border: none; background: none; padding: 0; color: var(--accent); font-weight: 600; text-align: left; }
+  textarea.md { width: 100%; min-height: 460px; font: 12.5px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-radius: 8px; padding: 12px; }
+  .tag.w3 { background: #fff4e6; color: #d9480f; }
+  .tag.pend { background: #fff5f5; color: #c92a2a; border: 1px dashed #ffa8a8; }
+  .tag.st-vor { background: #e6fcf5; color: #087f5b; }
+  .tag.st-nach { background: #f8f0fc; color: #862e9c; }
+  .tl { display: flex; gap: 6px; flex-wrap: wrap; margin: 8px 0 0; font-size: 12.5px; }
+  .tl span { border: 1px solid var(--line); border-radius: 6px; padding: 2px 8px; background: #fff; }
+  .tl span.now { border-color: var(--accent); color: var(--accent); font-weight: 600; }
+  .tag.done { background: #ebfbee; color: #2b8a3e; border: 1px solid #b2f2bb; text-decoration: none; }
+  .row.isdone { background: #fbfcfb; }
+  .row.isdone .title { color: #495057; }
+</style>
+</head>
+<body>
+
+<div class="proto"><div class="wrap"><b>PROTOTYP zum Wegwerfen</b> · Klärung <a style="color:#a5d8ff" href="https://github.com/ECCdigital/tickets/issues/1651">ECCdigital/tickets#1651</a> zur Karte <a style="color:#a5d8ff" href="https://github.com/ECCdigital/tickets/issues/1635">Release-Prüfung und Deploy Biletado 4.6.0</a> · Jede Änderung steht in der Adresse dieser Seite: Link kopieren reicht zum Teilen.</div></div>
+
+<header class="wrap">
+  <h1>Prüfliste der Release-Prüfung 4.6.0 – Stand 11.12., entschieden</h1>
+  <p class="lead"><b>Frage aus #1651:</b> Welche Abläufe prüft die Release-Prüfung von Biletado 4.6.0 am Release-Kandidaten rc.0 auf ibus, wie tief, wer prüft sie (der Agent im Browser auf ibus oder lokal an Dumps, oder ein Mensch), welche davon bilden den <b>Smoke-Test</b> der finalen Version, und wie wird die Liste in Prüf-Klärungen geschnitten? Unten steht ein Vorschlag für jeden Ablauf, Basis sind die Changelogs von rc.0 und die Upgrade-Hinweise v4.6. Stell um, was nicht passt. Die Leiste oben zeigt nach jedem Klick Aufwand, Konflikte und offene Fragen.</p>
+  <div class="tl"><span class="now">Fr 11.12. rc.0 auf ibus, Prüfliste</span><span>Fr–Mo 14.12. Prüfung an rc.0</span><span>bis Di 15.12. 12 Uhr Fixe, je neuer Release-Kandidat</span><span>Di nachm. finale Version, Smoke-Test</span><span>Mi 16.12. Go/No-Go, ab 17 Uhr Welle 1</span><span>Fr 18.12. Welle 2</span></div>
+  <details class="frame">
+    <summary>Rahmen aus der Karte #1635 (aufklappen)</summary>
+    <ul>
+      <li><b>Einstufig.</b> Keine Vorprüfung auf einem SHA: Die Release-Prüfung läuft direkt an rc.0 auf ibus (Backend <code>v4.6.0-rc.0</code>, Admin UI <code>v4.6.0-rc.1</code>, Storefront <code>v1.5.0-rc.0</code>, seit 11.12. gegen 12:50 Uhr). Die Linien sind eingefroren, nach den Tags ist nichts gemergt. Jeder Fix eines Release-Blockers ergibt einen neuen Release-Kandidaten samt kurzer Nachprüfung. Die finale Version hält am Di 15.12. einen Smoke-Test auf ibus (etwa 10 Kernabläufe, 1 bis 2 Stunden).</li>
+      <li><b>Ausgangsstand</b> an allen zehn Instanzen: Backend <code>v4.5.1</code>, Admin UI <code>v4.5.0</code>, Storefront <code>v1.4.0</code>. Gegen sie ist das Backend 256 Commits voraus, die Admin UI 230, die Storefront 190.</li>
+      <li><b>Schwerpunkte von 4.6.0</b>: Nachweise von Buchenden (Kunden-Uploads, nach dem Upgrade an jeder Instanz <b>aus</b>), Log-Standard mit Personen als Hash (<code>LOG_HASH_SECRET</code>), SSO bindet nur noch über eine bestätigte Mail, Webseiten und Katalog getrennt, Sortierpriorität, Widerrufsformular, Buchungen löschen mit <code>deleteOwn</code> und Bestätigung, Preis pro angefangene Stunde, Steuerangaben, neue Seite „Veranstaltung bearbeiten“ samt Veranstaltungsmanagement, viele Fixe an Belegen. Fünf Migrationen.</li>
+      <li><b>ibus</b>: frei schreiben. <b>Verboten</b>: Zahlungen im Live-Modus, echte Schlösser außer den Testschlössern, direktes <code>PUT /api/instances</code>. Vor der ersten Änderung die Instanz per <code>GET /api/instances</code> sichern. Auf ibus fehlen <code>CLAMD_HOST</code> und <code>CUSTOMER_UPLOAD_VIRUS_SCAN</code>: Ohne eins davon lehnt das Backend jeden Nachweis ab.</li>
+      <li><b>Wer prüft:</b> Der Agent prüft API und Abläufe in Storefront und Admin UI im Browser auf ibus, die Migrationen an Dumps. Menschen prüfen, was Wissen über die Kunden oder echte Hardware braucht. Kunden prüfen nicht mit.</li>
+      <li><b>Funde</b>: Ein möglicher Release-Blocker wird ein Fehler-Ticket mit Fix auf <code>version/4.6.x</code> bzw. <code>version/1.5.x</code>, Fixe bis Di 15.12. 12 Uhr. Alles andere geht in 4.6.1 bzw. 1.5.1.</li>
+      <li><b>Tiefe</b>: <b>Smoke</b> = geht es überhaupt, ein Durchlauf (≈ 10 min). <b>Ablauf</b> = der Hauptweg samt Varianten (≈ 30 min). <b>Gründlich</b> = dazu Randfälle, Fehlerwege, Rechte (≈ 90 min). <b>Anderswo</b> = nicht am Release-Kandidaten, etwa Deploy-Bereitschaft. Die Minuten sind grob und nur zum Vergleichen.</li>
+      <li><b>Schon erledigt</b> (grün markiert, zählen keine Zeit): rc.0 gebaut samt Upgrade-Hinweisen (#1648), rc.0 läuft auf ibus (#1649), Testsuiten grün (#1650). <b>Schon eigene Klärungen</b>: Upgrade an den Dumps (#1653), Release-Blocker (#1652), Deploy-Bereitschaft (#1654, #1655). Ihre Zeit zählt mit, soweit sie Prüfung ist.</li>
+    </ul>
+  </details>
+</header>
+
+<div class="summary" id="summary"></div>
+
+<main class="wrap">
+  <section class="panel" id="walkthroughs"></section>
+  <nav class="tabs" id="tabs"></nav>
+  <section id="view"></section>
+</main>
+
+<!-- ===================== Checklist data (the draft itself) ===================== -->
+<script>
+// Entschieden am 11.12.: drei Prüf-Klärungen auf ibus, Dumps und gemischte Versionen in #1653.
+const CUTS = [
+  { key: 'dump', title: 'Bestehende Klärung #1653: Upgrade an den Dumps', areas: ['upgrade'] },
+  { key: 'c1', title: 'Prüf-Klärung 1: Nachweise, Medien-Uploads und Log-Standard', areas: ['proofs', 'log'] },
+  { key: 'c2', title: 'Prüf-Klärung 2: Geld, Checkout, Widerruf und Löschen', areas: ['money', 'booking'] },
+  { key: 'c3', title: 'Prüf-Klärung 3: SSO, Katalog, Veranstaltungen, Storefront und Bestand', areas: ['auth', 'catalog', 'storefront', 'core'] },
+];
+const AREAS = [
+  { key: 'upgrade', title: 'Upgrade, Migrationen und Stand' },
+  { key: 'proofs', title: 'Nachweise von Buchenden (Kunden-Uploads)' },
+  { key: 'money', title: 'Geld: Preise, Rechnungen, Belege, Storno' },
+  { key: 'booking', title: 'Checkout, Widerruf und Löschen' },
+  { key: 'auth', title: 'Anmeldung und SSO' },
+  { key: 'catalog', title: 'Katalog, Sortierpriorität und Veranstaltungen' },
+  { key: 'storefront', title: 'Storefront 1.5 und Oberflächen' },
+  { key: 'log', title: 'Log-Standard' },
+  { key: 'core', title: 'Bestand aus 4.5 (Regression)' },
+];
+
+// p: "<depth> <who> <where> [+smoke]"
+function P(spec) {
+  const [depth, who, where, smoke] = spec.split(' ');
+  return { depth, who, where, smoke: smoke === '+smoke' };
+}
+// kind: 'new' = neu in 4.6.0 / 1.5.0 (samt Fixen daraus), 'core' = Bestand aus 4.5.
+// done: Klärung der Karte schon geschlossen, zählt keine Zeit mehr. inst: betrifft nur diese Instanzen.
+function I(id, area, title, risk, p, how, why, extra) {
+  return Object.assign({ id, area, title, risk, p: P(p), how, why, needs: [], kind: 'new', inst: null, ticket: null, done: false, question: null, riskWhy: null }, extra || {});
+}
+
+const ITEMS = [
+  // --- Upgrade, Migrationen und Stand
+  I('up-build', 'upgrade', 'rc.0 gebaut, Changelogs und Upgrade-Hinweise vollständig', 'mittel', 'smoke agent local',
+    'Tags, Images aus dem GitHub-Release, `docs/migrations/v4.6-upgrade.md` gegen die fünf Migrationen.',
+    'Erledigt in „Ist der Release-Kandidat rc.0 … gebaut, getaggt und eingefroren?“. Die Admin UI läuft als rc.1, weil das Image von rc.0 am Node-Pin scheiterte.',
+    { kind: 'core', ticket: 1648, done: true }),
+  I('up-ibus', 'upgrade', 'ibus fährt den Release-Kandidaten', 'mittel', 'smoke agent ibus +smoke',
+    'Mit `/coolify-image` die drei Images setzen, vorher Backup und `GET /api/instances`. Tags im Coolify-MCP gegenlesen, `/healthz/ready` gibt 200, alle fünf Migrationen stehen im Log. Im Smoke-Test dasselbe mit `v4.6.0`/`v1.5.0`.',
+    'An rc.0 erledigt in „Läuft der Release-Kandidat rc.0 … auf ibus?“. Für die finale Version gehört es in den Smoke-Test.',
+    { kind: 'core', ticket: 1649, done: true }),
+  I('up-tests', 'upgrade', 'Testsuiten am Release-Kandidaten', 'hoch', 'smoke agent local +smoke',
+    'Tests, Lint, Format und Build in Backend, Admin UI und Storefront auf Node 22 und 24. Im Smoke-Test noch einmal an den finalen Tags.',
+    'An rc.0 erledigt in „Sind die Testsuiten am Release-Kandidaten rc.0 … grün?“.',
+    { kind: 'core', ticket: 1650, done: true }),
+  I('up-dumps', 'upgrade', 'Upgrade von 4.5.1 an den Dumps aller zehn Instanzen, samt Rückweg per Restore', 'hoch', 'deep agent local',
+    'Dump je Instanz wiederherstellen, Backend `v4.6.0-rc.0` starten: die fünf Migrationen laufen, ein zweiter Lauf ändert nichts, Dauer je Instanz. Danach Admin UI und Storefront gegen den migrierten Bestand. Rückweg: Restore des Dumps, `v4.5.1` startet darauf.',
+    'Das ist die Klärung „Übersteht der Bestand jeder Instanz das Upgrade …?“. Die drei Abläufe darunter hängen an denselben Dumps.',
+    { ticket: 1653, needs: ['customerData'], riskWhy: 'Jede fehlgeschlagene Migration und ein kaputter Rückweg sind Release-Blocker.' }),
+  I('up-sso-accounts', 'upgrade', 'Konten mit `authType: "keycloak"` ohne `keycloakId` je Instanz', 'hoch', 'smoke agent local',
+    'An jedem Dump zählen: Konten mit `authType: "keycloak"` und ohne `keycloakId`, dazu Konten mit `preferred_username` statt Mail. Die Zahl je Instanz geht an die Deploy-Bereitschaft.',
+    'Laut Upgrade-Hinweis bekommen diese Konten nach dem Upgrade `403 EMAIL_NOT_VERIFIED`, bis Keycloak die Mail bestätigt. Ob das an einer Instanz viele trifft, zeigt nur der Bestand.',
+    { needs: ['customerData'], riskWhy: 'Ausgesperrte Nutzer:innen am Morgen nach dem Deploy.' }),
+  I('up-deleteown', 'upgrade', 'Migration nimmt `deleteOwn` jeder Rolle', 'mittel', 'smoke agent local',
+    'An den Dumps: welche Rollen trugen `manageBookings.deleteOwn` vor der Migration, und tragen es danach nicht mehr? Liste je Instanz für die Deploy-Bereitschaft, falls eine Rolle es wieder braucht.',
+    'Bis 4.5 war die Stufe wirkungslos, aber per „alle Stufen setzen“ oft gesetzt. Die Migration verhindert, dass eine Rolle durch das Upgrade löschen darf.',
+    { needs: ['customerData'], riskWhy: 'Ohne Migration dürften Rollen plötzlich bestätigte und bezahlte Buchungen löschen.' }),
+  I('up-templates', 'upgrade', 'Unveränderte Standardvorlagen werden ersetzt, eigene bleiben', 'mittel', 'smoke agent local',
+    'An den Dumps: Welche Mandanten haben Rechnungs- und Stornovorlage noch als exakte Kopie eines Standards von 4.4.1 bis 4.5.1? Nach der Migration tragen genau diese den neuen Standard, alle anderen sind unverändert.',
+    'Zwei Migrationen ersetzen nur exakte Kopien. Ein falscher Vergleich überschriebe die Vorlage eines Kunden.',
+    { needs: ['customerData'], riskWhy: 'Eine überschriebene eigene Vorlage ändert Belege eines Kunden.' }),
+  I('up-mixed', 'upgrade', 'Gemischte Versionen am Deploy-Abend', 'mittel', 'smoke agent local',
+    'Lokal Backend 4.6 neben Admin UI `v4.5.0` und Storefront `v1.4.0`: Angebot speichern (geht `isListedInCatalog` verloren?), bestätigte Buchung löschen (`409 confirmation_required`), Katalog der Storefront. Was sieht ein Kunde in den Minuten, bis alle drei laufen?',
+    'Laut Upgrade-Hinweis kommt das Backend zuerst, dann Admin UI und Storefront zusammen. Wie lange das Fenster wirklich ist, steht in der Deploy-Bereitschaft.',
+    { riskWhy: 'Eine Störung während des Deploys, die ein Kunde sieht.' }),
+  I('up-ops', 'upgrade', 'Betrieb je Instanz: `LOG_HASH_SECRET`, Keycloak der Kunden, Backup, Healthcheck', 'hoch', 'elsewhere human customer',
+    'Je Instanz eigenen `LOG_HASH_SECRET` setzen, Keycloak-Einstellungen („Trust Email“, Scope `email`) für die gezählten Konten, Backup vor dem Upgrade, Coolify und mStudio warten auf `/healthz/ready`, Kusel in mStudio.',
+    'Das ist Deploy-Bereitschaft je Welle (#1654, #1655), nicht am Release-Kandidaten.',
+    { kind: 'core', needs: ['customerKnowledge'] }),
+
+  // --- Nachweise von Buchenden
+  I('n-off', 'proofs', 'Schalter aus: keine Spur von Nachweisen in Checkout, Buchung und Mails', 'hoch', 'flow agent ibus +smoke',
+    'Mit `customerUploads.enabled` aus an der Instanz (so steht sie nach dem Upgrade überall): Checkout einzeln, Serie und Gruppe ohne Upload-Felder, Bestätigungsmails ohne Hinweis auf fehlende Nachweise, Buchungsliste ohne Chips, Freigabe ohne Warnung, kein Eintrag „Upload-Felder“ im geführten Ablauf.',
+    'An allen zehn Instanzen bleibt der Schalter aus. Was die Kunden von den Nachweisen sehen, ist genau dieser Zustand.',
+    { riskWhy: 'Ein Checkout, der nach Nachweisen fragt oder an Multipart scheitert, trifft jede Buchung.' }),
+  I('n-media', 'proofs', 'Medien und andere Uploads der Verwaltung nach der Umstellung von `express-fileupload`', 'hoch', 'flow agent ibus +smoke',
+    'Bild und Anhang am Angebot hochladen, Logo und Bilder im Branding, Vorlagen mit Bildern, Import, wo es ihn gibt. Jeder Upload, der nicht über `POST /api/v2/:tenant/media` oder die Routen der Nachweise läuft, ist verdächtig.',
+    '`express-fileupload` liest Dateien nur noch auf den Upload-Routen (#821). Ein vergessener Weg nimmt dann keine Datei mehr an.',
+    { riskWhy: 'Verwaltungen können keine Bilder oder Anhänge mehr hochladen.' }),
+  I('n-setup', 'proofs', 'Einschalten: Instanz, Mandant, Upload-Felder, Formate und Grenzen', 'mittel', 'smoke agent ibus',
+    '„Instanz verwalten“ → „Nachweise von Buchenden“ an (Virenscan laut Server), am Mandanten Formate, Rollen für die Mails, Löschfrist. Am Angebot Upload-Felder mit Zeitpunkt „Während des Checkouts“, „Vor Freigabe“, „Nach Freigabe“, Kategorie „besonders schutzwürdig“. `{ enabled: true, formats: [] }` gibt 400.',
+    'Voraussetzung für alle weiteren Abläufe dieses Bereichs. Auf ibus braucht es vorher `CUSTOMER_UPLOAD_VIRUS_SCAN=off` am Backend.',
+    { needs: ['uploadsOnIbus'], riskWhy: 'Entschieden am 11.12.: Der Agent setzt auf ibus per Coolify-MCP `CUSTOMER_UPLOAD_VIRUS_SCAN=off` und startet das Backend neu, vorher `GET /api/instances`, danach `/healthz/ready`. Die Variable bleibt für den Smoke-Test gesetzt.' }),
+  I('n-checkout', 'proofs', 'Nachweise im Checkout: einzeln, Serie, Gruppe, Zusatzobjekte', 'mittel', 'smoke agent ibus',
+    'Storefront und alter Checkout der Admin UI: Pflichtfeld im Checkout, eine Datei für mehrere Termine einer Serie, Gruppe mit `alsoFor`, Pflicht-Zusatzobjekt mit eigenem Feld, Grenzen je Datei, je Buchung und je Gruppe, kaputtes JPEG wird abgewiesen, Datei über 8 MB kommt an.',
+    'Der Checkout nimmt jetzt Multipart. Hier sitzen die meisten Fixe der letzten Tage vor rc.0.',
+    { needs: ['uploadsOnIbus'], riskWhy: 'Entschieden am 11.12.: ein Durchlauf. Nach dem Upgrade ist der Schalter überall aus, ein Fund hier wird kein Release-Blocker, solange der Zustand „aus“ hält. Gründlich erst, wenn ein Kunde einschalten will.' }),
+  I('n-later', 'proofs', 'Nachreichen im Konto und per Link des Gasts, „Nachweise anfordern“', 'mittel', 'smoke agent ibus',
+    'Banner „Für N Buchungen fehlen noch Nachweise“ in „Meine Buchungen“, Seite `/account/proofs`, Link eines Gasts aus der Mail (`/proofs?link=…`), Serie auf einer Seite, „Nachweise anfordern“ in der Admin UI schickt genau eine Mail, Mails an die gewählten Rollen.',
+    'Der zweite Weg, auf dem Nachweise kommen. Der signierte Link eines Gasts ist eine neue Tür ohne Anmeldung.',
+    { needs: ['uploadsOnIbus', 'mailbox'] }),
+  I('n-review', 'proofs', 'Prüfen durch die Verwaltung und wer einen Nachweis sieht', 'mittel', 'smoke agent ibus',
+    'Annehmen und Ablehnen mit Grund, „besonders schutzwürdig“ verliert die Datei mit der Prüfung, normale behalten sie, Prüfung einer Serie für mehrere Buchungen, Ansehen im Dialog. Rechte: ohne Recht zum Prüfen kein Zugriff auf Datei und Metadaten, auch nicht über die Medien-Routen, nicht über Mandantengrenzen.',
+    'Nachweise sind Daten der Buchenden, manche sensibel (#825). Wer sie sieht und wann sie gelöscht werden, ist Datenschutz.',
+    { needs: ['uploadsOnIbus'], riskWhy: 'Ein Nachweis, den die falsche Person sieht, ist eine Datenpanne. Entschieden am 11.12.: ein Durchlauf, die Rechte an den Medien-Routen prüft „Mandantengrenzen und Rechte“ auch bei ausgeschaltetem Schalter.' }),
+  I('n-manual', 'proofs', 'Nachweise einer manuellen Buchung und ohne Storefront', 'niedrig', 'smoke agent ibus',
+    'Neue Buchung in der Admin UI mit Abschnitt „Nachweise“. Seite „Nachweise einreichen“ der Admin UI unter `/booking/proofs?link=…`, wie bei einer Instanz ohne `STORE_FRONT_URL`.',
+    'Seltene Wege, aber neu.',
+    { needs: ['uploadsOnIbus'] }),
+  I('n-job', 'proofs', 'Stündlicher Job: Erinnerung, Frist abgelaufen, Löschfrist', 'mittel', 'smoke agent local',
+    'Lokal mit vorgestellter Uhr: Erinnerung vor der Frist, „Nachweis überfällig“ danach, ungeprüfte schutzwürdige Uploads werden nach der Löschfrist gelöscht und so angezeigt.',
+    'Der Job läuft an jeder Instanz jede Stunde, auch wenn niemand Nachweise nutzt.',
+    { riskWhy: 'Ein Job, der bei ausgeschaltetem Schalter wirft oder Mails schickt, trifft alle Instanzen.' }),
+  I('n-crypto', 'proofs', 'Verschlüsselung der Uploads und `media-cli relocate`', 'niedrig', 'smoke agent local',
+    'Upload liegt verschlüsselt im Storage (AES-256-GCM aus `CRYPTO_SECRET`), lesbar über die API. `media-cli relocate` verschiebt ihn.',
+    'Nur relevant, sobald eine Instanz einschaltet.',
+    {}),
+  I('n-clamd', 'proofs', 'Virenscan mit clamd', 'mittel', 'skip agent local',
+    'clamd lokal als Container, `CLAMD_HOST` setzen: EICAR wird abgewiesen, ohne Antwort von clamd `503`.',
+    'Keine Instanz hat einen clamd, und nach dem Upgrade ist alles aus. Wichtig erst, wenn ein Kunde einschaltet.',
+    { needs: ['clamd'], riskWhy: 'Entschieden am 11.12.: nicht geprüft, wie alle Nachweise mit eingeschaltetem Schalter über einen Durchlauf hinaus.' }),
+
+  // --- Geld
+  I('g-hour', 'money', 'Preis pro angefangene Stunde', 'hoch', 'flow agent ibus +smoke',
+    'Schalter „Angefangene Stunden zählen voll“ am Stundenpreis: 1 h 10 min kostet 2 Stunden, mit und ohne Schalter, in Checkout, Preisinformationen der Storefront, Rechnung und Admin UI gleich.',
+    'Neu (#811), ändert Preise, ausgeschaltet muss alles bleiben wie bisher.',
+    { riskWhy: 'Falscher Preis.' }),
+  I('g-cat', 'money', 'Preiskategorie an der Grenze von zwei', 'mittel', 'smoke agent ibus',
+    'Buchung von genau 2 Stunden an der Grenze zweier Kategorien, beide Reihenfolgen.',
+    'Fix (#1536) mitten in der Preisberechnung.',
+    { riskWhy: 'Falscher Preis.' }),
+  I('g-receipts', 'money', 'Belege: Zahlungsbeleg, Sammelbeleg, Stornobeleg teilweise erstattet, Widerrufbeleg', 'hoch', 'flow agent ibus',
+    'Je ein Beleg einzeln und gesammelt: neue Variablen `issueDate`, `bookingCount`, Belegnummer ohne Präfix `2026-0001-1`, Tabelle je Erstattungsstufe, Stornobeleg einer bezahlten, teilweise erstatteten Buchung nennt Gezahltes und Erstattetes, Widerruf in der Tabelle des Stornobelegs, „Rechnung“ als Zahlungsmethode.',
+    'Viele Fixe an Belegen (#1488, #1505, #1604, #1608, #1609, #1349). Belege gehen an Buchende und an die Buchhaltung der Kunden.',
+    { riskWhy: 'Falsche Belege sind gegenüber Buchenden und Finanzamt schwer zurückzuholen.' }),
+  I('g-tax', 'money', 'Steuerangaben des Mandanten auf Rechnung und Belegen', 'mittel', 'flow agent ibus',
+    '„Mandant bearbeiten“ → Zahlungen → Rechnung → „Steuerangaben“: USt-ID wird geprüft (DE123456789 ja, Unsinn 400), in Großbuchstaben gespeichert, `{{tenantVatId}}` und `{{tenantTaxNumber}}` in eigener Vorlage und Vorschau. Standardvorlagen unverändert.',
+    'Neu (#1600).',
+    {}),
+  I('g-invoice', 'money', 'Rechnung passt nicht mehr zur Buchung, Rechnung ohne Zahlungsangaben', 'mittel', 'flow agent ibus',
+    'Bezahlte Buchung auf Rechnung: Zeitraum oder Preis ändern zeigt den Hinweis auf eine veraltete Rechnung, die Rückfrage vor dem Speichern eines neuen Preises. Mandant ohne Bankverbindung: Rechnung ohne leere Zahlungsfrist und Bank.',
+    'Neu (#1431) und Fix (#1607), dazu die Migration der unveränderten Rechnungsvorlage.',
+    {}),
+  I('g-cancel', 'money', 'Storno ohne „Stornogebühr“: bezahlt und unbezahlt, Vorschau nach Stufe', 'mittel', 'flow agent ibus +smoke',
+    'Storno durch Kunden in der Storefront und durch die Verwaltung, je bezahlt und unbezahlt: Dialog, Mail der Storno-Anfrage mit „Voraussichtliche Erstattungsstufe“, Stornierungsbedingungen im Checkout, Spanne bei belegter Frist (#1611), unbekannte Buchungsnummer gibt 404.',
+    'Geändert in allen drei Repos (#809, #1179). Storno ist Geld, gehört in den Smoke-Test.',
+    { riskWhy: 'Falscher Text oder falsche Erstattung bei jeder Storno.' }),
+
+  // --- Checkout, Widerruf und Löschen
+  I('b-errors', 'booking', 'Jede Ablehnung im Checkout sagt, was passiert ist', 'mittel', 'flow agent ibus',
+    'Fehler provozieren: ausgebucht, Zahlungsanbieter nicht erreichbar, Zahlung gescheitert, Veranstaltung weg. Die Storefront nennt Ursache und Abhilfe, Anbieterkontakt und `checkoutId` bzw. Buchungsnummer (#1515, #1516).',
+    'Neu. Hilft dem Support, bricht aber nichts, wenn es fehlt.',
+    {}),
+  I('b-legacy', 'booking', 'Alter Checkout der Admin UI', 'mittel', 'flow agent ibus',
+    'Einzelbuchung mit Zahlung (scheiterte zuletzt mit 400), fester Zeitraum behält Beginn und Ende (#1443), Rechnung ohne Recht gibt den Hinweis, Serienbuchung nur mit Recht (#1434).',
+    'Mehrere Fixe in einem Weg, den Verwaltungen täglich nutzen.',
+    {}),
+  I('b-withdrawal', 'booking', 'Widerrufsformular der Storefront und Widerruf in der Admin UI', 'hoch', 'flow agent ibus',
+    'Link aus der Buchungsmail führt mit `STORE_FRONT_URL` zur Seite `/withdrawal/:tenant/:bookingId`, als Gast mit Token und angemeldet. Die Admin UI zeigt „Widerruf eingegangen“, „Widerruf akzeptieren“ nennt die gesehene Anfrage. Einzelner Termin einer Serie widerrufen: die anderen bleiben zahlbar (#1559).',
+    'Neu (#1341, #1340). Der Widerruf ist ein Recht der Buchenden.',
+    { needs: ['mailbox'], riskWhy: 'Ein Widerruf, der nicht ankommt, ist ein rechtliches Problem des Kunden.' }),
+  I('b-delete', 'booking', 'Buchungen löschen in jedem Zustand, mit Bestätigung', 'hoch', 'deep agent ibus',
+    'Mit `deleteOwn` eigene, mit `deleteAny` alle, ohne beides keine. Bestätigte oder bezahlte Buchung: erst `409 confirmation_required`, nach der Bestätigung gelöscht. Einzelner Termin verlässt die Serie, die Serie geht mit dem letzten. Liste und Kalender bieten „Löschen“.',
+    'Neu (#635). Löschen ist endgültig.',
+    { riskWhy: 'Gelöschte Buchungen kommen nur per Restore zurück.' }),
+  I('b-free', 'booking', 'Kostenlose Selbstbuchung', 'hoch', 'flow agent ibus +smoke',
+    'Angebot ohne Preis in der Storefront buchen, Bestätigung, Mail, Buchung in der Admin UI.',
+    'Der häufigste Weg. Neu im Checkout: Multipart, Log-Zeilen, Fehlertexte.',
+    { kind: 'core' }),
+  I('b-paid', 'booking', 'Kostenpflichtige Selbstbuchung mit GiroCockpit im Testmodus', 'hoch', 'flow agent ibus +smoke',
+    'Angebot mit Preis, Zahlung im Testmodus, Rechnung und Zahlungsbeleg, Zahlungsmethode in der Zusammenfassung.',
+    'Geld und Belege. Neu: `payment.start` im Log und der v2-Checkout.',
+    { kind: 'core' }),
+  I('b-request', 'booking', 'Anfrage mit Bestätigung, manuelle Buchung, Gruppenbuchung', 'mittel', 'smoke agent ibus',
+    'Je ein Durchlauf, Text „verbindliche Buchungsanfrage“ über dem letzten Knopf.',
+    'Bestand, aber jeder Weg hat in 4.6 Neues bekommen.',
+    { kind: 'core' }),
+
+  // --- Anmeldung und SSO
+  I('a-verified', 'auth', 'SSO bindet ein Konto nur über eine bestätigte Mail', 'hoch', 'deep agent ibus',
+    'Auf ibus mit dem Keycloak von ibus: Konto mit `keycloakId` meldet sich an wie bisher. Lokal angelegtes Konto, Keycloak-User mit `email_verified: false`: `403 EMAIL_NOT_VERIFIED` und der Hinweis in Admin UI und Storefront. Mit bestätigter Mail: gebunden. `preferred_username` zählt nicht als Mail.',
+    'Sicherheitsfix (#1478, #1479). Er sperrt Konten aus, die bisher gingen.',
+    { riskWhy: 'Falsch herum sperrt er alle SSO-Nutzer:innen aus oder bindet fremde Konten.' }),
+  I('a-oneclick', 'auth', 'SSO ohne zweiten Klick, Silent SSO auf `/login`', 'mittel', 'flow agent ibus +smoke',
+    'Anmelden über Keycloak in Admin UI (BFF) und Storefront: direkt angemeldet. Mit `NUXT_PUBLIC_SILENT_SSO_ENABLED` öffnet `/login` still. Abmelden und wieder anmelden.',
+    'Geändert (#1475, #1476, #1477). Die SSO-Anmeldung gehört in den Smoke-Test.',
+    { kind: 'new' }),
+  I('a-hint', 'auth', '`kc_idp_hint` der Instanz und „Realm prüfen“', 'niedrig', 'smoke agent ibus',
+    'Feld „kc_idp_hint“ im Tab „Single Sign-On“, Zeile 11 in „Realm prüfen“, Storefront schickt den Hint beim stillen Check.',
+    'Neu (#1480, #1481), wirkt nur, wo ein Hint gesetzt ist.',
+    {}),
+  I('a-private', 'auth', 'Privates Portal lässt Gäste nicht mehr per Navigation hinein', 'mittel', 'smoke agent ibus',
+    'Instanz-Katalog „Privat“: Startseite, Suche und Details leiten Gäste zur Anmeldung, auch per Klick innerhalb der App (#1353).',
+    'Sicherheitsfix im Router der Storefront.',
+    {}),
+  I('a-signup', 'auth', 'Registrierung, Passwort vergessen, Anmeldung mit Passwort und Karte', 'mittel', 'smoke agent ibus +smoke',
+    'Je ein Durchlauf. Die Log-Zeilen `account.*` und `auth.signin` erscheinen, ohne Mailadresse.',
+    'Bestand, aber jeder Weg schreibt jetzt neue Log-Zeilen und läuft in der Storefront durch einen neuen Wrapper (#1455).',
+    { kind: 'core', needs: ['mailbox'] }),
+
+  // --- Katalog, Sortierpriorität, Veranstaltungen
+  I('v-catalog', 'catalog', 'Webseiten und Katalog getrennt', 'hoch', 'flow agent ibus +smoke',
+    'Angebot und Veranstaltung mit allen vier Kombinationen aus „Auf Webseiten anzeigen“ und „Im Katalog anzeigen“: Storefront listet nach Katalog, Web-Integration (`/html`, `/json`) nach Webseiten. Nach dem Upgrade (Dump) sieht jede Liste aus wie vorher.',
+    'Neu (#1418) mit Migration. Ein Fehler lässt Angebote aus dem Katalog verschwinden.',
+    { riskWhy: 'Angebote sind für Buchende nicht mehr zu finden.' }),
+  I('v-sort', 'catalog', 'Sortierpriorität in Formular, Listen und Web-Integration', 'mittel', 'flow agent ibus',
+    'Karte „Sortierpriorität“ im Tab „Sonstiges“ und im geführten Ablauf, Listen der Admin UI nach „Priorität“, Embed mit `data-sort`, Default 50 nach der Migration.',
+    'Neu (#1519 bis #1523) mit Migration.',
+    {}),
+  I('v-editor', 'catalog', 'Neue Seite „Veranstaltung bearbeiten“ und einfache Anlage', 'mittel', 'flow agent ibus',
+    'Neue Veranstaltung im geführten Ablauf und über die Tabs anlegen, Pflichtfelder, Bilder, Termin mit Datepicker, Ort aus einem Raum der Verwaltung, Ticket anlegen, speichern, wieder öffnen. Einfache Anlage unter `/events/create/simple-event`.',
+    'Die Seite ist neu gebaut. Viele Kunden pflegen Veranstaltungen.',
+    {}),
+  I('v-mgmt', 'catalog', 'Veranstaltungsmanagement und Tickets einer Veranstaltung', 'mittel', 'flow agent ibus',
+    'Tab „Veranstaltungsmanagement“: Teilnehmende mit Suche und Filter, Tickets aus `GET /api/:tenant/events/:id/tickets`, CSV der Teilnehmenden mit Spalte „Nachweise“. Rechte: wer die Veranstaltung ändern darf, sieht alle ihre Buchungen, sonst nicht.',
+    'Neu (#1312, #1313), mit geänderten Rechten an den Buchungen einer Veranstaltung.',
+    {}),
+  I('v-dup', 'catalog', 'Duplizieren mit altem Ort ohne Punkt', 'niedrig', 'smoke agent ibus',
+    'Angebot und Veranstaltung mit altem Ort duplizieren (#1610).',
+    'Kleiner Fix.',
+    {}),
+
+  // --- Storefront 1.5 und Oberflächen
+  I('s-pages', 'storefront', 'Rundgang durch alle Seiten von Admin UI und Storefront', 'mittel', 'smoke agent ibus +smoke',
+    'Jede Seite einmal öffnen, Konsole ohne Fehler, keine i18n-Schlüssel sichtbar.',
+    'Findet Brüche, die keine Prüfung gezielt sucht.',
+    { kind: 'core' }),
+  I('s-contrast', 'storefront', 'Text auf Themenfarben nach WCAG-Kontrast', 'mittel', 'smoke agent ibus',
+    'Instanz ohne eigene Farben und eine mit hellen Farben: Text auf Knöpfen und Bannern schwarz oder weiß nach Kontrast (#1618), Glas-Effekt an und aus (#1365).',
+    'Instanzen ohne eigene Farben sehen danach anders aus. Kein Fehler, aber Kunden merken es.',
+    { riskWhy: 'Ob die Kunden ohne eigene Farben vorher einen Hinweis bekommen, klärt die Deploy-Bereitschaft.' }),
+  I('s-small', 'storefront', 'Schmale Screens: Karten, Filter, Paginierung, Kopfzeile', 'niedrig', 'smoke agent ibus',
+    'Unter 640 px: Ergebniskarten, Filterdialog, „Pro Seite“, Titel in „Alles ansehen“ und „Verfügbarkeit“, Kopfzeile mit Namen für Screenreader.',
+    'Viele kleine Fixe.',
+    {}),
+  I('s-misc', 'storefront', 'Buchungsdetails, Mobile Key, Anrede mit „Sie“, Anbieter-Filter', 'niedrig', 'smoke agent ibus',
+    '„Belege“ statt „Rechnungen und Zahlungsbelege“, leere Schlüsselseite mit Support-Kontakten, Anbietername in der Hilfe, „Sie“ in Storefront und Admin UI, Anbieter nach Treffern, Mandant bleibt in der Suche gewählt.',
+    'Sichtbar, aber ohne Folgen für Geld oder Daten.',
+    {}),
+
+  // --- Log-Standard
+  I('l-json', 'log', 'Eine JSON-Zeile je Eintrag, Personen nur als Hash', 'mittel', 'flow agent ibus',
+    'Auf ibus Logs von Backend, BFF und Storefront im Coolify-MCP lesen, während eine Buchung läuft: `http.request`, `checkout.*`, `payment.*`, `booking.transition`, `auth.signin`, `request_id` durchgehend, `user_hash` statt Mail, keine Mailadresse irgendwo. Ohne `LOG_HASH_SECRET` (lokal): eine Zeile `log_hash_secret_missing`.',
+    'Neu (#1446 bis #1459). Mailadressen im Log wären ein Datenschutzproblem, ein kaputter Logger kann Anfragen werfen.',
+    { riskWhy: 'Personenbezogene Daten im Log aller Instanzen.' }),
+  I('l-browser', 'log', 'Browser-Fehler landen im Log', 'niedrig', 'smoke agent ibus',
+    'Fehler im Browser auslösen, die Zeile erscheint im Log von BFF bzw. Storefront.',
+    'Neu (#1457, #1459), nur Diagnose.',
+    {}),
+
+  // --- Bestand aus 4.5
+  I('c-tenancy', 'core', 'Mandantengrenzen und Rechte, auch an den neuen Routen', 'hoch', 'deep agent ibus',
+    'Mit Nutzer:innen zweier Mandanten und eingeschränkten Rollen: Nachweise, Tickets und Buchungen einer Veranstaltung, Widerruf, Löschen, Steuerangaben, Logs. Keine Antwort liefert Daten eines anderen Mandanten.',
+    'Jede neue Route ist eine neue Chance für eine Lücke.',
+    { kind: 'core', riskWhy: 'Daten eines Kunden bei einem anderen.' }),
+  I('c-secrets', 'core', 'Secrets write-only nach den Fixen', 'mittel', 'smoke agent ibus',
+    'Mandant, „Zutritt“ und Instanz speichern ohne Secret neu einzugeben, auch die Karten-Authentifizierung (#1605, #1614, #1615, #1622). Die Fehlermeldung `secret_required` nennt das fehlende Secret.',
+    'Vier Fixe an einem Bereich, der in 4.5 neu war.',
+    { kind: 'core' }),
+  I('c-45', 'core', 'Sperre, Blacklist, Meldungen, Favoriten, Zeitsuche', 'mittel', 'smoke agent ibus',
+    'Je ein Durchlauf der Neuerungen aus 4.4 und 4.5.',
+    '4.6 ändert dort nichts direkt.',
+    { kind: 'core' }),
+  I('c-providers', 'core', 'Zahlungsanbieter der Kunden', 'mittel', 'elsewhere human customer',
+    'Welche Instanz pmPayment, ePayBL oder GiroCockpit live nutzt, nach dem Deploy eine Zahlung beobachten.',
+    'Live-Zahlungen sind auf ibus verboten. Gehört in die Deploy-Bereitschaft je Welle.',
+    { needs: ['customerKnowledge'] }),
+  I('c-locks', 'core', 'Nuki und Salto am Testschloss', 'niedrig', 'skip human device',
+    'Buchung öffnet Nuki „ECC Digital LAB“ und Salto am Testschloss.',
+    '4.6 ändert an Schlössern nur den Anbieternamen in der Hilfe zum Mobile Key. Die Secrets prüft „Secrets write-only nach den Fixen“.',
+    { kind: 'core', needs: ['realLock'] }),
+  I('c-skip', 'core', 'Dashboards, Süderbraruper Regeln, Schließfächer iFBS und Pareva', 'niedrig', 'skip human customer',
+    '–',
+    '4.6 ändert dort nichts.',
+    { kind: 'core' }),
+];
+</script>
+<!-- ===================== ReleaseCheck: the pure model (no DOM) ===================== -->
+<script>
+const ReleaseCheck = (() => {
+  const DEPTHS = [
+    { key: 'skip', label: 'Nicht prüfen', short: 'nein', minutes: 0 },
+    { key: 'elsewhere', label: 'Anderswo', short: 'anderswo', minutes: 0 },
+    { key: 'smoke', label: 'Smoke', short: 'Smoke', minutes: 10 },
+    { key: 'flow', label: 'Ablauf', short: 'Ablauf', minutes: 30 },
+    { key: 'deep', label: 'Gründlich', short: 'Gründlich', minutes: 90 },
+  ];
+  const DEPTH = Object.fromEntries(DEPTHS.map((d) => [d.key, d]));
+  const WHO = { agent: 'Agent', human: 'Mensch' };
+  const WHERE = { ibus: 'ibus', local: 'lokal', customer: 'bei Kunden', device: 'Testgerät' };
+  const RISK_ORDER = { hoch: 0, mittel: 1, niedrig: 2 };
+  const SMOKE_MINUTES = DEPTH.smoke.minutes;
+  const FIELDS = ['depth', 'who', 'where', 'smoke', 'note'];
+  const RC_BUDGET_MINUTES = 21 * 60;   // drei Prüf-Klärungen parallel, Fr 11.12. nachmittags bis Mo 14.12. mittags, grob 3 × 7 h
+  const RECHECK_BUDGET_MINUTES = 3 * 60; // je neuem Release-Kandidaten, bis Di 15.12. 12 Uhr, grob
+  const SMOKE_BUDGET_MINUTES = 2 * 60; // Smoke-Test der finalen Version, Di 15.12. nachmittags
+  const SMOKE_MAX_COUNT = 12;          // „etwa 10 Kernabläufe“
+
+  // What an item needs, and when a decision breaks the rules of the map #1635.
+  const NEEDS = {
+    realLock: { label: 'echtes Schloss',
+      conflict: (d) => (d.where === 'ibus' ? 'Auf ibus gibt es außer dem Testschloss keine echten Schlösser.' : d.who === 'agent' ? 'Ein echtes Schloss bedient nur ein Mensch.' : null) },
+    customerKnowledge: { label: 'Wissen über Kunden',
+      conflict: (d) => (d.who === 'agent' ? 'Braucht Wissen über die Kunden, das prüft ein Mensch.' : null) },
+    customerData: { label: 'Kundendaten (Dump)',
+      conflict: (d) => (d.where === 'ibus' ? 'Kundendaten gehören nicht auf ibus.' : null) },
+    uploadsOnIbus: { label: 'ibus: Nachweise an', conflict: () => null },
+    clamd: { label: 'clamd',
+      conflict: (d) => (d.where === 'ibus' ? 'Auf ibus läuft kein clamd. Lokal als Container prüfen.' : null) },
+    mailbox: { label: 'Postfach', conflict: () => null },
+  };
+  const GENERAL_RULES = [
+    (it, d) => (d.who === 'agent' && d.where === 'customer' ? 'Der Agent hat keinen Zugang zu Kundeninstanzen.' : null),
+    (it, d) => (d.who === 'agent' && d.where === 'device' && !it.needs.includes('realLock') ? 'Ein Testgerät bedient nur ein Mensch.' : null),
+  ];
+
+  function create(items, areas) {
+    const byId = Object.fromEntries(items.map((it) => [it.id, it]));
+    const proposalOf = (it) => ({ depth: it.p.depth, who: it.p.who, where: it.p.where, smoke: it.p.smoke, note: '' });
+    const inScope = (d) => d.depth === 'smoke' || d.depth === 'flow' || d.depth === 'deep';
+
+    function initialState(overrides) {
+      const decisions = {};
+      for (const it of items) decisions[it.id] = Object.assign(proposalOf(it), (overrides && overrides[it.id]) || {});
+      return { decisions, recheckAreas: [], last: null };
+    }
+
+    function applyChanges(state, changes, label) {
+      const decisions = Object.assign({}, state.decisions);
+      const ids = [];
+      for (const c of changes) {
+        if (!decisions[c.id] || decisions[c.id][c.field] === c.value) continue;
+        decisions[c.id] = Object.assign({}, decisions[c.id], { [c.field]: c.value });
+        if (!ids.includes(c.id)) ids.push(c.id);
+      }
+      return Object.assign({}, state, { decisions, last: { label, ids } });
+    }
+
+    function reduce(state, action) {
+      switch (action.type) {
+        case 'set':
+          return applyChanges(state, [{ id: action.id, field: action.field, value: action.value }], action.label);
+        case 'bulk':
+          return applyChanges(state, action.changes, action.label);
+        case 'resetItem': {
+          const p = proposalOf(byId[action.id]);
+          return applyChanges(state, FIELDS.map((f) => ({ id: action.id, field: f, value: p[f] })), action.label);
+        }
+        case 'resetAll':
+          return Object.assign(initialState(), { last: { label: action.label, ids: [] } });
+        case 'setRecheckAreas':
+          return Object.assign({}, state, { recheckAreas: action.areas.slice(), last: { label: action.label, ids: [] } });
+        default:
+          return state;
+      }
+    }
+
+    function changesWhere(state, predicate, field, value) {
+      return items.filter((it) => !it.done && predicate(it, state.decisions[it.id])).map((it) => ({ id: it.id, field, value }));
+    }
+
+    function conflictsOf(it, d) {
+      if (!inScope(d) || it.done) return [];
+      const out = it.needs.map((n) => NEEDS[n].conflict(d)).concat(GENERAL_RULES.map((r) => r(it, d)));
+      return out.filter(Boolean);
+    }
+
+    function warningsOf(it, d) {
+      const out = [];
+      if (it.done) return out;
+      if (it.risk === 'hoch' && d.depth === 'skip') out.push('Hohes Blocker-Risiko, aber nicht geprüft.');
+      if (it.risk === 'hoch' && it.kind === 'new' && d.depth === 'smoke' && it.area !== 'upgrade') out.push('Hohes Blocker-Risiko, neu in 4.6, aber nur als Smoke geprüft.');
+      if (d.smoke && !inScope(d)) out.push('Steht im Smoke-Test, ist selbst aber nicht im Umfang.');
+      if (it.inst && d.where === 'ibus' && inScope(d)) out.push('Betrifft nur ' + it.inst + ', diese Daten gibt es auf ibus nicht.');
+      return out;
+    }
+
+    function isChanged(it, d) {
+      const p = proposalOf(it);
+      return FIELDS.some((f) => p[f] !== d[f]);
+    }
+
+    // Minutes at rc.0: done items cost nothing any more.
+    function minutesOf(it, d) { return it.done ? 0 : DEPTH[d.depth].minutes; }
+
+    function summarize(state) {
+      const s = {
+        total: items.length, inScope: 0, done: 0,
+        agent: { count: 0, minutes: 0 }, human: { count: 0, minutes: 0 },
+        smoke: { count: 0, minutes: 0 }, rc: { count: 0, minutes: 0 },
+        conflicts: [], warnings: [], questions: [], timeWarnings: [], changed: 0, skipped: 0, elsewhere: 0,
+      };
+      for (const it of items) {
+        const d = state.decisions[it.id];
+        if (isChanged(it, d)) s.changed++;
+        if (d.depth === 'skip') s.skipped++;
+        if (d.depth === 'elsewhere') s.elsewhere++;
+        if (inScope(d)) {
+          s.inScope++;
+          if (it.done) s.done++;
+          else {
+            s[d.who].count++;
+            s[d.who].minutes += minutesOf(it, d);
+            s.rc.count++;
+            s.rc.minutes += minutesOf(it, d);
+          }
+          if (it.question) s.questions.push({ item: it, text: it.question });
+        } else if (it.question && d.depth === 'skip') s.questions.push({ item: it, text: it.question });
+        if (d.smoke && inScope(d)) { s.smoke.count++; s.smoke.minutes += SMOKE_MINUTES; }
+        for (const text of conflictsOf(it, d)) s.conflicts.push({ item: it, text });
+        for (const text of warningsOf(it, d)) s.warnings.push({ item: it, text });
+      }
+      const r = recheck(state);
+      s.recheck = { count: r.affected.length + r.smoke.length, minutes: r.minutes };
+      if (s.rc.minutes > RC_BUDGET_MINUTES) s.timeWarnings.push('Prüfung an rc.0 ≈ ' + hours(s.rc.minutes) + ': mehr als die rund ' + hours(RC_BUDGET_MINUTES) + ' in drei parallelen Sessions bis Mo 14.12. mittags. Ein Fund am Montagabend lässt kaum Zeit für den Fix bis Di 12 Uhr.');
+      if (s.smoke.minutes > SMOKE_BUDGET_MINUTES || s.smoke.count > SMOKE_MAX_COUNT) s.timeWarnings.push('Smoke-Test ' + s.smoke.count + ' Abläufe ≈ ' + hours(s.smoke.minutes) + ': mehr als etwa 10 Kernabläufe in 1 bis 2 Stunden am Di nachmittags.');
+      if (r.minutes > RECHECK_BUDGET_MINUTES) s.timeWarnings.push('Nachprüfung je Release-Kandidat ≈ ' + hours(r.minutes) + ': mehr als die rund ' + hours(RECHECK_BUDGET_MINUTES) + ', die zwischen Fix und Di 12 Uhr bleiben.');
+      return s;
+    }
+
+    // The checklist cut into check tickets: one group per area, or per person and place. Done items drop out.
+    function prework(state, groupBy) {
+      const groups = new Map();
+      for (const it of items) {
+        const d = state.decisions[it.id];
+        if (!inScope(d) || it.done) continue;
+        let key, title;
+        if (groupBy === 'cut') {
+          const c = CUTS.find((x) => x.areas.includes(it.area) || (x.key === 'dump' && it.needs.includes('customerData')));
+          key = c.key; title = c.title;
+        } else if (it.ticket) {
+          key = 'ticket' + it.ticket; title = 'Bestehende Klärung #' + it.ticket;
+        } else if (groupBy === 'person') {
+          key = d.who + '·' + d.where; title = WHO[d.who] + ' · ' + WHERE[d.where];
+        } else {
+          key = it.area; title = areas.find((a) => a.key === it.area).title;
+        }
+        if (!groups.has(key)) groups.set(key, { key, title, entries: [], minutes: 0, who: new Set(), existing: groupBy === 'cut' ? key === 'dump' : !!it.ticket });
+        const g = groups.get(key);
+        g.entries.push({ item: it, d });
+        g.minutes += minutesOf(it, d);
+        g.who.add(d.who);
+      }
+      // Items on dumps without a ticket of their own go into the existing dump ticket #1653.
+      const dump = groups.get('ticket1653');
+      if (dump) {
+        for (const g of [...groups.values()]) {
+          if (g.existing) continue;
+          const moved = g.entries.filter((e) => e.item.needs.includes('customerData'));
+          if (!moved.length) continue;
+          g.entries = g.entries.filter((e) => !moved.includes(e));
+          for (const e of moved) { dump.entries.push(e); dump.minutes += minutesOf(e.item, e.d); g.minutes -= minutesOf(e.item, e.d); }
+          if (!g.entries.length) groups.delete(g.key);
+        }
+      }
+      const order = groupBy === 'cut' ? CUTS.map((c) => c.key) : groupBy === 'person' ? ['agent·ibus', 'agent·local', 'human·ibus', 'human·local', 'human·customer', 'human·device'] : areas.map((a) => a.key);
+      return [...groups.values()].sort((a, b) => {
+        if (a.existing !== b.existing) return a.existing ? -1 : 1;
+        const ia = order.indexOf(a.key), ib = order.indexOf(b.key);
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+      });
+    }
+
+    // Re-check per new release candidate: areas a fix touched in their depth, plus the smoke test.
+    function recheck(state) {
+      const affected = [], smoke = [];
+      for (const it of items) {
+        const d = state.decisions[it.id];
+        if (!inScope(d)) continue;
+        if (!it.done && state.recheckAreas.includes(it.area) && d.where !== 'customer') affected.push({ item: it, d, minutes: DEPTH[d.depth].minutes });
+        else if (d.smoke) smoke.push({ item: it, d, minutes: SMOKE_MINUTES });
+      }
+      const minutes = affected.concat(smoke).reduce((m, e) => m + e.minutes, 0);
+      return { affected, smoke, minutes };
+    }
+
+    function diffFromProposal(state) {
+      const diff = {};
+      for (const it of items) {
+        const p = proposalOf(it), d = state.decisions[it.id];
+        for (const f of FIELDS) if (p[f] !== d[f]) (diff[it.id] = diff[it.id] || {})[f] = d[f];
+      }
+      return diff;
+    }
+
+    function hours(min) { return (min / 60).toLocaleString('de-DE', { maximumFractionDigits: 1 }) + ' h'; }
+
+    function toMarkdown(state, today) {
+      const s = summarize(state);
+      const cell = (t) => String(t || '').replace(/\|/g, '\\|').replace(/\n/g, ' ');
+      const L = [];
+      L.push('## Prüfliste der Release-Prüfung 4.6.0');
+      L.push('');
+      L.push('Stand ' + today + ', aus dem Prototyp zu #1651. Prüfung an `v4.6.0-rc.0` (Backend), `v4.6.0-rc.1` (Admin UI) und `v1.5.0-rc.0` (Storefront) auf ibus von Fr 11.12. bis Mo 14.12., Smoke-Test der finalen Version am Di 15.12.');
+      L.push('');
+      L.push('Tiefe: **Smoke** = geht es überhaupt, ein Durchlauf (≈ 10 min). **Ablauf** = Hauptweg samt Varianten (≈ 30 min). **Gründlich** = dazu Randfälle, Fehlerwege, Rechte (≈ 90 min). **Anderswo** = nicht am Release-Kandidaten, etwa Deploy-Bereitschaft.');
+      L.push('');
+      L.push('**Umfang:** ' + s.inScope + ' von ' + s.total + ' Abläufen, davon ' + s.done + ' erledigt · offen an rc.0 ' + s.rc.count + ' (≈ ' + hours(s.rc.minutes) + '), Agent ' + s.agent.count + ' (≈ ' + hours(s.agent.minutes) + '), Mensch ' + s.human.count + ' (≈ ' + hours(s.human.minutes) + ') · Smoke-Test ' + s.smoke.count + ' (≈ ' + hours(s.smoke.minutes) + ') · anderswo ' + s.elsewhere + ' · nicht geprüft ' + s.skipped);
+      for (const a of areas) {
+        L.push('');
+        L.push('### ' + a.title);
+        L.push('');
+        L.push('| Ablauf | Tiefe | Wer | Wo | Smoke-Test | Klärung | Notiz |');
+        L.push('| --- | --- | --- | --- | --- | --- | --- |');
+        for (const it of items.filter((x) => x.area === a.key)) {
+          const d = state.decisions[it.id];
+          const out = !inScope(d);
+          L.push('| ' + [cell(it.title), it.done ? 'erledigt' : DEPTH[d.depth].label, out ? '' : WHO[d.who], out ? '' : WHERE[d.where], d.smoke && !out ? 'ja' : '', it.ticket ? '#' + it.ticket : '', cell(d.note)].join(' | ') + ' |');
+        }
+      }
+      const r = recheck(state);
+      L.push('');
+      L.push('### Smoke-Test der finalen Version');
+      L.push('');
+      L.push('- ' + (items.filter((it) => state.decisions[it.id].smoke && inScope(state.decisions[it.id])).map((it) => it.title).join(', ') || 'nichts'));
+      L.push('- Zusammen ≈ ' + hours(s.smoke.minutes));
+      L.push('');
+      L.push('### Nachprüfung je neuem Release-Kandidaten');
+      L.push('');
+      L.push('- Die Bereiche, die der Fix berührt, in ihrer Tiefe, dazu der Smoke-Test.');
+      if (r.affected.length) L.push('- Durchgespielt mit Fix an: ' + state.recheckAreas.map((k) => areas.find((a) => a.key === k).title).join(', ') + ' ≈ ' + hours(r.minutes));
+      if (s.timeWarnings.length) {
+        L.push('');
+        L.push('### Zeit');
+        L.push('');
+        for (const t of s.timeWarnings) L.push('- ' + t);
+      }
+      if (s.conflicts.length || s.warnings.length) {
+        L.push('');
+        L.push('### Konflikte und Warnungen');
+        L.push('');
+        for (const c of s.conflicts) L.push('- Konflikt, ' + c.item.title + ': ' + c.text);
+        for (const w of s.warnings) L.push('- Warnung, ' + w.item.title + ': ' + w.text);
+      }
+      if (s.questions.length) {
+        L.push('');
+        L.push('### Offene Fragen');
+        L.push('');
+        for (const q of s.questions) L.push('- ' + q.item.title + ': ' + q.text);
+      }
+      return L.join('\n');
+    }
+
+    return {
+      DEPTHS, DEPTH, WHO, WHERE, NEEDS, RISK_ORDER, SMOKE_MINUTES, RC_BUDGET_MINUTES, RECHECK_BUDGET_MINUTES, SMOKE_BUDGET_MINUTES,
+      byId, proposalOf, inScope, initialState, reduce, changesWhere, minutesOf,
+      conflictsOf, warningsOf, isChanged, summarize, prework, recheck, diffFromProposal, toMarkdown, hours,
+    };
+  }
+
+  return { create };
+})();
+</script>
+
+<!-- ===================== Page shell (throwaway) ===================== -->
+<script>
+const M = ReleaseCheck.create(ITEMS, AREAS);
+const areaTitle = (key) => AREAS.find((a) => a.key === key).title;
+
+function readHash() {
+  const m = location.hash.match(/^#s=(.*)$/);
+  if (!m) return {};
+  try { return JSON.parse(decodeURIComponent(m[1])); } catch (e) { return {}; }
+}
+function writeHash() {
+  const diff = M.diffFromProposal(state);
+  const url = location.pathname + location.search + (Object.keys(diff).length ? '#s=' + encodeURIComponent(JSON.stringify(diff)) : '');
+  history.replaceState(null, '', url);
+}
+
+let state = M.initialState(readHash());
+let prevSummary = null;
+const view = {
+  tab: 'list', who: 'all', risk: 'all', onlyFlagged: false, onlyChanged: false, onlyNew: false, hideDone: false, q: '',
+  groupBy: 'cut', open: new Set(), wt: { scenario: 0, step: -1 },
+};
+
+function dispatch(action) {
+  const before = M.summarize(state);
+  state = M.reduce(state, action);
+  prevSummary = before;
+  writeHash();
+  render();
+}
+
+const esc = (t) => String(t == null ? '' : t).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const fmt = (t) => esc(t).replace(/`([^`]+)`/g, '<code>$1</code>');
+const h = M.hours;
+
+// ---------- walkthroughs ----------
+const SCENARIOS = [
+  {
+    title: 'Die Regeln von ibus greifen',
+    text: 'Der Agent prüft auf ibus. Dort sind echte Schlösser außer den Testschlössern, Zahlungen im Live-Modus und Kundendaten tabu, ein clamd läuft nicht, und Wissen über die Kunden hat er nicht. Was passiert, wenn wir ihm zu viel geben?',
+    watch: 'Achte auf „Konflikte“ in der Leiste oben und auf rot umrandete Zeilen. Der letzte Schritt räumt auf.',
+    steps: [
+      { label: 'Konten ohne keycloakId auf ibus statt an den Dumps zählen', run: () => ({ type: 'set', id: 'up-sso-accounts', field: 'where', value: 'ibus', label: 'Konten ohne keycloakId: Wo → ibus' }) },
+      { label: 'Virenscan doch prüfen, auf ibus', run: () => ({ type: 'bulk', label: 'Virenscan mit clamd: Smoke auf ibus', changes: [{ id: 'n-clamd', field: 'depth', value: 'smoke' }, { id: 'n-clamd', field: 'where', value: 'ibus' }] }) },
+      { label: 'Zahlungsanbieter der Kunden dem Agenten geben', run: () => ({ type: 'bulk', label: 'Zahlungsanbieter der Kunden: Smoke, Agent, ibus', changes: [{ id: 'c-providers', field: 'depth', value: 'smoke' }, { id: 'c-providers', field: 'who', value: 'agent' }, { id: 'c-providers', field: 'where', value: 'ibus' }] }) },
+      { label: 'Testschlösser doch prüfen, durch den Agenten', run: () => ({ type: 'bulk', label: 'Testschlösser: Smoke, Agent', changes: [{ id: 'c-locks', field: 'depth', value: 'smoke' }, { id: 'c-locks', field: 'who', value: 'agent' }] }) },
+      { label: 'Alles zurück auf den Entwurf', run: () => ({ type: 'resetAll', label: 'Zurück auf den Entwurf: keine Konflikte mehr' }) },
+    ],
+  },
+  {
+    title: 'Ein Fund am Montag',
+    text: 'Ein Fund am Mo 14.12. ergibt einen Fix und einen neuen Release-Kandidaten. Bis Di 12 Uhr bleibt dann nur eine kurze Nachprüfung: die berührten Bereiche und der Smoke-Test. Wie viel passt?',
+    watch: 'Achte auf „Nachprüfung je RC“ in der Leiste, auf „Warnungen“ und auf den Reiter „Nachprüfung und Smoke-Test“.',
+    steps: [
+      { label: 'Fix im Checkout mit Nachweisen', tab: 'recheck', run: () => ({ type: 'setRecheckAreas', areas: ['proofs'], label: 'Nachprüfung: Nachweise von einem Fix betroffen' }) },
+      { label: 'Dazu ein Fix an einem Beleg', tab: 'recheck', run: () => ({ type: 'setRecheckAreas', areas: ['proofs', 'money'], label: 'Nachprüfung: dazu Geld' }) },
+      { label: 'Nachweise dafür nur noch als Smoke', tab: 'recheck', run: () => ({ type: 'bulk', label: 'Nachweise: Tiefe → Smoke', changes: M.changesWhere(state, (it, d) => it.area === 'proofs' && M.inScope(d), 'depth', 'smoke') }) },
+      { label: 'Zurück auf den Entwurf', run: () => ({ type: 'resetAll', label: 'Zurück auf den Entwurf' }) },
+    ],
+  },
+  {
+    title: 'Nachweise gehen erst in 4.6.1',
+    text: 'Nach dem Upgrade sind Nachweise überall aus. Reicht es, den Zustand „aus“ und die Uploads der Verwaltung zu prüfen, und den Rest erst, wenn ein Kunde einschalten will?',
+    watch: 'Achte auf „Prüfung an rc.0“ (Stunden), auf „Warnungen“ und darauf, welche hohen Risiken übrig bleiben.',
+    steps: [
+      { label: 'Alles mit eingeschaltetem Schalter streichen', run: () => ({ type: 'bulk', label: 'Nachweise eingeschaltet: nicht prüfen', changes: M.changesWhere(state, (it, d) => it.area === 'proofs' && it.needs.includes('uploadsOnIbus'), 'depth', 'skip') }) },
+      { label: 'Job und Verschlüsselung auch', run: () => ({ type: 'bulk', label: 'Job und Verschlüsselung: nicht prüfen', changes: [{ id: 'n-job', field: 'depth', value: 'skip' }, { id: 'n-crypto', field: 'depth', value: 'skip' }] }) },
+      { label: 'Den Job doch als Smoke: er läuft auch bei „aus“', run: () => ({ type: 'set', id: 'n-job', field: 'depth', value: 'smoke', label: 'Stündlicher Job: Tiefe → Smoke' }) },
+      { label: 'Zurück auf den Entwurf', run: () => ({ type: 'resetAll', label: 'Zurück auf den Entwurf' }) },
+    ],
+  },
+  {
+    title: 'Zu wenig Zeit bis Montag',
+    text: 'Fr nachmittags und Mo reichen nicht für alles. Wo lässt sich kürzen, ohne ein hohes Risiko ungeprüft zu lassen?',
+    watch: 'Achte auf „Prüfung an rc.0“ und auf „Warnungen“.',
+    steps: [
+      { label: 'Bestand aus 4.5 nur noch als Smoke', run: () => ({ type: 'bulk', label: 'Bestand: Tiefe → Smoke', changes: M.changesWhere(state, (it, d) => it.kind === 'core' && M.inScope(d) && it.area !== 'upgrade', 'depth', 'smoke') }) },
+      { label: 'Alles mit niedrigem Risiko streichen', run: () => ({ type: 'bulk', label: 'Niedriges Risiko: Tiefe → nicht prüfen', changes: M.changesWhere(state, (it, d) => it.risk === 'niedrig' && M.inScope(d), 'depth', 'skip') }) },
+      { label: 'Falscher Ausweg: Hohes nur als Smoke', run: () => ({ type: 'bulk', label: 'Hohes Risiko, neu: Tiefe → Smoke', changes: M.changesWhere(state, (it, d) => it.risk === 'hoch' && it.kind === 'new' && it.area !== 'upgrade' && M.inScope(d), 'depth', 'smoke') }) },
+      { label: 'Zurück auf den Entwurf', run: () => ({ type: 'resetAll', label: 'Zurück auf den Entwurf' }) },
+    ],
+  },
+];
+
+function renderWalkthroughs() {
+  const sc = SCENARIOS[view.wt.scenario];
+  const running = view.wt.step >= 0;
+  const done = running && view.wt.step >= sc.steps.length;
+  let html = '<h2>Geführte Durchgänge</h2><div class="wt-tabs" role="tablist">';
+  SCENARIOS.forEach((s, i) => {
+    html += '<button class="wt-tab" role="tab" aria-selected="' + (i === view.wt.scenario) + '" data-act="wtPick" data-i="' + i + '">' + esc(s.title) + '</button>';
+  });
+  html += '</div><div class="wt-body"><p>' + esc(sc.text) + '</p><p class="wt-watch">' + esc(sc.watch) + '</p>';
+  html += '<button class="btn primary" data-act="wtStart">' + (running ? 'Neu starten' : 'Durchgang starten') + '</button> <span class="wt-watch" style="font-size:12.5px">Setzt die Prüfliste auf den Entwurf zurück.</span>';
+  html += '<div class="steps">';
+  sc.steps.forEach((st, i) => {
+    const cls = !running ? '' : i < view.wt.step ? 'done' : i === view.wt.step ? 'next' : '';
+    const disabled = !running || i !== view.wt.step;
+    html += '<button class="step ' + cls + '" data-act="wtStep" data-i="' + i + '"' + (disabled ? ' disabled' : '') + '><span class="n"><span>' + (i + 1) + '.</span></span> ' + esc(st.label) + '</button>';
+  });
+  html += '</div>';
+  if (done) html += '<p style="margin-top:10px"><b>Fertig.</b> Spiel frei weiter, oder starte einen anderen Durchgang.</p>';
+  html += '</div>';
+  document.getElementById('walkthroughs').innerHTML = html;
+}
+
+// ---------- summary (the state panel) ----------
+function stat(key, label, value, opts) {
+  opts = opts || {};
+  let delta = '';
+  if (prevSummary && opts.num !== undefined && opts.prev !== undefined && opts.num !== opts.prev) {
+    const diff = opts.num - opts.prev;
+    const text = opts.isMinutes ? (diff > 0 ? '+' : '−') + h(Math.abs(diff)) : (diff > 0 ? '+' : '−') + Math.abs(diff);
+    delta = '<span class="d ' + (diff > 0 ? 'up' : 'down') + '">' + text + '</span>';
+  }
+  const changed = delta ? ' flash' : '';
+  return '<div class="stat ' + (opts.cls || '') + changed + '" title="' + esc(opts.title || '') + '"><div class="k">' + label + '</div><div class="v">' + value + delta + '</div></div>';
+}
+
+function renderSummary(s) {
+  const p = prevSummary;
+  let html = '<div class="wrap"><div class="stats">';
+  html += stat('rc', 'Prüfung an rc.0', s.rc.count + ' · ' + h(s.rc.minutes), { num: s.rc.minutes, prev: p && p.rc.minutes, isMinutes: true, cls: s.rc.minutes > M.RC_BUDGET_MINUTES ? 'warn' : '', title: 'Offene Abläufe an rc.0, grob geschätzt. Rahmen: drei parallele Sessions bis Mo 14.12. mittags, rund ' + h(M.RC_BUDGET_MINUTES) });
+  html += stat('smoke', 'Smoke-Test final', s.smoke.count + ' · ' + h(s.smoke.minutes), { num: s.smoke.count, prev: p && p.smoke.count, cls: s.smoke.minutes > M.SMOKE_BUDGET_MINUTES || s.smoke.count > 12 ? 'warn' : '', title: 'Di 15.12. nachmittags, etwa 10 Kernabläufe in 1 bis 2 Stunden' });
+  html += stat('re', 'Nachprüfung je RC', s.recheck.count + ' · ' + h(s.recheck.minutes), { num: s.recheck.minutes, prev: p && p.recheck.minutes, isMinutes: true, cls: s.recheck.minutes > M.RECHECK_BUDGET_MINUTES ? 'warn' : '', title: 'Berührte Bereiche und Smoke-Test, je neuem Release-Kandidaten. Bereiche wählst du im Reiter „Nachprüfung und Smoke-Test“.' });
+  html += stat('scope', 'Im Umfang', s.inScope + ' <span style="font-weight:400;color:var(--muted);font-size:13px">von ' + s.total + ', ' + s.done + ' erledigt</span>', { num: s.inScope, prev: p && p.inScope });
+  html += stat('agent', 'Agent', s.agent.count + ' · ' + h(s.agent.minutes), { num: s.agent.minutes, prev: p && p.agent.minutes, isMinutes: true, title: 'Offene Abläufe und grob geschätzte Zeit' });
+  html += stat('human', 'Mensch', s.human.count + ' · ' + h(s.human.minutes), { num: s.human.minutes, prev: p && p.human.minutes, isMinutes: true, title: 'Offene Abläufe und grob geschätzte Zeit' });
+  html += stat('conf', 'Konflikte', s.conflicts.length, { num: s.conflicts.length, prev: p && p.conflicts.length, cls: s.conflicts.length ? 'bad' : '' });
+  html += stat('warn', 'Warnungen', s.warnings.length + s.timeWarnings.length, { num: s.warnings.length + s.timeWarnings.length, prev: p && p.warnings.length + p.timeWarnings.length, cls: s.warnings.length + s.timeWarnings.length ? 'warn' : '' });
+  html += stat('q', 'Offene Fragen', s.questions.length, { num: s.questions.length, prev: p && p.questions.length });
+  html += stat('chg', 'Geändert', s.changed, { num: s.changed, prev: p && p.changed, title: 'Abläufe, die vom Entwurf abweichen' });
+  html += '</div><div class="last"><span>';
+  if (state.last) {
+    const names = state.last.ids.map((id) => M.byId[id].title);
+    html += 'Zuletzt: <b>' + esc(state.last.label) + '</b>';
+    if (names.length) html += ' · betrifft ' + (names.length > 4 ? names.length + ' Abläufe' : names.map(fmt).join(', '));
+  } else if (s.changed) {
+    html += 'Stand aus dem Link geladen: ' + s.changed + ' Abläufe weichen vom Entwurf ab („nur geänderte“ zeigt sie).';
+  } else {
+    html += 'Noch nichts geändert. Klick dich durch die Prüfliste oder starte einen Durchgang.';
+  }
+  html += '</span><span class="stat-actions"><button class="btn small" data-act="copyLink">Link kopieren</button><button class="btn small" data-act="resetAll">Alles auf Entwurf</button></span></div></div>';
+  document.getElementById('summary').innerHTML = html;
+}
+
+// ---------- tabs ----------
+function renderTabs(s) {
+  const tabs = [
+    ['list', 'Prüfliste', ITEMS.length],
+    ['prework', 'Schnitt in Prüf-Klärungen', null],
+    ['recheck', 'Nachprüfung und Smoke-Test', null],
+    ['issues', 'Konflikte und Fragen', s.conflicts.length + s.warnings.length + s.timeWarnings.length + s.questions.length, s.conflicts.length > 0],
+    ['markdown', 'Als Antwort für #1651', null],
+  ];
+  document.getElementById('tabs').innerHTML = tabs.map(([k, label, cnt, bad]) =>
+    '<button class="tab" role="tab" aria-selected="' + (view.tab === k) + '" data-act="tab" data-tab="' + k + '">' + label + (cnt != null ? '<span class="cnt' + (bad ? ' bad' : '') + '">' + cnt + '</span>' : '') + '</button>'
+  ).join('');
+}
+
+// ---------- tab: checklist ----------
+function seg(id, field, options, current, proposal) {
+  return '<span class="seg">' + options.map(([value, label]) =>
+    '<button data-act="set" data-id="' + id + '" data-field="' + field + '" data-value="' + value + '" aria-pressed="' + (current === value) + '"' + (proposal === value ? ' class="prop" title="Vorschlag"' : '') + '>' + label + '</button>'
+  ).join('') + '</span>';
+}
+
+function rowHtml(it) {
+  const d = state.decisions[it.id];
+  const p = M.proposalOf(it);
+  const conflicts = M.conflictsOf(it, d);
+  const warnings = M.warningsOf(it, d);
+  const changed = M.isChanged(it, d);
+  const out = !M.inScope(d);
+  const just = state.last && state.last.ids.includes(it.id);
+  const open = view.open.has(it.id);
+  let tags = '';
+  tags += it.kind === 'new' ? '<span class="tag w1">neu in 4.6</span>' : '<span class="tag w2">Bestand</span>';
+  if (it.done) tags += '<a class="tag done" href="https://github.com/ECCdigital/tickets/issues/' + it.ticket + '" target="_blank">erledigt #' + it.ticket + '</a>';
+  else if (it.ticket) tags += '<a class="tag changed" href="https://github.com/ECCdigital/tickets/issues/' + it.ticket + '" target="_blank">Klärung #' + it.ticket + '</a>';
+  if (it.inst) tags += '<span class="tag need">nur ' + esc(it.inst) + '</span>';
+  for (const n of it.needs) tags += '<span class="tag need">' + esc(M.NEEDS[n].label) + '</span>';
+  if (it.question) tags += '<span class="tag q" title="' + esc(it.question) + '">Frage offen</span>';
+  if (changed) tags += '<span class="tag changed">geändert</span>';
+
+  let html = '<div class="row' + (out ? ' out' : '') + (it.done ? ' isdone' : '') + (conflicts.length ? ' conflict' : '') + (just ? ' just' : '') + '" id="row-' + it.id + '">';
+  html += '<div class="row-top"><div class="row-name"><span class="risk ' + it.risk + '" title="Blocker-Risiko ' + it.risk + (it.riskWhy ? ': ' + esc(it.riskWhy) : '') + '"></span>';
+  html += '<button class="title" data-act="toggleOpen" data-id="' + it.id + '">' + fmt(it.title) + '</button>' + tags + '</div>';
+  html += '<div class="controls">';
+  if (it.done) {
+    html += '<label class="chk"><input type="checkbox" data-act="setCheck" data-id="' + it.id + '" data-field="smoke"' + (d.smoke ? ' checked' : '') + '> Smoke-Test</label>';
+  } else {
+    html += seg(it.id, 'depth', M.DEPTHS.map((x) => [x.key, x.short]), d.depth, p.depth);
+    if (!out) {
+      html += seg(it.id, 'who', [['agent', 'Agent'], ['human', 'Mensch']], d.who, p.who);
+      html += '<select data-act="setSelect" data-id="' + it.id + '" data-field="where" title="Wo">' +
+        Object.entries(M.WHERE).map(([k, l]) => '<option value="' + k + '"' + (d.where === k ? ' selected' : '') + '>' + l + (p.where === k ? ' ·' : '') + '</option>').join('') + '</select>';
+      html += '<label class="chk"><input type="checkbox" data-act="setCheck" data-id="' + it.id + '" data-field="smoke"' + (d.smoke ? ' checked' : '') + '> Smoke-Test</label>';
+    }
+  }
+  html += '</div></div>';
+  if (conflicts.length || warnings.length) {
+    html += '<div class="alerts">' + conflicts.map((c) => '<div class="alert c">Konflikt: ' + esc(c) + '</div>').join('') + warnings.map((w) => '<div class="alert w">Warnung: ' + esc(w) + '</div>').join('') + '</div>';
+  }
+  if (open) {
+    html += '<div class="details">';
+    html += '<div class="k">Wie</div><div>' + fmt(it.how) + '</div>';
+    html += '<div class="k">Warum so</div><div>' + fmt(it.why) + '</div>';
+    html += '<div class="k">Blocker-Risiko</div><div>' + it.risk + (it.riskWhy ? ': ' + fmt(it.riskWhy) : '') + '</div>';
+    if (it.question) html += '<div class="k">Offene Frage</div><div>' + fmt(it.question) + '</div>';
+    html += '<div class="k">Vorschlag</div><div>' + (it.done ? 'erledigt' : M.DEPTH[p.depth].label + (M.inScope(p) ? ' · ' + M.WHO[p.who] + ' · ' + M.WHERE[p.where] : '')) + (p.smoke ? ' · im Smoke-Test' : '') +
+      (changed ? ' <button class="btn small" data-act="resetItem" data-id="' + it.id + '">Auf Vorschlag zurück</button>' : '') + '</div>';
+    html += '<div class="k">Notiz</div><div><input type="text" data-act="setNote" data-id="' + it.id + '" value="' + esc(d.note) + '" placeholder="Kommt in die Antwort für #1651"></div>';
+    html += '</div>';
+  }
+  return html + '</div>';
+}
+
+function matchesFilter(it) {
+  const d = state.decisions[it.id];
+  if (view.who !== 'all' && !(M.inScope(d) && d.who === view.who)) return false;
+  if (view.risk === 'hoch' && it.risk !== 'hoch') return false;
+  if (view.risk === 'hochmittel' && it.risk === 'niedrig') return false;
+  if (view.onlyChanged && !M.isChanged(it, d)) return false;
+  if (view.onlyNew && it.kind === 'core') return false;
+  if (view.hideDone && it.done) return false;
+  if (view.onlyFlagged && !(M.conflictsOf(it, d).length || M.warningsOf(it, d).length || it.question)) return false;
+  if (view.q) {
+    const hay = (it.title + ' ' + it.how + ' ' + it.why + ' ' + areaTitle(it.area)).toLowerCase();
+    if (!hay.includes(view.q.toLowerCase())) return false;
+  }
+  return true;
+}
+
+function renderList() {
+  let html = '<div class="filters">';
+  html += '<label>Wer <select data-act="view" data-key="who"><option value="all">alle</option><option value="agent"' + (view.who === 'agent' ? ' selected' : '') + '>Agent</option><option value="human"' + (view.who === 'human' ? ' selected' : '') + '>Mensch</option></select></label>';
+  html += '<label>Risiko <select data-act="view" data-key="risk"><option value="all">alle</option><option value="hoch"' + (view.risk === 'hoch' ? ' selected' : '') + '>nur hoch</option><option value="hochmittel"' + (view.risk === 'hochmittel' ? ' selected' : '') + '>hoch und mittel</option></select></label>';
+  html += '<label><input type="checkbox" data-act="viewCheck" data-key="onlyFlagged"' + (view.onlyFlagged ? ' checked' : '') + '> mit Konflikt, Warnung oder Frage</label>';
+  html += '<label><input type="checkbox" data-act="viewCheck" data-key="onlyChanged"' + (view.onlyChanged ? ' checked' : '') + '> nur geänderte</label>';
+  html += '<label><input type="checkbox" data-act="viewCheck" data-key="onlyNew"' + (view.onlyNew ? ' checked' : '') + '> nur neu in 4.6</label>';
+  html += '<label><input type="checkbox" data-act="viewCheck" data-key="hideDone"' + (view.hideDone ? ' checked' : '') + '> ohne erledigte</label>';
+  html += '<input type="search" data-act="search" placeholder="Suchen …" value="' + esc(view.q) + '">';
+  html += '<button class="btn small" data-act="openAll">Alle aufklappen</button><button class="btn small" data-act="closeAll">Alle zuklappen</button>';
+  html += '</div>';
+  html += '<p class="legend">Punkt = Blocker-Risiko (rot hoch, gelb mittel, grau niedrig). Unterstrichener Knopf und „·“ in der Auswahl = Vorschlag. Titel anklicken für Wie, Warum und Notiz. Grün = Klärung der Karte schon geschlossen.</p>';
+  let shown = 0;
+  for (const a of AREAS) {
+    const its = ITEMS.filter((it) => it.area === a.key && matchesFilter(it));
+    if (!its.length) continue;
+    shown += its.length;
+    const all = ITEMS.filter((it) => it.area === a.key);
+    const scope = all.filter((it) => M.inScope(state.decisions[it.id]));
+    const mins = scope.reduce((m, it) => m + M.minutesOf(it, state.decisions[it.id]), 0);
+    html += '<section class="area"><div class="area-head"><h3>' + esc(a.title) + '</h3>';
+    html += '<span class="meta">' + scope.length + ' von ' + all.length + ' im Umfang · ≈ ' + h(mins) + '</span>';
+    html += '<span class="acts"><button class="btn small" data-act="areaDepth" data-area="' + a.key + '" data-value="smoke">Bereich nur Smoke</button><button class="btn small" data-act="areaDepth" data-area="' + a.key + '" data-value="skip">Bereich streichen</button><button class="btn small" data-act="areaReset" data-area="' + a.key + '">Bereich auf Vorschlag</button></span></div>';
+    html += its.map(rowHtml).join('') + '</section>';
+  }
+  if (!shown) html += '<p class="note">Kein Ablauf passt zu den Filtern.</p>';
+  return html;
+}
+
+// ---------- tab: prework ----------
+function renderPrework() {
+  const groups = M.prework(state, view.groupBy);
+  const fresh = groups.filter((g) => !g.existing);
+  let html = '<p class="note">Aus der Prüfliste entstehen die Prüf-Klärungen auf ibus, jede blockiert die finale Version (Klärung #1656). Abläufe an den Dumps gehen in die bestehende Klärung zum Upgrade (#1653). Erledigte Abläufe fallen weg. Eine Karte = eine Klärung.</p>';
+  html += '<div class="filters"><span class="seg"><button data-act="groupBy" data-value="cut" aria-pressed="' + (view.groupBy === 'cut') + '">entschieden</button><button data-act="groupBy" data-value="area" aria-pressed="' + (view.groupBy === 'area') + '">je Bereich</button><button data-act="groupBy" data-value="person" aria-pressed="' + (view.groupBy === 'person') + '">je Person und Ort</button></span><span class="legend" style="margin:0">' + fresh.length + ' neue Prüf-Klärungen, dazu ' + (groups.length - fresh.length) + ' bestehende</span></div>';
+  html += '<div class="groups">';
+  for (const g of groups) {
+    const who = [...g.who].map((w) => M.WHO[w]).join(' und ');
+    html += '<div class="group"' + (g.existing ? ' style="border-style:dashed"' : '') + '><h4>' + esc(g.title) + '</h4><div class="meta">' + g.entries.length + ' Abläufe · ≈ ' + h(g.minutes) + ' · ' + who + (g.existing ? ' · besteht schon' : '') + '</div><ul>';
+    for (const e of g.entries) {
+      const extra = M.WHO[e.d.who] + ' · ' + M.WHERE[e.d.where];
+      html += '<li><button class="link" data-act="goto" data-id="' + e.item.id + '">' + fmt(e.item.title) + '</button> <span class="m">' + M.DEPTH[e.d.depth].label + ' · ' + esc(extra) + '</span></li>';
+    }
+    html += '</ul></div>';
+  }
+  return html + '</div>';
+}
+
+// ---------- tab: recheck + smoke ----------
+function renderRecheck() {
+  const r = M.recheck(state);
+  const s = M.summarize(state);
+  const smokeItems = ITEMS.filter((it) => state.decisions[it.id].smoke && M.inScope(state.decisions[it.id]));
+  const li = (it, extra) => '<li><button class="link" data-act="goto" data-id="' + it.id + '">' + fmt(it.title) + '</button> <span class="m">' + extra + '</span></li>';
+  let html = '<p class="note"><b>Smoke-Test der finalen Version</b> am Di 15.12. nachmittags (Klärung #1657): jeder Ablauf mit Haken „Smoke-Test“, je ≈ ' + M.SMOKE_MINUTES + ' min. <b>Nachprüfung je neuem Release-Kandidaten</b>: die Bereiche, die ein Fix berührt, in ihrer Tiefe, dazu der Smoke-Test. Welche Bereiche berührt ein Fix? Probier es aus.</p>';
+  html += '<div class="area-picks">' + AREAS.map((a) => '<label><input type="checkbox" data-act="recheckArea" data-area="' + a.key + '"' + (state.recheckAreas.includes(a.key) ? ' checked' : '') + '> ' + esc(a.title) + '</label>').join('') + '</div>';
+  html += '<div class="stats" style="margin-bottom:14px">' +
+    '<div class="stat' + (s.smoke.minutes > M.SMOKE_BUDGET_MINUTES ? ' warn' : '') + '"><div class="k">Smoke-Test final</div><div class="v">' + s.smoke.count + ' · ' + h(s.smoke.minutes) + '</div></div>' +
+    '<div class="stat' + (r.minutes > M.RECHECK_BUDGET_MINUTES ? ' warn' : '') + '"><div class="k">Nachprüfung je RC</div><div class="v">' + (r.affected.length + r.smoke.length) + ' · ' + h(r.minutes) + '</div></div>' +
+    '<div class="stat"><div class="k">Von Fixen berührt</div><div class="v">' + r.affected.length + '</div></div></div>';
+  html += '<div class="groups">';
+  html += '<div class="group"><h4>Smoke-Test der finalen Version</h4><ul>' + (smokeItems.length ? smokeItems.map((it) => li(it, M.WHO[state.decisions[it.id].who] + ' · ' + M.WHERE[state.decisions[it.id].where])).join('') : '<li class="m">Nichts.</li>') + '</ul></div>';
+  html += '<div class="group"><h4>Nachprüfung: von Fixen berührt</h4><ul>' + (r.affected.length ? r.affected.map((e) => li(e.item, M.DEPTH[e.d.depth].label + ' · ' + M.WHO[e.d.who] + ' · ' + M.WHERE[e.d.where])).join('') : '<li class="m">Noch kein Bereich gewählt.</li>') + '</ul></div>';
+  return html + '</div>';
+}
+
+// ---------- tab: issues ----------
+function renderIssues(s) {
+  const li = (cls, e) => '<li class="' + cls + '"><button class="link" data-act="goto" data-id="' + e.item.id + '">' + fmt(e.item.title) + '</button>: ' + fmt(e.text) + '</li>';
+  let html = '<h3>Zeit</h3><ul class="issue-list">' + (s.timeWarnings.length ? s.timeWarnings.map((t) => '<li class="w">' + fmt(t) + '</li>').join('') : '<li>Alles passt in seinen Rahmen.</li>') + '</ul>';
+  html += '<h3>Konflikte <span class="legend">(Regeln von ibus und der Karte #1635 verletzt)</span></h3><ul class="issue-list">' + (s.conflicts.length ? s.conflicts.map((e) => li('c', e)).join('') : '<li>Keine.</li>') + '</ul>';
+  html += '<h3>Warnungen</h3><ul class="issue-list">' + (s.warnings.length ? s.warnings.map((e) => li('w', e)).join('') : '<li>Keine.</li>') + '</ul>';
+  html += '<h3>Offene Fragen</h3><ul class="issue-list">' + (s.questions.length ? s.questions.map((e) => li('q', e)).join('') : '<li>Keine.</li>') + '</ul>';
+  return html;
+}
+
+// ---------- tab: markdown ----------
+function renderMarkdown() {
+  const today = new Date().toLocaleDateString('de-DE');
+  return '<p class="note">Die Prüfliste mit deinen Änderungen als Markdown, zum Einfügen als Antwort in #1651. Der Link oben hält denselben Stand.</p>' +
+    '<p><button class="btn primary" data-act="copyMd">Markdown kopieren</button></p><textarea class="md" id="md" readonly>' + esc(M.toMarkdown(state, today)) + '</textarea>';
+}
+
+// ---------- render ----------
+function render() {
+  const s = M.summarize(state);
+  renderSummary(s);
+  renderWalkthroughs();
+  renderTabs(s);
+  const v = document.getElementById('view');
+  v.innerHTML = view.tab === 'list' ? renderList()
+    : view.tab === 'prework' ? renderPrework()
+    : view.tab === 'recheck' ? renderRecheck()
+    : view.tab === 'issues' ? renderIssues(s)
+    : renderMarkdown();
+}
+
+function gotoItem(id) {
+  view.tab = 'list';
+  view.open.add(id);
+  Object.assign(view, { who: 'all', risk: 'all', onlyFlagged: false, onlyChanged: false, onlyNew: false, hideDone: false, q: '' });
+  render();
+  const el = document.getElementById('row-' + id);
+  if (el) el.scrollIntoView({ block: 'center' });
+}
+
+function copy(text, btn) {
+  const done = () => { const t = btn.textContent; btn.textContent = 'Kopiert'; setTimeout(() => (btn.textContent = t), 1200); };
+  if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, () => prompt('Zum Kopieren:', text));
+  else prompt('Zum Kopieren:', text);
+}
+
+// ---------- events ----------
+const DEPTH_LABEL = (k) => M.DEPTH[k].label;
+document.addEventListener('click', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el || el.disabled) return;
+  const { act, id, field, value } = el.dataset;
+  switch (act) {
+    case 'set': {
+      const it = M.byId[id];
+      const label = it.title + ': ' + (field === 'depth' ? 'Tiefe → ' + DEPTH_LABEL(value) : 'Wer → ' + M.WHO[value]);
+      dispatch({ type: 'set', id, field, value, label });
+      break;
+    }
+    case 'resetItem': dispatch({ type: 'resetItem', id, label: M.byId[id].title + ': auf Vorschlag zurück' }); break;
+    case 'resetAll': dispatch({ type: 'resetAll', label: 'Alles auf den Entwurf zurückgesetzt' }); break;
+    case 'areaDepth':
+      dispatch({ type: 'bulk', label: areaTitle(el.dataset.area) + ': alles → ' + DEPTH_LABEL(value),
+        changes: ITEMS.filter((it) => !it.done && it.area === el.dataset.area && (value === 'skip' || M.inScope(state.decisions[it.id]))).map((it) => ({ id: it.id, field: 'depth', value })) });
+      break;
+    case 'areaReset': {
+      const changes = [];
+      for (const it of ITEMS.filter((x) => x.area === el.dataset.area)) {
+        const p = M.proposalOf(it);
+        for (const f of ['depth', 'who', 'where', 'smoke']) changes.push({ id: it.id, field: f, value: p[f] });
+      }
+      dispatch({ type: 'bulk', label: areaTitle(el.dataset.area) + ': auf Vorschlag zurück', changes });
+      break;
+    }
+    case 'toggleOpen': view.open.has(id) ? view.open.delete(id) : view.open.add(id); render(); break;
+    case 'openAll': ITEMS.forEach((it) => view.open.add(it.id)); render(); break;
+    case 'closeAll': view.open.clear(); render(); break;
+    case 'tab': view.tab = el.dataset.tab; render(); break;
+    case 'groupBy': view.groupBy = value; render(); break;
+    case 'goto': gotoItem(id); break;
+    case 'copyLink': copy(location.href, el); break;
+    case 'copyMd': copy(document.getElementById('md').value, el); break;
+    case 'wtPick': view.wt = { scenario: +el.dataset.i, step: -1 }; render(); break;
+    case 'wtStart':
+      view.wt.step = 0;
+      dispatch({ type: 'resetAll', label: 'Durchgang „' + SCENARIOS[view.wt.scenario].title + '“ gestartet: Entwurf geladen' });
+      break;
+    case 'wtStep': {
+      const st = SCENARIOS[view.wt.scenario].steps[+el.dataset.i];
+      view.wt.step++;
+      if (st.tab) view.tab = st.tab;
+      dispatch(st.run());
+      break;
+    }
+  }
+});
+
+document.addEventListener('change', (ev) => {
+  const el = ev.target.closest('[data-act]');
+  if (!el) return;
+  const { act, id, field, key } = el.dataset;
+  const it = id && M.byId[id];
+  switch (act) {
+    case 'setSelect': dispatch({ type: 'set', id, field, value: el.value, label: it.title + ': Wo → ' + M.WHERE[el.value] }); break;
+    case 'setCheck': dispatch({ type: 'set', id, field, value: el.checked, label: it.title + (el.checked ? ': in den Smoke-Test' : ': aus dem Smoke-Test') }); break;
+    case 'setNote': dispatch({ type: 'set', id, field: 'note', value: el.value.trim(), label: it.title + ': Notiz' }); break;
+    case 'view': view[key] = el.value; render(); break;
+    case 'viewCheck': view[key] = el.checked; render(); break;
+    case 'recheckArea': {
+      const areas = el.checked ? state.recheckAreas.concat(el.dataset.area) : state.recheckAreas.filter((a) => a !== el.dataset.area);
+      dispatch({ type: 'setRecheckAreas', areas, label: 'Nachprüfung: ' + (areas.length ? areas.map(areaTitle).join(', ') : 'kein Bereich') });
+      break;
+    }
+  }
+});
+
+document.addEventListener('input', (ev) => {
+  if (ev.target.dataset.act !== 'search') return;
+  view.q = ev.target.value;
+  const pos = ev.target.selectionStart;
+  render();
+  const s = document.querySelector('[data-act="search"]');
+  s.focus();
+  s.setSelectionRange(pos, pos);
+});
+
+render();
+</script>
+</body>
+</html>
