@@ -24,6 +24,9 @@ const {
 } = require("../../../commons/utilities/user-id-utils");
 const PdfService = require("../../../commons/pdf-service/pdf-service");
 const {
+  isValidVatId,
+} = require("../../../commons/entities/application/payment/invoiceApplication");
+const {
   isValidBookingLayout,
 } = require("../../../commons/pdf-service/pdf-booking-layout");
 const {
@@ -174,6 +177,21 @@ function validateLegalDocumentsField(body) {
     getLegalDocumentsError(body.legalDocuments) ||
     getLegalDocumentAddressError(body.legalDocuments)
   );
+}
+
+/**
+ * The tenant's VAT ID on the invoice application, if the request sends one:
+ * two letters of country code, then digits and letters (ECCdigital/tickets#1600).
+ */
+function validateTenantVatIdField(body) {
+  if (!Array.isArray(body.applications)) {
+    return null;
+  }
+  const invoice = body.applications.find((app) => app?.id === "invoice");
+  if (!invoice || isValidVatId(invoice.tenantVatId)) {
+    return null;
+  }
+  return "Invalid tenantVatId. Two letters of country code, then digits and letters, e.g. DE123456789";
 }
 
 const logger = createComponentLogger("tenant-controller");
@@ -420,6 +438,11 @@ class TenantController {
         return response.status(400).send(descriptionError);
       }
 
+      const tenantVatIdError = validateTenantVatIdField(request.body);
+      if (tenantVatIdError) {
+        return response.status(400).send(tenantVatIdError);
+      }
+
       // The settings of customer uploads, checked as at a change: with the
       // defaults for what the request leaves out.
       if (
@@ -589,6 +612,11 @@ class TenantController {
       const descriptionError = validateDescriptionField(request.body);
       if (descriptionError) {
         return response.status(400).send(descriptionError);
+      }
+
+      const tenantVatIdError = validateTenantVatIdField(request.body);
+      if (tenantVatIdError) {
+        return response.status(400).send(tenantVatIdError);
       }
 
       if (

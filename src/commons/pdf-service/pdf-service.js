@@ -559,6 +559,7 @@ class PdfService {
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
       location: tenant.location,
+      ...PdfService._tenantTaxData(tenant),
       totalAmount: formatters.formatAmount(booking.priceEur),
       invoiceDate: formatters.formatDate(new Date()),
       bookingId: booking.id,
@@ -621,6 +622,7 @@ class PdfService {
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
       mainContent,
       location: tenant.location,
+      ...PdfService._tenantTaxData(tenant),
       totalAmount: formatters.formatAmount(totals.bruttoEur),
       bookingId: groupBookingId,
       bookings: bookingRows,
@@ -731,6 +733,7 @@ class PdfService {
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
       location: tenant.location,
+      ...PdfService._tenantTaxData(tenant),
       totalAmount: formatters.formatNegativeCurrency(
         calculation.refundAmountEur,
       ),
@@ -842,6 +845,7 @@ class PdfService {
       invoiceAddress: PdfService._buildAddressHtml(booking),
       mainContent,
       location: tenant.location,
+      ...PdfService._tenantTaxData(tenant),
       totalAmount: formatters.formatNegativeCurrency(amountEur),
       bookingId: booking.id,
       items,
@@ -960,6 +964,7 @@ class PdfService {
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
       mainContent,
       location: tenant.location,
+      ...PdfService._tenantTaxData(tenant),
       totalAmount: formatters.formatNegativeCurrency(amountEur),
       bookingId: groupBookingId,
       totals,
@@ -1110,6 +1115,7 @@ class PdfService {
       invoiceAddress: PdfService._buildAddressHtml(bookings[0]),
       mainContent,
       location: tenant.location,
+      ...PdfService._tenantTaxData(tenant),
       totalAmount: formatters.formatNegativeCurrency(totals.bruttoEur),
       bookingId: groupBookingId,
       bookings: bookingRows,
@@ -1315,6 +1321,24 @@ class PdfService {
 
   static _renderPartial(name, data) {
     return Handlebars.renderPartial(name, data);
+  }
+
+  /**
+   * The tenant's tax details as issuer, from its invoice app: `tenantVatId`
+   * and `tenantTaxNumber`, empty when not set or without an invoice app.
+   * Read from the tenant already loaded, whose applications come decrypted.
+   *
+   * @param {Object|null} tenant
+   * @returns {{tenantVatId: string, tenantTaxNumber: string}}
+   */
+  static _tenantTaxData(tenant) {
+    const invoiceApp = tenant?.applications?.find(
+      (app) => app.id === "invoice",
+    );
+    return {
+      tenantVatId: invoiceApp?.tenantVatId || "",
+      tenantTaxNumber: invoiceApp?.tenantTaxNumber || "",
+    };
   }
 
   /**

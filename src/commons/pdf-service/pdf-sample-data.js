@@ -78,6 +78,12 @@ function sumItems(items) {
   return items.reduce((sum, item) => sum + item.totalPriceEur, 0);
 }
 
+/** The tenant's tax details as issuer, from its invoice app. */
+const SAMPLE_TENANT_TAX = Object.freeze({
+  tenantVatId: "DE123456789",
+  tenantTaxNumber: "12/345/67890",
+});
+
 const SAMPLE_ADDRESS =
   "Musterfirma GmbH<br/>\nMax Mustermann<br/>\nMusterstraße 12<br/>\n12345 Musterstadt";
 
@@ -212,6 +218,7 @@ function buildInvoiceSampleData(
     invoiceAddress: SAMPLE_ADDRESS,
     mainContent: renderedTable,
     location: "Musterstadt",
+    ...SAMPLE_TENANT_TAX,
     totalAmount: formatters.formatAmount(bruttoEur),
     bookingId: SAMPLE_BOOKING.id,
     bookingPeriod: booking.period,
@@ -396,6 +403,7 @@ function buildCancellationSampleData(
     mainContent: settlementTable,
     settlement,
     location: "Musterstadt",
+    ...SAMPLE_TENANT_TAX,
     totalAmount: formatters.formatNegativeCurrency(calculation.refundAmountEur),
     bookingId: SAMPLE_BOOKING.id,
     booking,
@@ -453,6 +461,7 @@ function buildWithdrawalSampleData(
     mainContent: settlementTable,
     settlement,
     location: "Musterstadt",
+    ...SAMPLE_TENANT_TAX,
     totalAmount: formatters.formatNegativeCurrency(original.bruttoEur),
     bookingId: SAMPLE_BOOKING.id,
     booking,
