@@ -20,6 +20,10 @@ const {
   buildSampleData,
 } = require("../src/commons/pdf-service/pdf-sample-data");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
+const Tenant = require("../src/commons/entities/tenant/tenant");
+const {
+  TenantController,
+} = require("../src/platform/api/controllers/tenant-controller");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const {
   BookableManager,
@@ -57,11 +61,86 @@ describe("the tenant's tax details on the invoice application", function () {
     assert.strictEqual(app.tenantTaxNumber, "12 / 3");
   });
 
+  it("keeps the VAT ID in capitals", function () {
+    const app = new InvoiceApplication(
+      invoiceApp({ tenantVatId: " de123456789 " }),
+    );
+
+    assert.strictEqual(app.tenantVatId, "DE123456789");
+  });
+
   it("are empty when not set", function () {
     const app = new InvoiceApplication(invoiceApp());
 
     assert.strictEqual(app.tenantVatId, "");
     assert.strictEqual(app.tenantTaxNumber, "");
+  });
+});
+
+describe("the tenant's VAT ID on saving the tenant", function () {
+  function response() {
+    return {
+      status: sinon.stub().returnsThis(),
+      send: sinon.stub().returnsThis(),
+      sendStatus: sinon.stub().returnsThis(),
+    };
+  }
+
+  function update(app) {
+    const tenant = new Tenant({ id: "tenant-1", name: "Tenant" });
+    sinon.stub(TenantManager, "getTenant").resolves(tenant);
+    const storeTenant = sinon
+      .stub(TenantManager, "storeTenant")
+      .callsFake(async (value) => value);
+    const res = response();
+    return TenantController.updateTenant(
+      {
+        user: { id: "admin-1" },
+        body: { id: "tenant-1", applications: [invoiceApp(app)] },
+      },
+      res,
+    ).then(() => ({ storeTenant, res }));
+  }
+
+  afterEach(function () {
+    sinon.restore();
+  });
+
+  for (const tenantVatId of ["123456789", "DE 123456789", "D1"]) {
+    it(`refuses the malformed "${tenantVatId}" with 400`, async function () {
+      const { storeTenant, res } = await update({ tenantVatId });
+
+      assert.strictEqual(res.status.calledWith(400), true);
+      assert.ok(res.send.firstCall.args[0].includes("tenantVatId"));
+      assert.strictEqual(storeTenant.called, false);
+    });
+  }
+
+  for (const tenantVatId of ["", " DE123456789 ", "de123456789"]) {
+    it(`does not refuse "${tenantVatId}"`, async function () {
+      const { res } = await update({ tenantVatId });
+
+      assert.strictEqual(res.status.calledWith(400), false);
+    });
+  }
+
+  it("refuses a malformed VAT ID before creating a tenant", async function () {
+    const res = response();
+
+    await TenantController.createTenant(
+      {
+        user: { id: "admin-1" },
+        body: {
+          name: "Verein",
+          contactName: "Alex",
+          mail: "alex@example.org",
+          applications: [invoiceApp({ tenantVatId: "123" })],
+        },
+      },
+      res,
+    );
+
+    assert.strictEqual(res.status.calledWith(400), true);
   });
 });
 

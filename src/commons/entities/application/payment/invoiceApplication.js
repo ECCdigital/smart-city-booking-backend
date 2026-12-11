@@ -7,6 +7,18 @@ const ACCOUNT_FIELDS = Object.freeze(["bank", "iban", "bic", "accountHolder"]);
 /** Text trimmed at its edges, anything else "". */
 const trimmedText = (value) => (typeof value === "string" ? value.trim() : "");
 
+/** Two letters of country code, then digits and letters, e.g. DE123456789. */
+const VAT_ID_PATTERN = /^[A-Z]{2}[A-Z0-9]+$/;
+
+/** A VAT ID trimmed at its edges and in capitals, anything else "". */
+const normalizeVatId = (value) => trimmedText(value).toUpperCase();
+
+/** Whether a VAT ID is valid: empty is, since it is optional. */
+const isValidVatId = (value) => {
+  const vatId = normalizeVatId(value);
+  return vatId === "" || VAT_ID_PATTERN.test(vatId);
+};
+
 class InvoiceApplication extends PaymentApplication {
   constructor(params) {
     super({ id: "invoice", title: "Rechnung", ...params });
@@ -16,7 +28,7 @@ class InvoiceApplication extends PaymentApplication {
     this.accountHolder = params.accountHolder || "";
     // The tenant's tax details as issuer of the invoice, not the users'
     // `vatId`. Stored in plain text: they stand on every invoice anyway.
-    this.tenantVatId = trimmedText(params.tenantVatId);
+    this.tenantVatId = normalizeVatId(params.tenantVatId);
     this.tenantTaxNumber = trimmedText(params.tenantTaxNumber);
     this.daysUntilPaymentDue = params.daysUntilPaymentDue ?? null;
     this.permittedUsers = params.permittedUsers || [];
@@ -69,3 +81,4 @@ class InvoiceApplication extends PaymentApplication {
 
 module.exports = InvoiceApplication;
 module.exports.ACCOUNT_FIELDS = ACCOUNT_FIELDS;
+module.exports.isValidVatId = isValidVatId;
