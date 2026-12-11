@@ -4,6 +4,9 @@ const SecurityUtils = require("../../../utilities/security-utils");
 /** The tenant's bank account: stored only encrypted (ECCdigital/tickets#16). */
 const ACCOUNT_FIELDS = Object.freeze(["bank", "iban", "bic", "accountHolder"]);
 
+/** Text trimmed at its edges, anything else "". */
+const trimmedText = (value) => (typeof value === "string" ? value.trim() : "");
+
 class InvoiceApplication extends PaymentApplication {
   constructor(params) {
     super({ id: "invoice", title: "Rechnung", ...params });
@@ -11,6 +14,10 @@ class InvoiceApplication extends PaymentApplication {
     this.iban = params.iban || "";
     this.bic = params.bic || "";
     this.accountHolder = params.accountHolder || "";
+    // The tenant's tax details as issuer of the invoice, not the users'
+    // `vatId`. Stored in plain text: they stand on every invoice anyway.
+    this.tenantVatId = trimmedText(params.tenantVatId);
+    this.tenantTaxNumber = trimmedText(params.tenantTaxNumber);
     this.daysUntilPaymentDue = params.daysUntilPaymentDue ?? null;
     this.permittedUsers = params.permittedUsers || [];
     this.permittedRoles = params.permittedRoles || [];
@@ -50,6 +57,8 @@ class InvoiceApplication extends PaymentApplication {
       iban: { type: Object, default: "" },
       bic: { type: Object, default: "" },
       accountHolder: { type: Object, default: "" },
+      tenantVatId: { type: String, default: "" },
+      tenantTaxNumber: { type: String, default: "" },
       daysUntilPaymentDue: { type: Number, default: null },
       permittedUsers: { type: [String], default: [] },
       permittedRoles: { type: [String], default: [] },
