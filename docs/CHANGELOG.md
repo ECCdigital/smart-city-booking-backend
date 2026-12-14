@@ -7,7 +7,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
-## [4.6.0] — rc.0, 2026-12-11
+## [4.6.0] — 2026-12-14
 
 Upgrading from 4.5: read the [upgrade notes](migrations/v4.6-upgrade.md) first. Roll out backend, Admin UI 4.6.0 and Storefront 1.5.0 together, the backend first.
 
