@@ -7,6 +7,12 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+## [4.4.5] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
+
 ## [4.4.4] — 2026-12-07
 
 ### Fixed
