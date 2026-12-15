@@ -207,6 +207,75 @@ describe("BookingCheckout.createBooking — mandatory addons are never priced tw
     assert.strictEqual(stored.priceEur, 3 * PARENT_PRICE + 3 * ADDON_PRICE);
   });
 
+  // ECCdigital/tickets#250: the room is the mandatory addon of its own
+  // optional addon.
+  describe("a room its optional drinks require", function () {
+    const ROOM_PRICE = 100;
+    const DRINKS_PRICE = 2;
+    const CART = [
+      { bookableId: "room", amount: 1 },
+      { bookableId: "drinks", amount: 10 },
+    ];
+
+    async function book({ capacity, roomEntry }) {
+      const priced = (priceEur) => [
+        { priceEur, interval: { start: null, end: null } },
+      ];
+      const storeBooking = stubManagers({
+        room: plainBookable({
+          id: "room",
+          title: "Room",
+          amount: capacity,
+          priceCategories: priced(ROOM_PRICE),
+          checkoutBookableIds: [{ bookableId: "drinks", mandatory: false }],
+        }),
+        drinks: plainBookable({
+          id: "drinks",
+          title: "Drinks",
+          amount: 100,
+          priceCategories: priced(DRINKS_PRICE),
+          checkoutBookableIds: [{ bookableId: "room", ...roomEntry }],
+        }),
+      });
+      await BookingCheckout.createBooking({
+        tenantId: TENANT_ID,
+        user: { id: CUSTOMER_ID },
+        simulate: false,
+        bookingAttempt: {
+          timeBegin: TIME_BEGIN,
+          timeEnd: TIME_END,
+          bookableItems: CART.map((item) => ({ ...item })),
+          name: "Kunde",
+          mail: CUSTOMER_ID,
+          paymentProvider: "invoice",
+        },
+      });
+      const stored = storeBooking.firstCall.args[0];
+      return {
+        amounts: stored.bookableItems.map((item) => item.amount),
+        priceEur: stored.priceEur,
+      };
+    }
+
+    it("is booked once where its amount is free", async function () {
+      const booked = await book({
+        capacity: 1,
+        roomEntry: { mandatory: true, freeAmount: true },
+      });
+
+      assert.deepStrictEqual(booked, { amounts: [1, 10], priceEur: 120 });
+    });
+
+    it("follows the drinks where its amount is synchronous", async function () {
+      const booked = await book({
+        capacity: 20,
+        roomEntry: { mandatory: true },
+      });
+
+      assert.deepStrictEqual(booked, { amounts: [10, 10], priceEur: 1020 });
+    });
+  });
+
   it("resolves the same items on the checkout path as resolveCheckoutItems on the validate path", async function () {
     const addon = plainBookable({
       id: "addon-a",
@@ -278,5 +347,210 @@ describe("BookingCheckout.createBooking — mandatory addons are never priced tw
       prices.userPriceEur,
       stored.priceEur - stored.vatIncludedEur,
     );
+  });
+});
+
+/** Every order the given cart items can stand in. */
+function ordersOf(items) {
+  if (items.length <= 1) return [items];
+  return items.flatMap((item, i) =>
+    ordersOf([...items.slice(0, i), ...items.slice(i + 1)]).map((rest) => [
+      item,
+      ...rest,
+    ]),
+  );
+}
+
+describe("resolveCheckoutItems — the amount of a mandatory addon", function () {
+  const {
+    BookableManager,
+  } = require("../src/commons/data-managers/bookable-manager");
+
+  afterEach(function () {
+    sinon.restore();
+  });
+
+  const SYNCHRONOUS = (bookableId) => ({ bookableId, mandatory: true });
+  const FREE = (bookableId) => ({
+    bookableId,
+    mandatory: true,
+    freeAmount: true,
+  });
+
+  /** The resolved cart as `{ bookableId: amount }`, one key per position. */
+  async function resolve(addonsById, cart) {
+    sinon.restore();
+    sinon.stub(BookableManager, "getBookable").callsFake(async (id) => ({
+      id,
+      checkoutBookableIds: addonsById[id] ?? [],
+    }));
+    const items = await resolveCheckoutItems(
+      cart.map(([bookableId, amount]) => ({ bookableId, amount })),
+      TENANT_ID,
+    );
+    const ids = items.map((item) => item.bookableId);
+    assert.strictEqual(new Set(ids).size, ids.length, `twice in: ${ids}`);
+    return Object.fromEntries(
+      items.map((item) => [item.bookableId, item.amount]),
+    );
+  }
+
+  describe("synchronous", function () {
+    it("has the amount of the position that requires it, whatever was sent", async function () {
+      const addons = { room: [SYNCHRONOUS("cleaning")] };
+
+      assert.deepStrictEqual(await resolve(addons, [["room", 3]]), {
+        room: 3,
+        cleaning: 3,
+      });
+      for (const sent of [1, 5]) {
+        assert.deepStrictEqual(
+          await resolve(addons, [
+            ["room", 3],
+            ["cleaning", sent],
+          ]),
+          { room: 3, cleaning: 3 },
+        );
+      }
+    });
+
+    it("has it as the lead position too", async function () {
+      assert.deepStrictEqual(
+        await resolve({ drinks: [SYNCHRONOUS("room")] }, [
+          ["room", 1],
+          ["drinks", 10],
+        ]),
+        { room: 10, drinks: 10 },
+      );
+    });
+
+    it("has the largest of several, in every order of the cart", async function () {
+      const addons = {
+        drinks: [SYNCHRONOUS("room")],
+        video: [SYNCHRONOUS("room")],
+      };
+
+      for (const cart of ordersOf([
+        ["room", 5],
+        ["drinks", 10],
+        ["video", 1],
+      ])) {
+        assert.deepStrictEqual(await resolve(addons, cart), {
+          room: 10,
+          drinks: 10,
+          video: 1,
+        });
+      }
+    });
+
+    it("wins over a position that leaves the amount free", async function () {
+      const addons = {
+        drinks: [SYNCHRONOUS("room")],
+        video: [FREE("room")],
+      };
+
+      for (const cart of ordersOf([
+        ["room", 1],
+        ["drinks", 10],
+        ["video", 1],
+      ])) {
+        assert.strictEqual((await resolve(addons, cart)).room, 10);
+      }
+    });
+
+    it("follows an amount that itself follows another, in every order", async function () {
+      const addons = {
+        drinks: [SYNCHRONOUS("room")],
+        room: [SYNCHRONOUS("cleaning")],
+      };
+
+      for (const cart of ordersOf([
+        ["room", 1],
+        ["drinks", 10],
+        ["cleaning", 1],
+      ])) {
+        assert.deepStrictEqual(await resolve(addons, cart), {
+          room: 10,
+          drinks: 10,
+          cleaning: 10,
+        });
+      }
+    });
+
+    it("brings the addons of an added addon along, so a resolved cart stays as it is", async function () {
+      const addons = {
+        drinks: [SYNCHRONOUS("room")],
+        room: [SYNCHRONOUS("cleaning"), FREE("key")],
+      };
+      const once = await resolve(addons, [["drinks", 4]]);
+
+      assert.deepStrictEqual(once, { drinks: 4, room: 4, cleaning: 4, key: 1 });
+      assert.deepStrictEqual(await resolve(addons, Object.entries(once)), once);
+    });
+
+    it("is the larger amount of two that require each other", async function () {
+      const addons = {
+        room: [SYNCHRONOUS("drinks")],
+        drinks: [SYNCHRONOUS("room")],
+      };
+
+      for (const cart of ordersOf([
+        ["room", 2],
+        ["drinks", 7],
+      ])) {
+        assert.deepStrictEqual(await resolve(addons, cart), {
+          room: 7,
+          drinks: 7,
+        });
+      }
+    });
+
+    it("is one position where the cart sent several", async function () {
+      assert.deepStrictEqual(
+        await resolve({ room: [SYNCHRONOUS("cleaning")] }, [
+          ["room", 3],
+          ["cleaning", 3],
+          ["cleaning", 2],
+        ]),
+        { room: 3, cleaning: 3 },
+      );
+    });
+  });
+
+  describe("set freely", function () {
+    it("keeps the chosen amount in every order of the cart", async function () {
+      const addons = { drinks: [FREE("room")], video: [FREE("room")] };
+
+      for (const cart of ordersOf([
+        ["room", 1],
+        ["drinks", 10],
+        ["video", 1],
+      ])) {
+        assert.deepStrictEqual(await resolve(addons, cart), {
+          room: 1,
+          drinks: 10,
+          video: 1,
+        });
+      }
+    });
+
+    it("adds a missing one once", async function () {
+      assert.deepStrictEqual(
+        await resolve({ drinks: [FREE("room")] }, [["drinks", 10]]),
+        { drinks: 10, room: 1 },
+      );
+    });
+
+    it("takes one sent without a unit as missing", async function () {
+      for (const amount of [0, -2, null, undefined]) {
+        assert.deepStrictEqual(
+          await resolve({ drinks: [FREE("room")] }, [
+            ["drinks", 10],
+            ["room", amount],
+          ]),
+          { drinks: 10, room: 1 },
+        );
+      }
+    });
   });
 });

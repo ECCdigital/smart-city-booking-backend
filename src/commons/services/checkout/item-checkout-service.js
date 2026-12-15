@@ -78,7 +78,7 @@ class ItemCheckoutService {
    *   for each instance.
    * @param {number} [amountInBooking] Units of this bookable the whole booking
    *   counts against the bookable's maximum per booking: the sum over the
-   *   booking's chosen positions of it, 0 for a mandatory addon. Defaults to
+   *   booking's positions of it, mandatory addons included. Defaults to
    *   `amount`, the item alone.
    * @param {number|null} [manualPriceEur] Explicit net price per unit entered by
    *   the admin. Honored only under ADMIN_MANUAL, where it replaces the

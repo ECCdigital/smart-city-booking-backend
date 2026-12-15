@@ -187,23 +187,20 @@ class BundleCheckoutService {
   /**
    * Units of each bookable the booking counts against its maximum per
    * booking, or null where no checks run.
-   * @returns {Promise<Map<string, number>|null>}
+   * @returns {Map<string, number>|null}
    */
-  async _amountsInBooking() {
+  _amountsInBooking() {
     if (!checkoutPolicy.runsChecks(this.policy)) {
       return null;
     }
     if (!this._countedAmounts) {
-      this._countedAmounts = await countAmountsInBooking(
-        this.bookableItems,
-        this.tenant,
-      );
+      this._countedAmounts = countAmountsInBooking(this.bookableItems);
     }
     return this._countedAmounts;
   }
 
   async createItemCheckoutService(bookableItem) {
-    const amountsInBooking = await this._amountsInBooking();
+    const amountsInBooking = this._amountsInBooking();
     const itemCheckoutService = new ItemCheckoutService(
       {
         user: this.user,

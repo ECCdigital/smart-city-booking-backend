@@ -11,6 +11,7 @@ Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. 
 
 ### Added
 
+- Amount of a mandatory add-on ([ECCdigital/tickets#250](https://github.com/ECCdigital/tickets/issues/250)): an entry of `checkoutBookableIds` takes `freeAmount` beside `mandatory`. With `true` the add-on keeps the amount chosen and is added once where the cart lacks it; without it, as in every existing entry, its amount stays synchronous with the position that requires it. Needs the Admin UI and the Storefront of the same release to set and show it
 - View of the cancellation page ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): `GET /api/:tenant/bookings/:id/request-reject?token=` answers the holder of the signed cancellation link whether the booking can be cancelled, and the refund
 - Preview of the confirmation ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): `GET …/hooks/:hookId/cancellation-refund-preview` also answers the `bookings` of the request, each with its refund or why it can no longer be cancelled, with the tenant's hint
 - Cancellation request for a whole series ([ECCdigital/tickets#1712](https://github.com/ECCdigital/tickets/issues/1712)): `POST …/request-reject` takes `scope: "series"` with the link of any of its dates. The booker gets one mail to confirm, with the dates and the sum of their refund
@@ -20,6 +21,7 @@ Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. 
 ### Changed
 
 - A medium in public use stays public ([ECCdigital/tickets#181](https://github.com/ECCdigital/tickets/issues/181)): `PATCH /api/v2/:tenant/media/:id` with `visibility: "intern"` answers `409 media_in_use` with the usage proof also while a bookable or an event with a publication wish (`isPublic` or `isListedInCatalog`) or a legal document of the tenant holds the medium, as before for the branding and the Hero. Before, visitors without a sign-in could no longer load it there, and nothing warned of it. An offer without the wish, a booking and the legal documents of the instance do not block
+- The maximum per booking (`maxAmountPerBooking`) also counts mandatory add-ons ([ECCdigital/tickets#250](https://github.com/ECCdigital/tickets/issues/250)). **A mandatory add-on with a small maximum now allows less than before:** with a maximum of 1 and a synchronous amount, the offer that requires it can be booked once per booking, 2 are refused with `checkout.max_amount_per_booking_exceeded`. Raise or empty the maximum of such add-ons, or set their amount free
 - Confirming a cancellation request ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): with `STORE_FRONT_URL` the link of the second mail leads to the storefront; links sent before still cancel. It is refused after the end and where the policy now forbids it
 - **Breaking**: a cancellation request takes the signed token of the cancellation link ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)), else `404`; `reason` is mandatory, an IBAN or BIC given is checked. With `STORE_FRONT_URL` the link leads to the storefront; links sent before no longer take a request
 - At most one cancellation request is open per booking ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a new one replaces every older one with its bank details, and the link of a replaced one answers `404`
@@ -30,6 +32,7 @@ Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. 
 
 ### Fixed
 
+- A mandatory add-on required by several positions no longer takes the amount of the last one ([ECCdigital/tickets#250](https://github.com/ECCdigital/tickets/issues/250)): the largest applies in every order of the cart. The mandatory add-ons of an add-on are added too, and a synchronous add-on sent as several positions is booked as one
 - Every end of a booking now drops its open cancellation request with the bank details ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a direct cancellation, one by the administration and the acceptance of a withdrawal
 - A cancellation request and another change of the booking at the same moment no longer undo each other ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706))
 - The end of an event is read in Berlin time, whatever time zone the server runs in ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): on a server in UTC a ticket could be cancelled up to two hours after it, and its uploads were deleted that much later
