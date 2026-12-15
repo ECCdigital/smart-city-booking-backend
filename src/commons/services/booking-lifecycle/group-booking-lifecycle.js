@@ -54,6 +54,7 @@ const {
   requestBankDetailsOf,
   withdrawnRefundOf,
   withdrawalRequestPayloadOf,
+  cancellationRequestPayloadOf,
 } = require("./booking-lifecycle");
 const {
   REQUEST_CHANGED,
@@ -74,6 +75,7 @@ const {
 } = require("./booking-log");
 const {
   CancellationRefundService,
+  CANCELLATION_ORIGINS,
   refundBankDetails,
 } = require("../payment/cancellation-refund-service");
 const {
@@ -82,7 +84,10 @@ const {
   ForbiddenError,
   NotFoundError,
 } = require("../../../errors/BaseError");
-const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
+const {
+  BookingHook,
+  BOOKING_HOOK_TYPES,
+} = require("../../entities/booking/bookingHook");
 const { decryptBankDetails } = require("../../utilities/bank-details");
 
 /**
@@ -235,12 +240,21 @@ function createGroupBookingLifecycle(adapters) {
     return { group: narrowed(loaded.group, bookings), bookings, from };
   }
 
-  /** The group and its members in the group's order, in whatever state. */
-  async function loadMembers(tenantId, groupBookingId) {
-    const group = await store.getGroup(tenantId, groupBookingId);
-    if (!group) {
+  /**
+   * The group and its members in the group's order, in whatever state; with
+   * `bookingIds` narrowed to the members they name, the others not read.
+   */
+  async function loadMembers(tenantId, groupBookingId, bookingIds = null) {
+    const loaded = await store.getGroup(tenantId, groupBookingId);
+    if (!loaded) {
       throw new NotFoundError("group_booking_not_found", { groupBookingId });
     }
+    const group = bookingIds
+      ? {
+          ...loaded,
+          bookingIds: loaded.bookingIds.filter((id) => bookingIds.includes(id)),
+        }
+      : loaded;
     const found = await store.getMany(tenantId, group.bookingIds);
     const byId = new Map(found.map((booking) => [booking.id, booking]));
     const missing = group.bookingIds.filter((id) => !byId.has(id));
@@ -278,7 +292,8 @@ function createGroupBookingLifecycle(adapters) {
   /**
    * The write of the one hook of every member whose state stays, each
    * expected in its own state: `hookOf(booking)` names the hook added
-   * (`push`) or removed (`pull`) and the conflict where it does not fit
+   * (`push`), removed (`pull`) or put in place of those of its type
+   * (`replace`) and the conflict where it does not fit
    * (`BookingManager.storeBookingIfStatus`).
    */
   function saveHooksEach(bookings, transition, hookOf) {
@@ -805,6 +820,76 @@ function createGroupBookingLifecycle(adapters) {
   }
 
   /**
+   * The cancellation request of several dates of a series at once, those
+   * `bookingIds` names: which ones their booker can still cancel decides
+   * `cancellation-request-service.js`. Each keeps its state and gets the
+   * very same hook `REJECT` in place of every older one - one id, one
+   * reason, one set of encrypted bank details -, so one link confirms them
+   * all and a later request for one date replaces it there alone. They must
+   * share one state, and each is written only while it is in it
+   * (`ConflictError invalid_transition`); where one write fails, every date
+   * has back what it had. The customer gets one mail to confirm, naming
+   * those dates and the sum of their refund.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, bookingIds: string[], reason?: string, bankDetails?: Object|null }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function requestCancel(
+    tenantId,
+    groupBookingId,
+    {
+      trigger,
+      actorId = null,
+      bookingIds,
+      reason = "",
+      bankDetails = null,
+    } = {},
+  ) {
+    const transition = TRANSITION.REQUEST_CANCEL;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
+
+    const [{ group, bookings }, tenant] = await Promise.all([
+      loadMembers(tenantId, groupBookingId, bookingIds),
+      loadTenant(tenantId),
+    ]);
+    const from = sharedStatusOf(run, bookings);
+    for (const booking of bookings) {
+      nextStateOf(run, group, from, booking);
+    }
+
+    const hook = BookingHook.create({
+      type: BOOKING_HOOK_TYPES.REJECT,
+      payload: cancellationRequestPayloadOf({ reason, bankDetails }, from),
+    });
+    // As the booker's cancellation would refund each of them now.
+    const cancelledAt = clock();
+    const refundPreview = CancellationRefundService.sumOf(
+      bookings.map((booking) =>
+        CancellationRefundService.calculate({
+          tenant,
+          booking,
+          cancelledAt,
+          origin: CANCELLATION_ORIGINS.USER,
+        }),
+      ),
+    );
+
+    const notice = noticeOf(tenantId, group);
+
+    return runPipeline(ctxOf(run, group, bookings, from), [
+      ...saveHooksEach(bookings, transition, () => ({ replace: hook })),
+      notice("VERIFY_BOOKING_REJECTION", {
+        hookId: hook.id,
+        reason,
+        refundPreview,
+      }),
+    ]);
+  }
+
+  /**
    * The withdrawal request of a series at once: every date the withdrawal
    * is still offered for and that has no request open yet - a single date
    * goes through the booking's own `requestWithdrawal`. Each of them keeps
@@ -1124,6 +1209,7 @@ function createGroupBookingLifecycle(adapters) {
     cancel,
     reinstate,
     sendPaymentLink,
+    requestCancel,
     requestWithdrawal,
     acceptWithdrawal,
     rejectWithdrawal,

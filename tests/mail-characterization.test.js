@@ -50,6 +50,7 @@ const {
   tenant,
   booking,
   cancellationRefund,
+  groupMembers,
   installMailStackStore,
   issuedFile,
 } = require("./helpers/mail-stack-fixtures");
@@ -321,6 +322,31 @@ describe("mail characterization: every notice as it goes out today", function ()
         ),
       );
     });
+
+    for (const [variant, status] of [
+      ["paid", "confirmed"],
+      ["unpaid", "payment_due"],
+    ]) {
+      it(`verification of the cancellation request of a series, ${variant}: the dates in short form, the sum, one link`, async function () {
+        given({
+          bookings: groupMembers().map((member) => ({ ...member, status })),
+        });
+        await pin(`verify-rejection.group.${variant}`, () =>
+          mail.send(
+            "VERIFY_BOOKING_REJECTION",
+            group({
+              hookId: "hook-reject-1",
+              reason: "Termine verschoben",
+              refundPreview: {
+                originalAmountEur: 120.5,
+                refundAmountEur: 90.38,
+                cancellationFeeEur: 30.12,
+              },
+            }),
+          ),
+        );
+      });
+    }
 
     it("the tenant's notice of a new group booking", async function () {
       await pin("incoming-booking.group", () =>

@@ -25,6 +25,9 @@ const {
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
 const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
+const BookingManager = require("../src/commons/data-managers/booking-manager");
+const MailerService = require("../src/commons/mail-service/mail-service");
+const { decryptBankDetails } = require("../src/commons/utilities/bank-details");
 
 describe("group booking lifecycle today: what each state change does at the seam", function () {
   let h;
@@ -917,6 +920,402 @@ describe("group booking lifecycle today: what each state change does at the seam
         "INVOICE_PAYMENT_REQUIRED",
       ]);
       expect(h.takeEffects()).to.deep.equal([]);
+    });
+  });
+
+  describe("the cancellation request of a series with the link of one of its dates", function () {
+    const BANK_DETAILS = {
+      accountHolder: "Erika Muster",
+      bankName: "Sparkasse",
+      iban: "DE89370400440532013000",
+      bic: "COBADEFFXXX",
+    };
+    const NOT_OFFERED = {
+      offered: false,
+      bookings: [],
+      paid: false,
+      refundPreview: null,
+      openRequest: false,
+    };
+
+    /** A series of `count` dates, a day apart, as `status` leaves it. */
+    async function series(count, status = "confirmed") {
+      const { data } = await groupCheckout(
+        status === "requested" ? "room" : "auto-room",
+        {
+          bookingAttempts: Array.from({ length: count }, (_, day) => ({
+            timeBegin: TIME_BEGIN + day * DAY,
+            timeEnd: TIME_END + day * DAY,
+          })),
+        },
+      );
+      const { id, bookingIds } = data.groupBooking;
+      if (status === "confirmed") await pay(id);
+      expect(states(id)).to.deep.equal(Array(count).fill(status));
+      h.clearEffects();
+      return bookingIds;
+    }
+
+    const readForm = (id) =>
+      api()
+        .get(`/api/${TENANT}/bookings/${id}/request-reject`)
+        .query({ token: h.cancellationToken(id) });
+
+    /** The dates the view names, by the day of the series they are on. */
+    const daysOf = ({ bookings }) =>
+      bookings.map(({ timeBegin }) => (timeBegin - TIME_BEGIN) / DAY);
+
+    /** Of five dates one is over, one cancelled, one not for the booker. */
+    async function seriesWithTwoLeft() {
+      const ids = await series(5);
+      Object.assign(h.stored(ids[0]), { timeBegin: 1, timeEnd: 2 });
+      await api()
+        .post(`/api/${TENANT}/bookings/${ids[1]}/reject`)
+        .set(h.as(ADMIN))
+        .send({ reason: "Defekt" });
+      h.stored(ids[2]).cancellationPolicy = { userCancellable: false };
+      h.clearEffects();
+      return ids;
+    }
+
+    describe("the view of the cancellation page", function () {
+      it("names the dates the whole series takes and the sum of their refund, and no id", async function () {
+        h.tenant.cancellationRefundTiers = [
+          { hoursBeforeStart: 0, refundPercentage: 25 },
+        ];
+        const ids = await seriesWithTwoLeft();
+
+        const res = await readForm(ids[3]);
+
+        expect(res.status).to.equal(200);
+        expect(res.body.series).to.deep.equal({
+          offered: true,
+          bookings: [3, 4].map((day) => ({
+            title: "Raum (sofort)",
+            bookableTitles: ["Raum (sofort)"],
+            timeBegin: TIME_BEGIN + day * DAY,
+            timeEnd: TIME_END + day * DAY,
+          })),
+          paid: true,
+          refundPreview: {
+            originalAmountEur: 80,
+            refundAmountEur: 20,
+            cancellationFeeEur: 60,
+          },
+          openRequest: false,
+        });
+        const [groupId] = h.groups.keys();
+        for (const id of [groupId, ids[4]]) {
+          expect(res.text).not.to.include(id);
+        }
+      });
+
+      it("offers the rest of the series at a date that is over or cancelled itself", async function () {
+        const [over, cancelled] = await seriesWithTwoLeft();
+
+        for (const [id, blockedReason] of [
+          [over, "ended"],
+          [cancelled, "cancelled"],
+        ]) {
+          const { body } = await readForm(id);
+          expect(body).to.include({ cancellable: false, blockedReason });
+          expect(daysOf(body.series)).to.deep.equal([3, 4]);
+        }
+      });
+
+      it("does not offer the series where its dates are in different states", async function () {
+        const ids = await series(3, "requested");
+        await api()
+          .get(`/api/${TENANT}/bookings/${ids[2]}/commit`)
+          .set(h.as(ADMIN));
+        expect(h.stored(ids[2]).status).to.equal("payment_due");
+
+        const { body } = await readForm(ids[0]);
+
+        expect(body.cancellable).to.equal(true);
+        expect(body.series).to.deep.equal(NOT_OFFERED);
+      });
+
+      it("does not offer the series where one date is left", async function () {
+        const ids = await series(2);
+        h.stored(ids[0]).cancellationPolicy = { userCancellable: false };
+
+        const { body } = await readForm(ids[1]);
+
+        expect(body.cancellable).to.equal(true);
+        expect(body.series).to.deep.equal(NOT_OFFERED);
+      });
+
+      it("reads an unpaid series as not paid", async function () {
+        const ids = await series(2, "requested");
+
+        const { body } = await readForm(ids[0]);
+
+        expect(body.series).to.include({ offered: true, paid: false });
+      });
+    });
+
+    describe("POST /bookings/:id/request-reject with scope: series", function () {
+      const requestCancellation = (id, body = {}) =>
+        api()
+          .post(`/api/${TENANT}/bookings/${id}/request-reject`)
+          .send({
+            token: h.cancellationToken(id),
+            scope: "series",
+            reason: "Krank",
+            ...body,
+          });
+
+      const requestsOf = (id) =>
+        h.stored(id).hooks.filter((hook) => hook.type === "REJECT");
+
+      /** The ids of the request at each date, `undefined` for none. */
+      const requestIdsOf = (ids) =>
+        ids.map((id) => {
+          const requests = requestsOf(id);
+          expect(requests.length).to.be.at.most(1);
+          return requests[0]?.id;
+        });
+
+      const lastMail = () => MailerService.send.lastCall.args[0];
+
+      /** The links of a mail as a client reads them, its entities decoded. */
+      const linksOf = (html) =>
+        [...html.matchAll(/href="([^"]*)"/g)].map(
+          ([, href]) =>
+            new URL(
+              href.replace(/&#x3D;/g, "=").replace(/&amp;/g, "&"),
+              "https://pages.example.test",
+            ),
+        );
+
+      const storedOf = (ids) => JSON.stringify(ids.map((id) => h.stored(id)));
+
+      it("leaves one request at each date that can still be cancelled, the others untouched, and one mail", async function () {
+        const ids = await seriesWithTwoLeft();
+        const others = storedOf(ids.slice(0, 3));
+
+        const res = await requestCancellation(ids[3], {
+          bankDetails: BANK_DETAILS,
+        });
+
+        expect(res.status).to.equal(201);
+        expect(storedOf(ids.slice(0, 3))).to.equal(others);
+        const [[first], [second]] = ids.slice(3).map(requestsOf);
+        expect(second).to.deep.equal(first);
+        expect(first.payload.reason).to.equal("Krank");
+        expect(decryptBankDetails(first.payload.bankDetails)).to.deep.equal(
+          BANK_DETAILS,
+        );
+        expect(ids.slice(3).map((id) => h.stored(id).status)).to.deep.equal([
+          "confirmed",
+          "confirmed",
+        ]);
+        expect(h.takeEffects()).to.deep.equal([
+          "store.save B4 confirmed [receipt]",
+          "store.save B5 confirmed [receipt]",
+          "mail.VERIFY_BOOKING_REJECTION erika@example.test",
+        ]);
+      });
+
+      it("takes the whole series with the link of one date from its mail, and the mail to confirm names every date, the sum and one link", async function () {
+        h.tenant.cancellationRefundTiers = [
+          { hoursBeforeStart: 0, refundPercentage: 25 },
+        ];
+        const ids = await series(3);
+        const confirmation = lastMail();
+        expect(confirmation.type).to.equal("BOOKING_CONFIRMATION");
+        const tokens = linksOf(confirmation.html)
+          .filter((url) =>
+            /\/(cancellation|request-reject)\//.test(url.pathname),
+          )
+          .map((url) => url.searchParams.get("token"));
+        expect(tokens).to.have.length(3);
+
+        const res = await requestCancellation(ids[1], { token: tokens[1] });
+
+        expect(res.status).to.equal(201);
+        const [requestId, ...others] = requestIdsOf(ids);
+        expect(others).to.deep.equal([requestId, requestId]);
+        const mail = lastMail();
+        expect(mail.type).to.equal("VERIFY_BOOKING_REJECTION");
+        for (const id of ids) expect(mail.html).to.include(id);
+        const text = mail.html.replace(/\s+/g, " ");
+        expect(text).to.match(/bezahlten Betrags: 30,00 € von 120,00 €/);
+        expect(text).to.include("Einbehaltener Betrag: 90,00 €");
+        const links = linksOf(mail.html).filter(
+          (url) => url.protocol !== "mailto:",
+        );
+        expect(links).to.have.length(1);
+        expect(links[0].searchParams.get("hookId")).to.equal(requestId);
+      });
+
+      it("leaves out a date deleted before that its series still names", async function () {
+        const ids = await series(3);
+        h.store.delete(ids[2]);
+        expect(daysOf((await readForm(ids[0])).body.series)).to.deep.equal([
+          0, 1,
+        ]);
+
+        const res = await requestCancellation(ids[0]);
+
+        expect(res.status).to.equal(201);
+        const [first, second] = requestIdsOf(ids.slice(0, 2));
+        expect(first).to.be.a("string").and.equal(second);
+      });
+
+      it("takes the one date of the link without a scope or with the scope booking", async function () {
+        const ids = await series(2);
+
+        for (const scope of [undefined, null, "booking"]) {
+          h.stored(ids[0]).hooks = [];
+          const res = await requestCancellation(ids[0], { scope });
+          expect(res.status).to.equal(201);
+          expect(requestIdsOf(ids)[0]).to.be.a("string");
+          expect(requestIdsOf(ids)[1]).to.equal(undefined);
+        }
+      });
+
+      it("drops the bank details of an unpaid series at every date, unchecked", async function () {
+        const ids = await series(2, "requested");
+
+        const res = await requestCancellation(ids[0], {
+          bankDetails: { ...BANK_DETAILS, iban: "DE00" },
+        });
+
+        expect(res.status).to.equal(201);
+        for (const id of ids) {
+          expect(requestsOf(id)[0].payload).to.deep.equal({ reason: "Krank" });
+        }
+      });
+
+      it("takes the place of an older request for one date, also in the view", async function () {
+        const ids = await series(2);
+        await requestCancellation(ids[0], { scope: "booking" });
+        const [single] = requestIdsOf(ids);
+        expect((await readForm(ids[1])).body).to.deep.include({
+          openRequest: false,
+        });
+        expect((await readForm(ids[1])).body.series.openRequest).to.equal(true);
+
+        await requestCancellation(ids[1]);
+
+        const [first, second] = requestIdsOf(ids);
+        expect(first).to.be.a("string").and.not.equal(single);
+        expect(second).to.equal(first);
+      });
+
+      it("gives way to a later request for one date there alone", async function () {
+        const ids = await series(3);
+        await requestCancellation(ids[0]);
+        const [shared] = requestIdsOf(ids);
+
+        await requestCancellation(ids[1], {
+          scope: "booking",
+          reason: "Anders",
+        });
+
+        const [first, single, third] = requestIdsOf(ids);
+        expect([first, third]).to.deep.equal([shared, shared]);
+        expect(single).not.to.equal(shared);
+        expect(requestsOf(ids[1])[0].payload.reason).to.equal("Anders");
+      });
+
+      it("a write that fails at the last date leaves every date as it was, an older request too, and no mail", async function () {
+        const ids = await series(3);
+        await requestCancellation(ids[0], { scope: "booking" });
+        const before = storedOf(ids);
+        h.clearEffects();
+        h.failing.add("store.save B3");
+
+        const res = await requestCancellation(ids[1]);
+
+        expect(res.status).to.equal(500);
+        expect(storedOf(ids)).to.equal(before);
+        expect(
+          h.takeEffects().filter((row) => /^mail/.test(row)),
+        ).to.deep.equal([]);
+      });
+
+      it("a date that leaves its state while the request is written leaves every date as it was: 409 invalid_transition", async function () {
+        const ids = await series(2);
+        const write = BookingManager.storeBookingIfStatus;
+        BookingManager.storeBookingIfStatus = async (...args) => {
+          BookingManager.storeBookingIfStatus = write;
+          h.stored(ids[1]).status = "cancelled";
+          return write(...args);
+        };
+
+        const res = await requestCancellation(ids[0]);
+
+        expect(res.status).to.equal(409);
+        expect(res.body.code).to.equal("invalid_transition");
+        expect(requestIdsOf(ids)).to.deep.equal([undefined, undefined]);
+        expect(
+          h.takeEffects().filter((row) => /^mail/.test(row)),
+        ).to.deep.equal([]);
+      });
+
+      describe("is refused, nothing stored and no mail", function () {
+        async function expectRefused(ids, body, status, code, id = ids[0]) {
+          h.clearEffects();
+          const before = JSON.stringify([...h.store]);
+          const res = await requestCancellation(id, body);
+          expect(res.status).to.equal(status);
+          expect(res.body).to.deep.equal({ code, message: code });
+          expect(JSON.stringify([...h.store])).to.equal(before);
+          expect(h.takeEffects()).to.deep.equal([]);
+        }
+
+        it("where a date left the state of the others since the view", async function () {
+          const ids = await series(3, "requested");
+          expect((await readForm(ids[0])).body.series.offered).to.equal(true);
+          await api()
+            .get(`/api/${TENANT}/bookings/${ids[2]}/commit`)
+            .set(h.as(ADMIN));
+
+          await expectRefused(ids, {}, 409, "series_not_cancellable");
+        });
+
+        it("where one date is left", async function () {
+          const ids = await series(2);
+          Object.assign(h.stored(ids[0]), { timeBegin: 1, timeEnd: 2 });
+
+          await expectRefused(ids, {}, 409, "series_not_cancellable", ids[1]);
+        });
+
+        it("for a booking without a series", async function () {
+          const { id } = await h.manualBooking("auto-room");
+
+          await expectRefused([id], {}, 409, "series_not_cancellable");
+        });
+
+        it("with the token of another series or another date", async function () {
+          const others = await series(2);
+          const ids = await series(2);
+
+          for (const id of [others[0], ids[1]]) {
+            await expectRefused(
+              ids,
+              { token: h.cancellationToken(id) },
+              404,
+              "booking_not_found",
+            );
+          }
+        });
+
+        it("with a scope it does not know, a missing reason or a wrong IBAN", async function () {
+          const ids = await series(2);
+
+          for (const [body, code] of [
+            [{ scope: "group" }, "scope_invalid"],
+            [{ reason: " " }, "reason_required"],
+            [{ bankDetails: { iban: "DE00" } }, "iban_invalid"],
+          ]) {
+            await expectRefused(ids, body, 400, code);
+          }
+        });
+      });
     });
   });
 });

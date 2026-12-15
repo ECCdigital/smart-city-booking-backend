@@ -22,6 +22,7 @@ const BookingService = require("../../../commons/services/checkout/booking-servi
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
   bookingLifecycle,
+  groupBookingLifecycle,
   bookingDeletion,
   assertDeletionConfirmed,
   STATUS,
@@ -876,24 +877,39 @@ class BookingController {
   /**
    * `POST /api/:tenant/bookings/:id/request-reject`: the cancellation
    * request of the booker, with the token of the signed link. Body:
-   * `{ token, reason, bankDetails? }`. Checked in this order: the token and
-   * the booking (404 `booking_not_found`), its end (409 `booking_ended`)
-   * and policy (403 `booking_user_cancellation_disabled`), the fields (400),
-   * its state (the lifecycle's 409 `invalid_transition`). Answers 201.
+   * `{ token, scope?, reason, bankDetails? }`. Checked in this order: the
+   * token and the booking (404 `booking_not_found`), its end (409
+   * `booking_ended`) and policy (403 `booking_user_cancellation_disabled`),
+   * the fields (400), its state (the lifecycle's 409 `invalid_transition`).
+   * With `scope: "series"` the request is for every date of the booking's
+   * series its booker can still cancel; where that is not offered it is the
+   * 409 `series_not_cancellable` in place of end and policy. Answers 201.
    */
   static async requestRejectBooking(request, response) {
     try {
       const { tenant, id } = request.params;
-      const { token, reason, bankDetails } = request.body || {};
-      const fields = await cancellationRequestOf(
+      const { token, scope, reason, bankDetails } = request.body || {};
+      const { fields, series } = await cancellationRequestOf(
         { tenantId: tenant, bookingId: id, token },
-        { reason, bankDetails },
+        { scope, reason, bankDetails },
       );
 
-      await bookingLifecycle.requestCancel(tenant, id, {
-        trigger: TRIGGER.CUSTOMER,
-        ...fields,
-      });
+      if (series) {
+        await groupBookingLifecycle.requestCancel(
+          tenant,
+          series.groupBookingId,
+          {
+            trigger: TRIGGER.CUSTOMER,
+            bookingIds: series.bookingIds,
+            ...fields,
+          },
+        );
+      } else {
+        await bookingLifecycle.requestCancel(tenant, id, {
+          trigger: TRIGGER.CUSTOMER,
+          ...fields,
+        });
+      }
 
       response.sendStatus(201);
     } catch (err) {

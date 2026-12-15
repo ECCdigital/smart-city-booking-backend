@@ -296,11 +296,11 @@ Returns the refund preview of cancelling the booking. **Requires JWT and booking
 
 ### GET /api/:tenant/bookings/:id/request-reject?token=
 
-The view of the cancellation page: the booking, whether and why not it can be cancelled, the customer-safe refund preview, whether a cancellation request is open. **Requires the signed token of the cancellation link in the booking mails. No JWT.** Without a fitting token `404 booking_not_found`, as for an unknown booking.
+The view of the cancellation page: the booking, whether and why not it can be cancelled, the customer-safe refund preview, whether a cancellation request is open. For a booking of a series `series` says whether the whole series can be requested at once, with the dates it takes and the sum of their refund. **Requires the signed token of the cancellation link in the booking mails. No JWT.** Without a fitting token `404 booking_not_found`, as for an unknown booking.
 
 ### POST /api/:tenant/bookings/:id/request-reject
 
-Sends the cancellation request: `{ token, reason, bankDetails? }`, with the same token. Answers `201`; the second mail carries the link that confirms it. `400 reason_required`, `iban_invalid`, `bic_invalid`; `403 booking_user_cancellation_disabled`; `409 booking_ended` after the end of the event, else of the booking.
+Sends the cancellation request: `{ token, scope?, reason, bankDetails? }`, with the same token. `scope: "series"` sends it for every date of the series that can still be cancelled, with one mail to confirm. Answers `201`; the second mail carries the link that confirms it. `400 reason_required`, `iban_invalid`, `bic_invalid`; `403 booking_user_cancellation_disabled`; `409 booking_ended` after the end of the event, else of the booking; `400 scope_invalid` and, where the whole series is not offered, `409 series_not_cancellable`.
 
 ### GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview
 

@@ -108,6 +108,18 @@ function isPaidBooking(booking) {
 }
 
 /**
+ * What the hook of a cancellation request keeps: the reason and, of a paid
+ * booking (`refundBankDetails`), the bank details encrypted.
+ */
+function cancellationRequestPayloadOf({ reason, bankDetails }, status) {
+  const sanitized = refundBankDetails(bankDetails, status);
+  return {
+    reason,
+    ...(sanitized && { bankDetails: encryptBankDetails(sanitized) }),
+  };
+}
+
+/**
  * The checked fields of a withdrawal request as its hook keeps them - the
  * bank details encrypted - and the masked IBAN the mails name.
  */
@@ -1004,13 +1016,11 @@ function createBookingLifecycle(adapters) {
     const status = booking.status;
     guardedNextState(run, booking, status);
 
-    const payload = { reason };
-    const sanitizedBankDetails = refundBankDetails(bankDetails, status);
-    if (sanitizedBankDetails) {
-      payload.bankDetails = encryptBankDetails(sanitizedBankDetails);
-    }
     booking.hooks = withoutCancellationRequest(booking.hooks);
-    const hook = booking.addHook(BOOKING_HOOK_TYPES.REJECT, payload);
+    const hook = booking.addHook(
+      BOOKING_HOOK_TYPES.REJECT,
+      cancellationRequestPayloadOf({ reason, bankDetails }, status),
+    );
 
     // The preview shows what the customer's cancellation would refund:
     // releasing the hook cancels as the customer, whoever asked.
@@ -1499,4 +1509,5 @@ module.exports = {
   requestBankDetailsOf,
   withdrawnRefundOf,
   withdrawalRequestPayloadOf,
+  cancellationRequestPayloadOf,
 };

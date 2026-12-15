@@ -172,6 +172,11 @@
       A booking its booker cannot cancel is a 200 that names the reason. An
       open cancellation request is only named as open: its id confirms it
       and stays in the second mail.
+
+      For a booking of a series `series` names the dates a request with
+      `scope: series` takes: those live, not over and user-cancellable. It
+      is offered where there are at least two of them, all in one state -
+      also where the booking of the link itself cannot be cancelled.
     security: []
     parameters:
       - $ref: "#/components/parameters/CancellationTenantParam"
@@ -221,8 +226,18 @@
       Without a valid `CRYPTO_SECRET` nothing is written and the request
       answers `500`.
 
-      Checked in this order: token and booking (404), end (409), policy
-      (403), fields (400), state (409). An error below 500 answers
+      With `scope: series` the request is for every date of the booking's
+      series that is live, not over and user-cancellable; the token of one
+      date is enough. Each of them gets the same request under one id, in
+      place of every older one, and the customer one mail with those dates,
+      the sum of their refund and one link. The other dates stay as they
+      are. Where a date cannot be written, none keeps the request and every
+      one has back what it had. A later request for one date replaces it
+      there alone.
+
+      Checked in this order: token and booking (404), `scope` (400), end
+      (409) and policy (403) - for a series whether it is offered (409)
+      instead -, fields (400), state (409). An error below 500 answers
       `{ code, message }`.
     security: []
     parameters:
@@ -239,6 +254,7 @@
         description: Hook written, verification mail sent
       "400":
         description: >-
+          `scope_invalid` - neither `booking` nor `series`;
           `reason_required` - the reason is missing or blank; `iban_invalid`
           or `bic_invalid` - the one given is not valid
       "403":
@@ -252,8 +268,11 @@
       "409":
         description: >-
           `booking_ended` - the booking or its event is over;
-          `invalid_transition` - the booking is cancelled, rejected or
-          withdrawn already
+          `series_not_cancellable` - with `scope: series`, the booking has
+          no series, fewer than two of its dates can be cancelled, or they
+          are in different states; `invalid_transition` - the booking is
+          cancelled, rejected or withdrawn already, or a date of the series
+          left its state at this moment
       "500":
         description: >-
           `booking_reject_request_failed`, also when `CRYPTO_SECRET` is
@@ -452,6 +471,11 @@ components:
         token:
           type: string
           description: The signed token of the cancellation link.
+        scope:
+          type: string
+          enum: [booking, series]
+          default: booking
+          description: The booking of the link alone, or every date of its series that can still be cancelled.
         reason:
           type: string
           minLength: 1
@@ -484,6 +508,7 @@ components:
         - contactHint
         - refundPreview
         - openRequest
+        - series
       properties:
         booking:
           $ref: "#/components/schemas/CancellationBooking"
@@ -511,6 +536,66 @@ components:
         openRequest:
           type: boolean
           description: Whether a cancellation request waits for its confirmation; a new one can still be sent.
+        series:
+          allOf:
+            - $ref: "#/components/schemas/BookingCancellationFormSeries"
+          nullable: true
+          description: Null for a booking without a series.
+
+    BookingCancellationFormSeries:
+      type: object
+      description: >-
+        What a request with `scope: series` takes, without the ids of the
+        dates, the group or a request.
+      required:
+        - offered
+        - bookings
+        - paid
+        - refundPreview
+        - openRequest
+      properties:
+        offered:
+          type: boolean
+          description: Whether the series can be requested; else the other fields are empty, false and null.
+        bookings:
+          type: array
+          description: The dates, in the order of the series; at least two where offered.
+          items:
+            type: object
+            properties:
+              title:
+                type: string
+              bookableTitles:
+                type: array
+                items:
+                  type: string
+              timeBegin:
+                type: number
+                nullable: true
+                description: Epoch milliseconds; a ticket without its own times names its event's.
+              timeEnd:
+                type: number
+                nullable: true
+        paid:
+          type: boolean
+          description: Confirmed, one of the dates with a price above zero; only then bank details are of use.
+        refundPreview:
+          type: object
+          nullable: true
+          description: The amounts of these dates added up, as each would be cancelled now; null where not offered.
+          properties:
+            originalAmountEur:
+              type: number
+              format: double
+            refundAmountEur:
+              type: number
+              format: double
+            cancellationFeeEur:
+              type: number
+              format: double
+        openRequest:
+          type: boolean
+          description: Whether at one of these dates a request waits for its confirmation; a new one for the series replaces it there.
 
     CancellationBooking:
       type: object

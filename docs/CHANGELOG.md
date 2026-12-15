@@ -13,6 +13,7 @@ Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. 
 
 - View of the cancellation page ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): `GET /api/:tenant/bookings/:id/request-reject?token=` answers the holder of the signed cancellation link with the booking, whether and why not it can be cancelled, the refund preview and whether a request is open
 - Preview of the confirmation ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): `GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview` also answers `tenantName`, `paid`, `cancellable` and the `bookings` of the request, each with its objects, period, `status`, refund and whether and why not it can still be cancelled
+- Cancellation request for a whole series ([ECCdigital/tickets#1712](https://github.com/ECCdigital/tickets/issues/1712)): `POST /api/:tenant/bookings/:id/request-reject` takes `scope: "series"` (default `"booking"`, anything else `400 scope_invalid`) with the link of any of its dates. The request goes to every date that is live, not over and user-cancellable, with one shared id, and the booker gets one mail to confirm, with those dates and the sum of their refund. Fewer than two such dates, or dates in different states: `409 series_not_cancellable`, nothing stored. The view names those dates and the sum in `series`, `null` without a series
 
 ### Changed
 

@@ -199,23 +199,7 @@ class BookingService {
       groupBookingId,
       cancelledAt,
       bookings: previewBookings,
-      originalAmountEur:
-        previewBookings.reduce(
-          (total, booking) =>
-            total + Math.round(booking.originalAmountEur * 100),
-          0,
-        ) / 100,
-      refundAmountEur:
-        previewBookings.reduce(
-          (total, booking) => total + Math.round(booking.refundAmountEur * 100),
-          0,
-        ) / 100,
-      cancellationFeeEur:
-        previewBookings.reduce(
-          (total, booking) =>
-            total + Math.round(booking.cancellationFeeEur * 100),
-          0,
-        ) / 100,
+      ...CancellationRefundService.sumOf(previewBookings),
     };
   }
 

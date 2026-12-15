@@ -443,7 +443,9 @@ const MailType = Object.freeze({
     sendBCC: false,
     addRejectionLink: false,
     // Paid where the booking is `confirmed`, read off the booking as the
-    // cancellation document does: no caller can leave it out.
+    // cancellation document does: no caller can leave it out. The dates of
+    // a series requested together share their state, the hook and one link;
+    // their `refundPreview` is the sum of their amounts alone.
     templateData: ({ reason, hookId, refundPreview = null }, loaded) => ({
       cancelReason: reason,
       verifyRejectionUrl: cancellationConfirmationUrl(

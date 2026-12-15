@@ -225,6 +225,7 @@ describe("cancellation request with the signed link", function () {
           appliedTierHours: null,
         },
         openRequest: false,
+        series: null,
       });
     });
 

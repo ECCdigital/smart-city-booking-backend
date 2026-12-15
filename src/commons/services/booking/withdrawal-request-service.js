@@ -42,8 +42,14 @@ function mayWithdraw({ tenantId, token, userId, bookings, groupBookingId }) {
 }
 
 /**
- * The booking, its group and the group's members, read in the domain's
- * reach: whether the caller may see them decides `mayWithdraw`.
+ * The booking, its group and the group's members - the booking alone
+ * without a group -, read in the domain's reach: whether the caller may see
+ * them decides `mayWithdraw`, or the token of the cancellation link. `null`
+ * for a booking that is not there.
+ *
+ * @param {string} tenantId
+ * @param {string} bookingId
+ * @returns {Promise<{ booking: Object, group: Object|null, bookings: Object[] }|null>}
  */
 async function loadSubject(tenantId, bookingId) {
   const booking = await BookingManager.getBooking(bookingId, tenantId, DOMAIN);
@@ -184,6 +190,7 @@ function seriesView(group, bookings, tenant, now) {
 
 module.exports = {
   mayWithdraw,
+  loadSubject,
   bookingSummaryOf,
   formView,
   authorizedSubject,
