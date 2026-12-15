@@ -833,7 +833,7 @@ describe("MediaControllerV2", function () {
     it("lets a medium only a legal document of the instance holds go internal", async function () {
       grant({ manageMedia: { updateAny: true } });
       // The full proof names the instance; the public half does not, because a
-      // legal document may hold an internal medium.
+      // legal document of the instance may hold an internal medium.
       usage = [{ type: "instance", id: null, title: "instance" }];
       const res = createResponse();
 
