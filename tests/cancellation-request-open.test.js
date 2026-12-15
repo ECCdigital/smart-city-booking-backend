@@ -21,6 +21,7 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const CancellationService = require("../src/commons/services/payment/cancellation-service");
 
@@ -32,6 +33,7 @@ describe("the open cancellation request", function () {
   let h;
 
   beforeEach(async function () {
+    setDate();
     h = await installHarness();
   });
 

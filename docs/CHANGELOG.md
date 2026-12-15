@@ -31,6 +31,7 @@ Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. 
 
 - Every end of a booking now drops its open cancellation request with the bank details ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a direct cancellation, one by the administration and the acceptance of a withdrawal
 - A cancellation request and another change of the booking at the same moment no longer undo each other ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706))
+- The end of an event is read in Berlin time, whatever time zone the server runs in ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): on a server in UTC a ticket could be cancelled up to two hours after it, and its uploads were deleted that much later
 
 ### Security
 

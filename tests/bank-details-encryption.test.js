@@ -16,6 +16,7 @@ const {
   ADMIN,
   CUSTOMER,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const {
   TRIGGER,
   bookingLifecycle,
@@ -37,6 +38,7 @@ describe("bank details of a cancellation request", function () {
   const secret = process.env.CRYPTO_SECRET;
 
   beforeEach(async function () {
+    setDate();
     h = await installHarness();
   });
 

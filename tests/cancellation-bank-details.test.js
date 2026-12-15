@@ -17,6 +17,7 @@ const {
   ADMIN,
   CUSTOMER,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const CancellationService = require("../src/commons/services/payment/cancellation-service");
 
 const BANK_DETAILS = {
@@ -30,6 +31,7 @@ describe("bank details of a cancellation", function () {
   let h;
 
   beforeEach(async function () {
+    setDate();
     h = await installHarness();
   });
 

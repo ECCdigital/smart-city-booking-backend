@@ -20,13 +20,15 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const MailerService = require("../src/commons/mail-service/mail-service");
 const CancellationService = require("../src/commons/services/payment/cancellation-service");
 
 const STORE_FRONT_URL = "https://store.example.test";
 const FRONTEND_URL = "https://admin.example.test";
-const EVENT_BEGIN = new Date("2027-06-21T19:00").getTime();
-const EVENT_END = new Date("2027-06-21T22:00").getTime();
+// 19:00 and 22:00 in Berlin.
+const EVENT_BEGIN = Date.UTC(2027, 5, 21, 17);
+const EVENT_END = Date.UTC(2027, 5, 21, 20);
 
 const BANK_DETAILS = {
   accountHolder: "Erika Muster",
@@ -52,6 +54,7 @@ describe("the confirmation of a cancellation request", function () {
     };
     process.env.STORE_FRONT_URL = STORE_FRONT_URL;
     process.env.FRONTEND_URL = FRONTEND_URL;
+    setDate();
     h = await installHarness();
   });
 
@@ -65,7 +68,6 @@ describe("the confirmation of a cancellation request", function () {
   });
 
   const api = () => h.api();
-  const at = (time) => sinon.useFakeTimers({ now: time, toFake: ["Date"] });
 
   /** A checkout through the storefront, as a guest. */
   async function checkout(bookableId) {
@@ -324,18 +326,12 @@ describe("the confirmation of a cancellation request", function () {
       { hoursBeforeStart: 48, refundPercentage: 100 },
       { hoursBeforeStart: 0, refundPercentage: 25 },
     ];
-    // The lifecycle holds the real clock: the booking draws nearer instead.
-    const beginsIn = (time) =>
-      Object.assign(h.stored(id), {
-        timeBegin: Date.now() + time,
-        timeEnd: Date.now() + time + DAY,
-      });
     const id = await paidBooking();
-    beginsIn(3 * DAY);
+    setDate(TIME_BEGIN - 3 * DAY);
     const hookId = await requestCancel(id);
     expect((await preview(id, hookId)).body.refundAmountEur).to.equal(40);
 
-    beginsIn(DAY);
+    setDate(TIME_BEGIN - DAY);
 
     const now = {
       refundAmountEur: 10,
@@ -363,7 +359,7 @@ describe("the confirmation of a cancellation request", function () {
     it("between request and confirmation: the preview says so, the confirmation is refused as the request", async function () {
       const id = await paidBooking();
       const hookId = await requestCancel(id);
-      at(TIME_END);
+      setDate(TIME_END);
 
       const res = await preview(id, hookId);
       expect(res.status).to.equal(200);
@@ -409,7 +405,7 @@ describe("the confirmation of a cancellation request", function () {
       const id = await ticketBooking();
       h.stored(id).timeEnd = EVENT_END - 60 * 60 * 1000;
       const hookId = await requestCancel(id);
-      at(EVENT_END - 1);
+      setDate(EVENT_END - 1);
 
       await expectConfirmed(id, hookId);
     });
@@ -418,7 +414,7 @@ describe("the confirmation of a cancellation request", function () {
       const id = await paidBooking();
       Object.assign(h.stored(id), { timeBegin: null, timeEnd: null });
       const hookId = await requestCancel(id);
-      at(TIME_END + 1000 * DAY);
+      setDate(TIME_END + 1000 * DAY);
 
       await expectConfirmed(id, hookId);
     });

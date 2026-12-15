@@ -17,6 +17,7 @@ const {
   CUSTOMER,
   TIME_END,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
@@ -53,6 +54,7 @@ describe("a new cancellation link asked for with the booking number", function (
     for (const key of ENV_KEYS) delete process.env[key];
     process.env.STORE_FRONT_URL = STORE_FRONT_URL;
     process.env.FRONTEND_URL = FRONTEND_URL;
+    setDate();
     h = await installHarness();
     installInMemoryRateLimitEvents();
   });
@@ -113,8 +115,6 @@ describe("a new cancellation link asked for with the booking number", function (
     expect(res.status).to.equal(202);
     expect(res.text).to.equal("Accepted");
   }
-
-  const at = (time) => sinon.useFakeTimers({ now: time, toFake: ["Date"] });
 
   const mailsWithLink = () =>
     MailerService.send
@@ -235,7 +235,7 @@ describe("a new cancellation link asked for with the booking number", function (
 
     it("for a booking that is over", async function () {
       const id = await paidBooking();
-      at(TIME_END);
+      setDate(TIME_END);
 
       await expectNoMail(id);
     });
@@ -309,7 +309,7 @@ describe("a new cancellation link asked for with the booking number", function (
     it("one mail a minute", async function () {
       const id = await paidBooking();
       const other = await paidBooking();
-      const clock = at(START);
+      const clock = setDate(START);
       await askAndSettle(id);
       h.clearEffects();
 
@@ -328,7 +328,7 @@ describe("a new cancellation link asked for with the booking number", function (
 
     it("five mails an hour", async function () {
       const id = await paidBooking();
-      const clock = at(START);
+      const clock = setDate(START);
       for (let i = 0; i < 5; i += 1) {
         await askAndSettle(id);
         clock.tick(2 * MINUTE);
@@ -347,7 +347,7 @@ describe("a new cancellation link asked for with the booking number", function (
   describe("the limit per IP address", function () {
     it("30 requests an hour, the 31st is a 429 with Retry-After, whether there is such a booking or not", async function () {
       const id = await paidBooking();
-      const clock = at(TIME_END - 10 * 24 * 60 * MINUTE);
+      const clock = setDate(TIME_END - 10 * 24 * 60 * MINUTE);
       for (let i = 0; i < 30; i += 1) {
         expectTheAnswer(await askAndSettle(i % 2 ? id : "ZZZZ-ZZZZ"));
       }

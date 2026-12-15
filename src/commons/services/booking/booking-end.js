@@ -5,8 +5,13 @@
  * each time, never stored, so a booking moved later ends later.
  */
 
+const { DateTime } = require("luxon");
+
 const EventManager = require("../../data-managers/event-manager");
 const { DOMAIN } = require("../authorization/reach");
+
+/** The zone the dates and times of events are entered in. */
+const EVENT_TIME_ZONE = "Europe/Berlin";
 
 const timeOf = (value) => {
   if (value === null || value === undefined) return null;
@@ -22,10 +27,15 @@ function eventIdsOf(booking) {
   return [...new Set(ids)];
 }
 
-/** A date and time of an event as a time; null without a date. */
+/**
+ * A date and time of an event, as entered, as a time - whatever zone the
+ * server runs in; null without a date.
+ */
 function eventTimeOf(day, time) {
   if (!day) return null;
-  return timeOf(new Date(`${day}T${time}`).getTime());
+  return timeOf(
+    DateTime.fromISO(`${day}T${time}`, { zone: EVENT_TIME_ZONE }).toMillis(),
+  );
 }
 
 /** The begin of an event as a time; null for an event without dates. */
@@ -45,6 +55,21 @@ function eventEndOf(event) {
     info?.endDate || info?.startDate,
     info?.endTime || "23:59",
   );
+}
+
+const timesOf = (events, time) =>
+  events.map(time).filter((value) => value !== null);
+
+/** The begin of the first of several events; null where none has dates. */
+function firstBeginOf(events) {
+  const begins = timesOf(events, eventBeginOf);
+  return begins.length > 0 ? Math.min(...begins) : null;
+}
+
+/** The end of the last of several events; null where none has dates. */
+function lastEndOf(events) {
+  const ends = timesOf(events, eventEndOf);
+  return ends.length > 0 ? Math.max(...ends) : null;
 }
 
 /**
@@ -83,16 +108,16 @@ async function eventsOf(booking) {
  * @returns {boolean}
  */
 function isOver(booking, events, now = Date.now()) {
-  const ends = events.map(eventEndOf).filter((end) => end !== null);
-  const end = endOfBooking(booking, ends.length ? Math.max(...ends) : null);
+  const end = endOfBooking(booking, lastEndOf(events));
   return end !== null && end <= now;
 }
 
 module.exports = {
   timeOf,
   eventIdsOf,
-  eventBeginOf,
   eventEndOf,
+  firstBeginOf,
+  lastEndOf,
   endOfBooking,
   eventsOf,
   isOver,

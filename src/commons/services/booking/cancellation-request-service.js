@@ -21,7 +21,7 @@ const {
   CancellationRefundService,
   CANCELLATION_ORIGINS,
 } = require("../payment/cancellation-refund-service");
-const { eventBeginOf, eventEndOf, eventsOf, isOver } = require("./booking-end");
+const { eventsOf, firstBeginOf, isOver, lastEndOf } = require("./booking-end");
 const { isCancellationTokenOf } = require("./cancellation-link");
 const { requiredReasonOf } = require("./withdrawal-request");
 const {
@@ -160,18 +160,19 @@ async function bookingOfLink({ tenantId, bookingId, token }) {
 }
 
 /**
- * A booking as the pages of the cancellation show it: a ticket without
- * times of its own shows those of its event.
+ * A booking as the pages of the cancellation show it: tickets without
+ * times of their own show those of their event, of several events from the
+ * first begin to the last end.
  *
  * @param {Object} booking
  * @param {Object[]} events Its events
  * @returns {Object}
  */
-function bookingViewOf(booking, [event]) {
+function bookingViewOf(booking, events) {
   return {
     ...bookingSummaryOf(booking),
-    timeBegin: booking.timeBegin ?? eventBeginOf(event),
-    timeEnd: booking.timeEnd ?? eventEndOf(event),
+    timeBegin: booking.timeBegin ?? firstBeginOf(events),
+    timeEnd: booking.timeEnd ?? lastEndOf(events),
   };
 }
 
@@ -300,7 +301,8 @@ async function cancellationRequestOf(caller, { scope, ...input }) {
  * @param {{ tenantId: string, bookingId: string, token: * }} caller
  * @param {{ scope?: string, reason?: string, bankDetails?: Object }} input
  * @throws What `cancellationRequestOf` throws, and the lifecycle's
- *   `ConflictError invalid_transition`
+ *   `ConflictError invalid_transition`, for a series also where one of its
+ *   dates was withdrawn or deleted meanwhile
  */
 async function requestCancellation(caller, input) {
   const { tenantId, bookingId } = caller;

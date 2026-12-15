@@ -22,6 +22,7 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const MailerService = require("../src/commons/mail-service/mail-service");
 const {
   signCancellationToken,
@@ -39,6 +40,9 @@ const { decryptBankDetails } = require("../src/commons/utilities/bank-details");
 
 const STORE_FRONT_URL = "https://store.example.test";
 const FRONTEND_URL = "https://admin.example.test";
+// 19:00 and 22:00 in Berlin.
+const EVENT_BEGIN = Date.UTC(2027, 5, 21, 17);
+const EVENT_END = Date.UTC(2027, 5, 21, 20);
 
 /** The links of a mail as a client reads them, its entities decoded. */
 const linksOf = (html) =>
@@ -60,6 +64,7 @@ describe("cancellation request with the signed link", function () {
     };
     process.env.STORE_FRONT_URL = STORE_FRONT_URL;
     process.env.FRONTEND_URL = FRONTEND_URL;
+    setDate();
     h = await installHarness({
       tenant: {
         customerUploads: { enabled: true, formats: ["pdf"], retentionDays: 30 },
@@ -102,6 +107,22 @@ describe("cancellation request with the signed link", function () {
 
   /** A requested ticket, entered by hand: its receipt is the last mail. */
   const ticketBooking = async () => (await h.manualBooking("ticket")).id;
+
+  /** Adds the ticket of a second event, as the first but for `information`. */
+  async function addTicketOf(id, information) {
+    const { getEvent } = EventManager;
+    const first = await getEvent("E1", TENANT, DOMAIN);
+    getEvent.withArgs("E2").resolves({
+      ...first,
+      id: "E2",
+      information: { ...first.information, ...information },
+    });
+    const [item] = h.stored(id).bookableItems;
+    h.stored(id).bookableItems.push({
+      ...item,
+      _bookableUsed: { ...item._bookableUsed, eventId: "E2" },
+    });
+  }
 
   /** The last mail of a type that went out. */
   const mailOf = (type) =>
@@ -285,9 +306,24 @@ describe("cancellation request with the signed link", function () {
 
       expect(res.body.booking).to.include({
         title: "Ticket",
-        timeBegin: new Date("2027-06-21T19:00").getTime(),
-        timeEnd: new Date("2027-06-21T22:00").getTime(),
+        timeBegin: EVENT_BEGIN,
+        timeEnd: EVENT_END,
       });
+    });
+
+    it("shows the period from the first event to the last for tickets of several", async function () {
+      const id = await ticketBooking();
+      const token = tokenFromMail("BOOKING_REQUEST_CONFIRMATION");
+      Object.assign(h.stored(id), { timeBegin: null, timeEnd: null });
+      await addTicketOf(id, { startDate: "2027-06-20", endDate: "2027-06-23" });
+
+      for (const turned of [false, true]) {
+        if (turned) h.stored(id).bookableItems.reverse();
+        expect((await readForm(id, token)).body.booking).to.include({
+          timeBegin: EVENT_BEGIN - DAY,
+          timeEnd: EVENT_END + 2 * DAY,
+        });
+      }
     });
 
     it("says that a request is open, never its id", async function () {
@@ -384,7 +420,7 @@ describe("cancellation request with the signed link", function () {
     it("over", async function () {
       const id = await paidBooking();
       const token = tokenFromMail();
-      sinon.useFakeTimers({ now: TIME_END, toFake: ["Date"] });
+      setDate(TIME_END);
 
       await expectBlocked(id, token, { blockedReason: "ended" });
       await expectRefused(id, token, 409, "booking_ended");
@@ -419,9 +455,6 @@ describe("cancellation request with the signed link", function () {
   });
 
   describe("the end of a booking", function () {
-    const at = (time) => sinon.useFakeTimers({ now: time, toFake: ["Date"] });
-    const EVENT_END = new Date("2027-06-21T22:00").getTime();
-
     async function expectCancellable(id, token) {
       const form = await readForm(id, token);
       expect(form.body).to.include({ cancellable: true, blockedReason: null });
@@ -443,7 +476,7 @@ describe("cancellation request with the signed link", function () {
     it("is open until the moment before the booking ends", async function () {
       const id = await paidBooking();
       const token = tokenFromMail();
-      at(TIME_END - 1);
+      setDate(TIME_END - 1);
 
       await expectCancellable(id, token);
     });
@@ -452,7 +485,7 @@ describe("cancellation request with the signed link", function () {
       const id = await ticketBooking();
       const token = tokenFromMail("BOOKING_REQUEST_CONFIRMATION");
       h.stored(id).timeEnd = EVENT_END - 60 * 60 * 1000;
-      at(EVENT_END - 1);
+      setDate(EVENT_END - 1);
 
       await expectCancellable(id, token);
     });
@@ -460,7 +493,7 @@ describe("cancellation request with the signed link", function () {
     it("is over once event and booking are", async function () {
       const id = await ticketBooking();
       const token = tokenFromMail("BOOKING_REQUEST_CONFIRMATION");
-      at(Math.max(EVENT_END, TIME_END));
+      setDate(Math.max(EVENT_END, TIME_END));
 
       await expectEnded(id, token);
     });
@@ -468,19 +501,8 @@ describe("cancellation request with the signed link", function () {
     it("is the last event's with tickets of several", async function () {
       const id = await ticketBooking();
       const token = tokenFromMail("BOOKING_REQUEST_CONFIRMATION");
-      const [item] = h.stored(id).bookableItems;
-      h.stored(id).bookableItems.push({
-        ...item,
-        _bookableUsed: { ...item._bookableUsed, eventId: "E2" },
-      });
-      const { getEvent } = EventManager;
-      const first = await getEvent("E1", TENANT, DOMAIN);
-      getEvent.withArgs("E2").resolves({
-        ...first,
-        id: "E2",
-        information: { ...first.information, endDate: "2027-06-23" },
-      });
-      at(EVENT_END + DAY);
+      await addTicketOf(id, { endDate: "2027-06-23" });
+      setDate(EVENT_END + DAY);
 
       await expectCancellable(id, token);
     });
@@ -489,7 +511,7 @@ describe("cancellation request with the signed link", function () {
       const id = await paidBooking();
       const token = tokenFromMail();
       Object.assign(h.stored(id), { timeBegin: null, timeEnd: null });
-      at(TIME_END + 1000 * DAY);
+      setDate(TIME_END + 1000 * DAY);
 
       await expectCancellable(id, token);
     });
@@ -507,7 +529,7 @@ describe("cancellation request with the signed link", function () {
           }),
         );
       expect(moved.status).to.equal(201);
-      at(TIME_END + DAY);
+      setDate(TIME_END + DAY);
 
       await expectCancellable(id, token);
     });
