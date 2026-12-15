@@ -14,13 +14,14 @@ const { DOMAIN } = require("../authorization/reach");
 const limits = require("../rate-limit/limits");
 const RateLimiter = require("../rate-limit/rate-limiter");
 const { afterAnswer } = require("../user/after-answer");
+const { logMailOutcome, sendWithinLimits } = require("../user/mail-on-request");
 const { eventsOf } = require("./booking-end");
 const { blockedReasonOf } = require("./cancellation-request-service");
 
 const logger = createComponentLogger("cancellation-link-request");
 
 /** The line of a link asked for, without its result. */
-const LINK_REQUEST = (tenantId) => ({
+const linkRequest = (tenantId) => ({
   logEvent: "booking.cancellation_link",
   tenantId,
 });
@@ -47,22 +48,14 @@ async function requestCancellationLink({ tenantId, bookingId, ip }) {
       : "unknown_booking";
     // The number of an unknown booking is whatever the caller typed: it
     // stays out of the line.
-    const event = { ...LINK_REQUEST(tenantId), bookingId: booking?.id };
-    if (skipped) {
-      logger.info(
-        { ...event, result: "rejected", reason: skipped },
-        "No cancellation link sent",
-      );
-    } else {
-      logger.info({ ...event, result: "ok" }, "Cancellation link sent");
-    }
-  }, LINK_REQUEST(tenantId));
+    const event = { ...linkRequest(tenantId), bookingId: booking?.id };
+    logMailOutcome(logger, event, skipped);
+  }, linkRequest(tenantId));
 }
 
 /**
  * Mails the link where the booker can cancel the booking and its limits
- * allow it; otherwise does nothing. Only a mail that went out counts: a
- * failed one gives the reservation back and rethrows.
+ * allow it; otherwise does nothing. A failed send rethrows.
  *
  * @param {Object} booking
  * @returns {Promise<string|null>} Why no mail went out, for the log; `null`
@@ -73,24 +66,18 @@ async function sendCancellationLink(booking) {
   if (blockedReason) return blockedReason;
 
   const { tenantId, id: bookingId } = booking;
-  const gate = await RateLimiter.consumeAll(
+  return await sendWithinLimits(
     limits.cancellationLinkPerBooking({ tenantId, bookingId }),
+    async () => {
+      const outcomes = await notify("CANCELLATION_LINK", {
+        tenantId,
+        bookingIds: [bookingId],
+      });
+      return outcomes.some(({ status }) => status === "sent")
+        ? null
+        : outcomes[0]?.reason ?? "no_recipient";
+    },
   );
-  if (!gate.allowed) return "rate_limited";
-
-  try {
-    const outcomes = await notify("CANCELLATION_LINK", {
-      tenantId,
-      bookingIds: [bookingId],
-    });
-    if (outcomes.some(({ status }) => status === "sent")) return null;
-
-    await gate.release();
-    return outcomes[0]?.reason ?? "no_recipient";
-  } catch (error) {
-    await gate.release();
-    throw error;
-  }
 }
 
 module.exports = { requestCancellationLink };
