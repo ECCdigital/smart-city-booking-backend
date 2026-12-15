@@ -551,14 +551,14 @@ describe("media usage proof", function () {
           });
         }
 
-        it("leave out offers nobody wants published", async function () {
+        it("leave out offers without a publication wish", async function () {
           bookables = [bookable()];
           events = [event({ images: [reference] })];
 
           assert.deepStrictEqual(await findPublicUsage(), []);
         });
 
-        it("leave out a published offer that holds another medium", async function () {
+        it("leave out an offer with a publication wish that holds another medium", async function () {
           bookables = [
             bookable({
               isPublic: true,

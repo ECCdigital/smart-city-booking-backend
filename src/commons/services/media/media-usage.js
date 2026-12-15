@@ -113,13 +113,13 @@ class MediaUsageService {
    * The usage sites of a medium that take public media only: the bookables and
    * events with a publication wish, the legal documents of the tenant, the
    * branding and the Hero. They are what keeps a medium from turning internal —
-   * anonymous visitors are shown them, so an internal medium behind one would
-   * simply stop loading. The same rule `MediaReferenceGuard` holds when one of
-   * them is saved.
+   * anonymous visitors could not load an internal medium there. Saving one of
+   * them holds the same rule, see `MediaReferenceGuard` and, for the Hero,
+   * `assertHeroLayoutStorable`.
    *
-   * Everything else is left out on purpose: an offer nobody wants published, a
-   * booking and the legal documents of the instance may hold an internal
-   * medium.
+   * Everything else is left out on purpose: an offer without a publication
+   * wish, a booking and the legal documents of the instance may hold an
+   * internal medium.
    *
    * @param {Object} params
    * @param {string|null} params.tenantId - Tenant of the medium.

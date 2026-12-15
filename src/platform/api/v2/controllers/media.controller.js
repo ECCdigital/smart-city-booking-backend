@@ -281,11 +281,11 @@ class MediaControllerV2 {
       });
     }
 
-    // Published offers, the tenant's legal documents, the branding and the
-    // Hero are shown to anonymous visitors, so a medium one of them holds
-    // cannot turn internal: the page would simply stop loading it. Refused
-    // with the usage proof of those sites, the same body a blocked deletion
-    // answers.
+    // Offers with a publication wish, the tenant's legal documents, the
+    // branding and the Hero take public media only, so a medium one of them
+    // holds cannot turn internal: anonymous visitors could not load it there.
+    // Refused with the usage proof of those sites, the same body a blocked
+    // deletion answers.
     if (updates.visibility === MEDIA_VISIBILITY.INTERN && media.isPublic()) {
       const publicUsage = await MediaUsageService.findPublicUsage({
         tenantId,

@@ -803,7 +803,7 @@ describe("MediaControllerV2", function () {
       );
     });
 
-    it("refuses to turn a medium of published offers and tenant documents internal", async function () {
+    it("refuses to turn a medium of offers with a publication wish and tenant documents internal", async function () {
       grant({ manageMedia: { updateAny: true } });
       publicUsage = [
         { type: "bookable", id: "bookable-1", title: "Meeting room 1" },
