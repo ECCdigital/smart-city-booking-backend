@@ -115,7 +115,7 @@ router.post(
 );
 ```
 
-Declares that the handler checks a secret itself (hooks, webhooks). The marker decides nothing.
+Declares that the handler checks a secret itself (the signed token of a mail link, hooks, webhooks). The marker decides nothing.
 
 ### A second question: `also`
 
