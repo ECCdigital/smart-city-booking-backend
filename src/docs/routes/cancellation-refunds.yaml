@@ -2,32 +2,72 @@
   get:
     tags:
       - Bookings
-    summary: Preview cancellation refund via reject hook
+    summary: Preview the confirmation of a cancellation request
     description: |
-      Returns the current tenant-policy refund for a pending REJECT hook.
-      Access is gated by a valid hook id from the verification email. No JWT.
+      What the page behind the link of the second mail shows before the
+      booker confirms (ECCdigital/tickets#1710): the bookings of the request
+      with their state, and the tenant-policy refund of now. Public, for
+      whoever holds the id of the open request. A booking that can no longer
+      be cancelled is a 200 that says why.
+    security: []
     parameters:
       - $ref: "#/components/parameters/CancellationTenantParam"
       - $ref: "#/components/parameters/CancellationBookingIdParam"
-      - name: hookId
-        in: path
-        required: true
-        description: Pending REJECT hook identifier
-        schema:
-          type: string
+      - $ref: "#/components/parameters/CancellationHookIdParam"
     responses:
       "200":
-        description: Customer-safe refund preview
+        description: The preview, also where nothing can be cancelled any more
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/CustomerCancellationRefundPreview"
-      "400":
-        description: Missing required parameters
-      "403":
-        description: User cancellation disabled or booking already rejected
+              $ref: "#/components/schemas/CancellationConfirmationPreview"
       "404":
-        description: Booking or hook not found
+        description: >-
+          `booking_hook_not_found` - the request was replaced, confirmed or
+          dropped, or there is no such request or booking; never told apart
+      "500":
+        description: The plain text `Could not read the cancellation request`
+
+/api/{tenant}/bookings/{bookingId}/hooks/{hookId}/release:
+  get:
+    tags:
+      - Bookings
+    summary: Confirm a cancellation request
+    description: |
+      Cancels what the open cancellation request asks for, with the trigger
+      customer: the refund is calculated now, a priced booking gets its
+      cancellation document with the bank details of the request, the booker
+      is mailed. Public, for whoever holds the id of the request, which ends
+      with it. The call itself cancels: make it on the booker's click only.
+
+      Checked in this order: the request (404), the end of the event, else
+      of the booking (409), the cancellation policy (403), the state (409).
+    security: []
+    parameters:
+      - $ref: "#/components/parameters/CancellationTenantParam"
+      - $ref: "#/components/parameters/CancellationBookingIdParam"
+      - $ref: "#/components/parameters/CancellationHookIdParam"
+    responses:
+      "200":
+        description: Cancelled
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CancellationConfirmationResult"
+      "403":
+        description: >-
+          `booking_user_cancellation_disabled` - the booking's policy is no
+          longer user-cancellable
+      "404":
+        description: "`booking_hook_not_found`, as at the preview"
+      "409":
+        description: >-
+          `booking_ended` - the booking or its event is over;
+          `invalid_transition` - the booking is cancelled, rejected or
+          withdrawn already; `cancellation_request_changed` - the request was
+          replaced while it was confirmed. Nothing is cancelled
+      "500":
+        description: The plain text `Could not reject booking`
 
 /api/{tenant}/bookings/{bookingId}/cancellation-refund-preview:
   get:
@@ -236,8 +276,7 @@
       document, and the booker is mailed the cancellation with it. The
       reason is stored trimmed. Bank details go to the cancellation document
       of a paid booking and are dropped silently otherwise. An open
-      cancellation request stays on the booking; releasing it later answers
-      409.
+      cancellation request goes with it; releasing it later answers 404.
 
       Checked in this order: the reason (400), the booking (404), the
       cancellation policy (403), the state (409).
@@ -362,6 +401,13 @@ components:
       description: Booking identifier
       schema:
         type: string
+    CancellationHookIdParam:
+      name: hookId
+      in: path
+      required: true
+      description: The id of the open cancellation request, from the second mail
+      schema:
+        type: string
     CancellationGroupBookingIdParam:
       name: groupBookingId
       in: path
@@ -440,25 +486,7 @@ components:
         - openRequest
       properties:
         booking:
-          type: object
-          properties:
-            id:
-              type: string
-            tenantId:
-              type: string
-            title:
-              type: string
-            bookableTitles:
-              type: array
-              items:
-                type: string
-            timeBegin:
-              type: number
-              nullable: true
-              description: Epoch milliseconds; a ticket without its own times names its event's.
-            timeEnd:
-              type: number
-              nullable: true
+          $ref: "#/components/schemas/CancellationBooking"
         tenantName:
           type: string
         paid:
@@ -483,6 +511,148 @@ components:
         openRequest:
           type: boolean
           description: Whether a cancellation request waits for its confirmation; a new one can still be sent.
+
+    CancellationBooking:
+      type: object
+      description: A booking as the pages of the cancellation name it.
+      properties:
+        id:
+          type: string
+        tenantId:
+          type: string
+        title:
+          type: string
+        bookableTitles:
+          type: array
+          items:
+            type: string
+        timeBegin:
+          type: number
+          nullable: true
+          description: Epoch milliseconds; a ticket without its own times names its event's.
+        timeEnd:
+          type: number
+          nullable: true
+
+    CancellationConfirmationPreview:
+      type: object
+      description: |
+        The fields of `CustomerCancellationRefundPreview` at the top level,
+        for what the confirmation would cancel now; all of them but
+        `bookingId` are null where `cancellable` is false.
+      required:
+        - bookingId
+        - originalAmountEur
+        - refundAmountEur
+        - cancellationFeeEur
+        - suggestedRefundPercentage
+        - appliedRefundPercentage
+        - hoursBeforeStart
+        - appliedTierHours
+        - timeBeforeStart
+        - tenantName
+        - paid
+        - cancellable
+        - bookings
+      properties:
+        bookingId:
+          type: string
+          description: The booking the link names.
+        originalAmountEur:
+          type: number
+          format: double
+          nullable: true
+        refundAmountEur:
+          type: number
+          format: double
+          nullable: true
+        cancellationFeeEur:
+          type: number
+          format: double
+          nullable: true
+        suggestedRefundPercentage:
+          type: integer
+          nullable: true
+        appliedRefundPercentage:
+          type: integer
+          nullable: true
+        hoursBeforeStart:
+          type: integer
+          nullable: true
+        appliedTierHours:
+          type: integer
+          nullable: true
+        timeBeforeStart:
+          type: object
+          nullable: true
+          properties:
+            days:
+              type: integer
+            hours:
+              type: integer
+        tenantName:
+          type: string
+        paid:
+          type: boolean
+          description: Confirmed with a price above zero.
+        cancellable:
+          type: boolean
+          description: Whether the confirmation would cancel anything.
+        bookings:
+          type: array
+          description: The bookings of the request; one entry for a single booking.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/CancellationBooking"
+              - type: object
+                required:
+                  - status
+                  - paid
+                  - cancellable
+                  - blockedReason
+                  - refundPreview
+                properties:
+                  status:
+                    type: string
+                    enum:
+                      - requested
+                      - payment_due
+                      - confirmed
+                      - cancelled
+                      - rejected
+                      - withdrawn
+                  paid:
+                    type: boolean
+                  cancellable:
+                    type: boolean
+                  blockedReason:
+                    type: string
+                    nullable: true
+                    enum: [cancelled, rejected, withdrawn, ended, policy, null]
+                  refundPreview:
+                    allOf:
+                      - $ref: "#/components/schemas/CustomerCancellationRefundPreview"
+                    nullable: true
+                    description: Null where the booking cannot be cancelled.
+
+    CancellationConfirmationResult:
+      type: object
+      required:
+        - bookings
+      properties:
+        bookings:
+          type: array
+          description: The bookings confirmed; one entry for a single booking.
+          items:
+            allOf:
+              - $ref: "#/components/schemas/CancellationBooking"
+              - type: object
+                required:
+                  - outcome
+                properties:
+                  outcome:
+                    type: string
+                    enum: [cancelled]
 
     MaskedBankDetails:
       type: object

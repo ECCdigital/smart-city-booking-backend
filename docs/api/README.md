@@ -304,7 +304,11 @@ Sends the cancellation request: `{ token, reason, bankDetails? }`, with the same
 
 ### GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview
 
-Returns a customer-safe refund preview for a pending REJECT verification hook. **No JWT.**
+What the confirmation of an open cancellation request would cancel now: the customer-safe refund preview with `tenantName`, `paid`, `cancellable` and the `bookings` of the request, each with its state and why it can no longer be cancelled. **No JWT**, the id of the request from the second mail is the secret. `404 booking_hook_not_found` for a request replaced, confirmed or gone.
+
+### GET /api/:tenant/bookings/:id/hooks/:hookId/release
+
+Confirms the cancellation request and cancels at the refund of now. Answers the `bookings` with their `outcome`. **No JWT.** `404 booking_hook_not_found`; `409 booking_ended`, `invalid_transition`, `cancellation_request_changed`; `403 booking_user_cancellation_disabled`.
 
 ### POST /api/:tenant/bookings/:id/reject
 
