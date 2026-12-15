@@ -53,7 +53,13 @@ class RateLimiter {
     const since = new Date(now.getTime() - windowMs);
     // All rows of the attempt go in before the count, in one round trip.
     const takeBack = await RateLimiter._record(key, now, cost);
-    const count = await RateLimitEventManager.countSince(key, since);
+    let count;
+    try {
+      count = await RateLimitEventManager.countSince(key, since);
+    } catch (error) {
+      await RateLimiter._tryTakeBack([takeBack]);
+      throw error;
+    }
 
     if (count <= limit) {
       return { allowed: true, retryAfterSeconds: 0, release: takeBack };
@@ -108,6 +114,14 @@ class RateLimiter {
   }
 
   /**
+   * Takes the rows of an attempt back that the store failed to count. It may
+   * fail at this as well: the first error is the one to answer.
+   */
+  static async _tryTakeBack(takeBacks) {
+    await Promise.allSettled(takeBacks.map((takeBack) => takeBack()));
+  }
+
+  /**
    * Inserts the `cost` rows of one attempt.
    *
    * @returns {Promise<() => Promise<void>>} Removes them again
@@ -134,7 +148,13 @@ class RateLimiter {
   static async consumeAll(limits, { now = new Date() } = {}) {
     const taken = [];
     for (const limit of limits) {
-      const result = await RateLimiter.consume({ ...limit, now });
+      let result;
+      try {
+        result = await RateLimiter.consume({ ...limit, now });
+      } catch (error) {
+        await RateLimiter._tryTakeBack(taken.map((t) => t.release));
+        throw error;
+      }
       if (!result.allowed) {
         await Promise.all(taken.map((t) => t.release()));
         return { ...result, release: async () => {} };

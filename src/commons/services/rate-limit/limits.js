@@ -97,11 +97,19 @@ function forgotPasswordPerIp(ip) {
 }
 
 /**
- * The address entered at the sign-in as one key. Upper case first: the lookup
- * of the account folds case as Unicode does and finds `user@…` for `uſer@…`
- * (U+017F) too, which lower case alone would count apart.
+ * The address entered at the sign-in as one key. Each character is folded by
+ * itself over its upper case: the lookup of the account folds case as Unicode
+ * does and finds `user@…` for `uſer@…` (U+017F) too, which lower case alone
+ * would count apart. A character whose upper case is several stays: `ß` is
+ * not `ss` to the lookup, so both addresses can have an account.
  */
-const signinSubject = (id) => normalizeSubject(String(id).toUpperCase());
+const signinSubject = (id) =>
+  normalizeSubject(
+    Array.from(String(id), (character) => {
+      const upper = character.toUpperCase();
+      return Array.from(upper).length === 1 ? upper : character;
+    }).join(""),
+  );
 
 /**
  * Wrong passwords per address entered, with an account or without: 10 in 15

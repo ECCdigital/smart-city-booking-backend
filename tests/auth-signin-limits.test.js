@@ -261,6 +261,27 @@ describe("sign-in: rate limits (ECCdigital/tickets#1510)", function () {
       assertTooManyRequests(await signin(OWNER, PASSWORD));
     });
 
+    it("counts two accounts apart whose addresses differ by ß and ss", async function () {
+      await fail(10, "straße@example.test");
+
+      assertTooManyRequests(await signin("STRAßE@example.test", WRONG));
+      await fail(1, "strasse@example.test");
+    });
+
+    it("keeps nothing counted when the store fails while the attempt is counted", async function () {
+      await fail(9);
+      // Of the three limits, the count of the second and of the third fails.
+      for (const call of [1, 2]) {
+        const stub = RateLimitEventManager.countSince;
+        const before = stub.callCount;
+        stub.onCall(before + call).rejects(new Error("store down"));
+        assert.strictEqual((await signin(OWNER, WRONG)).status, 500);
+      }
+
+      await fail(1);
+      assertTooManyRequests(await signin(OWNER, WRONG));
+    });
+
     it("refuses an address or password that is no text before the limits", async function () {
       for (const body of [
         { id: { $ne: null }, password: WRONG },

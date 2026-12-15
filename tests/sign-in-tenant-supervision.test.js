@@ -285,6 +285,8 @@ describe("GET /auth/me: the supervision of the user's tenants", function () {
 
   before(async function () {
     h = await installHarness();
+    // The sign-in counts its attempts.
+    installInMemoryRateLimitEvents();
   });
 
   after(async function () {
@@ -334,8 +336,6 @@ describe("GET /auth/me: the supervision of the user's tenants", function () {
     }));
     sinon.stub(JwtHelper, "generateToken").resolves("access");
     sinon.stub(JwtHelper, "generateRefreshToken").resolves("refresh");
-    // The sign-in counts its attempts.
-    installInMemoryRateLimitEvents();
     try {
       const res = await h
         .api()

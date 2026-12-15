@@ -171,14 +171,15 @@
           `secret_mismatch` or `expired`.
       "403":
         description: |
-          The account is suspended, the address is on the blacklist, or the
-          card app is switched off
+          The account is suspended, or the card app is switched off
       "404":
         description: No card app with this `appId`
       "409":
         description: |
           The card (`card_already_linked`) or the account
-          (`account_already_has_card`) is linked already
+          (`account_already_has_card`) is linked already, or the address is on
+          the blacklist (`error` and `params` with the `mailAddress` of the
+          instance)
       "429":
         description: |
           `too_many_requests`, with the limits and the answer of
