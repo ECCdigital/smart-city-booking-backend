@@ -42,8 +42,14 @@ function mayWithdraw({ tenantId, token, userId, bookings, groupBookingId }) {
 }
 
 /**
- * The booking, its group and the group's members, read in the domain's
- * reach: whether the caller may see them decides `mayWithdraw`.
+ * The booking, its group and the group's members - the booking alone
+ * without a group -, read in the domain's reach: whether the caller may see
+ * them decides `mayWithdraw`, or the token of the cancellation link. `null`
+ * for a booking that is not there.
+ *
+ * @param {string} tenantId
+ * @param {string} bookingId
+ * @returns {Promise<{ booking: Object, group: Object|null, bookings: Object[] }|null>}
  */
 async function loadSubject(tenantId, bookingId) {
   const booking = await BookingManager.getBooking(bookingId, tenantId, DOMAIN);
@@ -116,6 +122,19 @@ function titlesOf(booking) {
     .filter(Boolean);
 }
 
+/** A booking as the pages behind the links of its mails name it. */
+function bookingSummaryOf(booking) {
+  return {
+    id: booking.id,
+    tenantId: booking.tenantId,
+    // One line for older readers, the list for the form's own.
+    title: titlesOf(booking).join(", "),
+    bookableTitles: titlesOf(booking),
+    timeBegin: booking.timeBegin ?? null,
+    timeEnd: booking.timeEnd ?? null,
+  };
+}
+
 /** The open request of a booking as the form shows it: the IBAN masked. */
 function openRequestView(booking) {
   const hook = openWithdrawalRequestOf(booking);
@@ -136,15 +155,7 @@ function openRequestView(booking) {
 function formView({ booking, group, bookings }, tenant, now = Date.now()) {
   const paid = isPaidBooking(booking);
   return {
-    booking: {
-      id: booking.id,
-      tenantId: booking.tenantId,
-      // One line for older readers, the list for the form's own.
-      title: titlesOf(booking).join(", "),
-      bookableTitles: titlesOf(booking),
-      timeBegin: booking.timeBegin ?? null,
-      timeEnd: booking.timeEnd ?? null,
-    },
+    booking: bookingSummaryOf(booking),
     tenantName: tenant?.name ?? "",
     // The dates of the series that can still be withdrawn: the form offers
     // them together as the alternative to this booking alone.
@@ -179,6 +190,8 @@ function seriesView(group, bookings, tenant, now) {
 
 module.exports = {
   mayWithdraw,
+  loadSubject,
+  bookingSummaryOf,
   formView,
   authorizedSubject,
   withdrawalFormOf,

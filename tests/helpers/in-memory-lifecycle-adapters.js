@@ -18,6 +18,13 @@ const {
 const {
   skip,
 } = require("../../src/commons/services/booking-lifecycle/pipeline");
+const {
+  carriesHook,
+  hooksAfter,
+  hooksAfterTakingBack,
+  snapshotOf,
+  restored,
+} = require("./hook-write");
 
 const DOCUMENT_ID_FIELD = {
   receipt: "receiptId",
@@ -83,23 +90,12 @@ const DEFAULT_TENANT = Object.freeze({
 });
 
 /**
- * Whether a stored row carries the hook `expectHook` names: of its type
- * by its id, or none of the type where the id is `null`
- * (`BookingManager.storeBookingIfStatus`).
- */
-function carriesHook(row, { type, id }) {
-  const hooks = (row.hooks || []).filter((hook) => hook.type === type);
-  return id === null
-    ? hooks.length === 0
-    : hooks.some((hook) => hook.id === id);
-}
-
-/**
  * The booking store: rows keyed by id, handed out as `Booking` entities.
  * `save` is the conditional write of the spec (section 5): it only writes
  * where the stored state is `expectStatus` and answers the previous row;
  * otherwise it throws `ConflictError invalid_transition`, and with
- * `expectHook` the conflict it names where the row carries another hook.
+ * `expectHook` the conflict it names where the row carries another hook;
+ * with `hook` it writes that hook alone.
  * `restore` puts a
  * previous row back, `remove` takes a row out. `failOn` takes `save` or `save <bookingId>`. The
  * recorded `save` call names the fields a write removes where it does.
@@ -137,7 +133,14 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
     },
     async save(
       booking,
-      { expectStatus, transition, unset = [], expectHook } = {},
+      {
+        expectStatus,
+        transition,
+        unset = [],
+        hook,
+        expectHook,
+        writeHooks = false,
+      } = {},
     ) {
       store.calls.push({
         op: "save",
@@ -160,8 +163,14 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
       if (expectHook && !carriesHook(row, expectHook)) {
         throw new ConflictError(expectHook.conflict, { bookingId: booking.id });
       }
-      const previous = clone(row);
-      const next = toDocument(booking);
+      const hooks = hook ? hooksAfter(row, hook) : null;
+      if (hook && !hooks) {
+        throw new ConflictError(hook.conflict, { bookingId: booking.id });
+      }
+      const previous = snapshotOf(row, { hook, writeHooks });
+      // A hook alone is written without the rest of the booking.
+      const next = hook ? clone({ ...row, hooks }) : toDocument(booking);
+      if (!hook && !writeHooks) next.hooks = clone(row.hooks || []);
       for (const field of unset) {
         delete next[field];
       }
@@ -175,12 +184,18 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
     },
     async restore(previous) {
       store.calls.push({ op: "restore", args: [previous.id] });
-      rows.set(previous.id, clone(previous));
+      rows.set(previous.id, restored(rows.get(previous.id), previous));
       store.writes.push({
         id: previous.id,
         status: previous.status,
         restored: true,
       });
+    },
+    async takeBackHook(previous, hook) {
+      const row = rows.get(previous.id);
+      const hooks = hooksAfterTakingBack(row, previous, hook);
+      if (hooks) row.hooks = clone(hooks);
+      return Boolean(hooks);
     },
     /** The stamp of a payment link sent, on the rows. */
     async stampPaymentLinkSent(tenantId, ids, sentAt) {

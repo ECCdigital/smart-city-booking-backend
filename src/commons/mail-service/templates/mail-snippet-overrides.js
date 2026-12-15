@@ -32,6 +32,8 @@ const SAMPLE_BOOKING = Object.freeze({
   id: SAMPLE_BOOKING_ID,
   name: SAMPLE_CUSTOMER_NAME,
 });
+/** In place of a signed token: a sample link must not open a booking. */
+const SAMPLE_TOKEN = "BEISPIEL-TOKEN";
 const SAMPLE_GROUP_BOOKING_ID = "GB-123456";
 const SAMPLE_SUPPORT_EMAIL = "support@beispiel.de";
 const SAMPLE_GROUP_BOOKING_IDS = Object.freeze([
@@ -258,7 +260,7 @@ function templateVariableCatalog({ tenantId }) {
       description:
         "Storno-Anfrage des Kunden; leer, wenn die Buchung nicht vom Kunden stornierbar oder nicht mehr live ist, oder in einer Sammelmitteilung, darum in einem {{#if cancellationUrl}}...{{/if}}-Block einsetzen",
       kind: "url",
-      sample: cancellationUrl(SAMPLE_BOOKING, tenantId),
+      sample: cancellationUrl(SAMPLE_BOOKING, tenantId, SAMPLE_TOKEN),
       sampleAggregated: "",
       requires: {
         text: "leer, wenn die Buchung nicht vom Kunden stornierbar ist oder nicht mehr läuft",

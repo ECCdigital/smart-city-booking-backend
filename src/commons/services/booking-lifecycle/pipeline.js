@@ -15,7 +15,8 @@
  * failure aborts the transition or is recorded; a transition never chooses.
  * Only the store write and the hold abort. An abort restores every persist
  * write of the run from the snapshot the conditional write answered, in
- * reverse order, and throws a `LifecycleError` with the partial outcome.
+ * reverse order, and throws a `LifecycleError` with the partial outcome;
+ * a write that names its own `undo` is taken back by that instead.
  * There is no undo register: provision, document and notify run after the
  * persist phase and only ever record, so there is nothing else to take
  * back. A guard that fires inside the conditional write (`ConflictError
@@ -234,14 +235,16 @@ class LifecycleError extends Error {
  * @param {string} op The adapter operation, for the effect row and the policy
  * @param {function(Object): Promise<*>} run Runs the effect; answers
  *   `skip(reason)` to say it did not apply (no payment service configured)
- * @param {{ when?: function(Object, Object): (true|string), bookingId?: string }} [options]
+ * @param {{ when?: function(Object, Object): (true|string), bookingId?: string, undo?: function(Object): Promise<boolean> }} [options]
  *   The condition under which the step runs: `true` where it does, else
- *   the code why it is `skipped` (`trigger_workflow`); and, for a step of
- *   one member of a group, the member's id, which the effect row carries
+ *   the code why it is `skipped` (`trigger_workflow`); for a step of one
+ *   member of a group, the member's id, which the effect row carries; and,
+ *   for a store write an abort must not restore as a whole, what takes it
+ *   back: given the snapshot, it answers whether there was something to
  * @returns {Object} The step
  * @throws {Error} For an unknown phase or an operation without a policy
  */
-function step(phase, adapter, op, run, { when, bookingId } = {}) {
+function step(phase, adapter, op, run, { when, bookingId, undo } = {}) {
   if (!PHASES.includes(phase)) {
     throw new Error(`booking-lifecycle: unknown phase ${phase}`);
   }
@@ -253,6 +256,7 @@ function step(phase, adapter, op, run, { when, bookingId } = {}) {
     run,
     when: when || (() => true),
     ...(bookingId ? { bookingId } : {}),
+    ...(undo ? { undo } : {}),
   };
 }
 
@@ -386,7 +390,7 @@ async function runPipeline(ctx, steps) {
         ...documentNumberOf(result),
       });
       if (isSnapshotStep(s) && result) {
-        snapshots.push(result);
+        snapshots.push({ previous: result, undo: s.undo });
       }
     } catch (err) {
       if (s.policy === POLICY.RECORD) {
@@ -494,9 +498,13 @@ function sharedStatus(bookings) {
 
 async function restoreSnapshots({ store, tenantId, transition }, snapshots) {
   const compensated = [];
-  for (const previous of [...snapshots].reverse()) {
+  for (const { previous, undo } of [...snapshots].reverse()) {
     try {
-      await store.restore(previous);
+      if (undo) {
+        if (!(await undo(previous))) continue;
+      } else {
+        await store.restore(previous);
+      }
       compensated.push(previous.id);
     } catch (err) {
       logger.error(

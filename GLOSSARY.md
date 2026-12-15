@@ -258,7 +258,7 @@ Der erste Lebenszyklus-Übergang: eine vom Checkout gespeicherte Buchung wird in
 _Avoid_: Create (als Übergangsname), Anlegen, Checkout (das ist der Vorgang davor)
 
 **Stornoanfrage**:
-Der vom Buchenden geäußerte Wunsch, eine Buchung zu stornieren, der erst mit seiner Bestätigung zum Storno wird. Ein offener Vorgang an einem Buchungszustand, kein eigener Zustand: die Buchung bleibt währenddessen gültig. Nur möglich, wenn die Stornierungsregel der Buchung sie zulässt.
+Der vom Buchenden geäußerte Wunsch, eine Buchung oder mehrere Termine einer Gruppenbuchung zu stornieren, der erst mit seiner Bestätigung zum Storno wird. Gestellt wird sie über den signierten Storno-Link der Buchungsmail. Ein offener Vorgang an einem Buchungszustand, kein eigener Zustand: die Buchung bleibt währenddessen gültig. Je Buchung ist höchstens eine offen. Nur möglich, wenn die Stornierungsregel der Buchung sie zulässt.
 _Avoid_: Reject-Hook (das ist die Speicherform), Kündigung, Stornierung (das ist der Übergang danach)
 
 **Wiederherstellung (einer Buchung)**:
@@ -278,7 +278,7 @@ Der Lebenszyklus-Übergang, der den Inhalt einer Buchung ändert — Zeiten, Pos
 _Avoid_: Update (als Übergangsname), Bearbeiten, Flag-Kombination speichern
 
 **Gruppenzustand**:
-Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein widerrufener Termin zählt nicht mehr mit: Zahlung, Storno und Sammelbetrag der Serie umfassen nur die übrigen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen.
+Der Buchungszustand, den alle Mitglieder einer Gruppenbuchung teilen; die Gruppe selbst hat keinen eigenen. Ein widerrufener Termin zählt nicht mehr mit: Zahlung, Storno und Sammelbetrag der Serie umfassen nur die übrigen. Ein Lebenszyklus-Übergang der Gruppe verlangt ihn als Voraussetzung: stehen Mitglieder in verschiedenen Zuständen, findet der Übergang nicht statt und nennt die abweichenden Mitglieder. Der Übergang schreibt und versorgt jedes Mitglied für sich, stellt aber ein Buchungsdokument und eine Mitteilung für die Gruppe aus; scheitert das Schreiben bei einem Mitglied, werden die davor geschriebenen zurückgenommen. Ausnahme: Die Bestätigung einer Stornoanfrage storniert je Buchungszustand, jeweils mit eigenem Buchungsdokument (wo es eines gibt) und eigener Mitteilung; jeder dieser Stornos gilt für sich.
 _Avoid_: Gruppenstatus (als gespeicherter Wert — den gibt es nicht), allCommitted/allPaid (das sind Ableitungen über die Flags), Sammelstatus
 
 **Fehlerpolitik (eines Effekts)**:

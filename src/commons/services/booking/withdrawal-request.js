@@ -15,6 +15,7 @@ const { BadRequestError, ConflictError } = require("../../../errors/BaseError");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
 const { decryptBankDetails } = require("../../utilities/bank-details");
+const { checkedBic, checkedIban } = require("../../utilities/iban-bic");
 
 /** How a paid booking's refund reaches the customer. */
 const REFUND_METHOD = Object.freeze({
@@ -37,15 +38,6 @@ function withdrawalMessageOf(value) {
     : "";
 }
 
-const IBAN_SHAPE = /^[A-Z]{2}[0-9]{2}[A-Z0-9]{11,30}$/;
-const BIC_SHAPE = /^[A-Z]{6}[A-Z0-9]{2}([A-Z0-9]{3})?$/;
-
-function compact(value) {
-  return String(value ?? "")
-    .replace(/\s+/g, "")
-    .toUpperCase();
-}
-
 /**
  * A field of the form as text: itself where it is a string, "" where it is
  * missing, `null` where it is anything else - an object, an array, a
@@ -54,25 +46,6 @@ function compact(value) {
 function textOf(value) {
   if (value === undefined || value === null) return "";
   return typeof value === "string" ? value : null;
-}
-
-/** ISO 13616: the shape, then the mod-97 remainder of 1. */
-function isValidIban(value) {
-  const iban = compact(value);
-  if (!IBAN_SHAPE.test(iban)) return false;
-  const numeric = (iban.slice(4) + iban.slice(0, 4)).replace(/[A-Z]/g, (c) =>
-    String(c.charCodeAt(0) - 55),
-  );
-  let remainder = 0;
-  for (let i = 0; i < numeric.length; i += 7) {
-    remainder = Number(String(remainder) + numeric.slice(i, i + 7)) % 97;
-  }
-  return remainder === 1;
-}
-
-/** ISO 9362: 8 or 11 characters. */
-function isValidBic(value) {
-  return BIC_SHAPE.test(compact(value));
 }
 
 /**
@@ -107,19 +80,11 @@ function checkWithdrawalRequest(input = {}, { paid }) {
   if (!accountHolder) {
     throw new BadRequestError("account_holder_required");
   }
-  const ibanText = textOf(details.iban);
-  if (ibanText === null || !isValidIban(ibanText)) {
+  const iban = checkedIban(details.iban);
+  if (!iban) {
     throw new BadRequestError("iban_invalid");
   }
-  const iban = compact(ibanText);
-  const bicText = textOf(details.bic);
-  if (bicText === null) {
-    throw new BadRequestError("bic_invalid");
-  }
-  const bic = compact(bicText);
-  if (bic && !isValidBic(bic)) {
-    throw new BadRequestError("bic_invalid");
-  }
+  const bic = checkedBic(details.bic);
   if (input.consent !== true) {
     throw new BadRequestError("consent_required");
   }

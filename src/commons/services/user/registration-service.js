@@ -5,6 +5,7 @@ const { notify } = require("../../mail-service");
 const RateLimiter = require("../rate-limit/rate-limiter");
 const limits = require("../rate-limit/limits");
 const { afterAnswer } = require("./after-answer");
+const { logMailOutcome, sendWithinLimits } = require("./mail-on-request");
 const { normalizeClientPage } = require("./client-page");
 const BlacklistService = require("../blacklist/blacklist-service");
 const createComponentLogger = require("../../../middleware/logger");
@@ -18,24 +19,6 @@ const VERIFY_REQUEST = (id) => ({
   step: "request",
   userHash: personHash(id),
 });
-
-/**
- * Writes the outcome of a mail asked for after the answer: `ok` when it went
- * out, else `rejected` with why not.
- *
- * @param {Object} event The line without its result
- * @param {string|null} skipped Why no mail went out, `null` when it did
- */
-function logOutcome(event, skipped) {
-  if (skipped) {
-    logger.info(
-      { ...event, result: "rejected", reason: skipped },
-      "No mail sent",
-    );
-  } else {
-    logger.info({ ...event, result: "ok" }, "Mail sent");
-  }
-}
 
 /** The line of a reset link asked for, without its result. */
 const RESET_REQUEST = (id) => ({
@@ -183,7 +166,7 @@ class RegistrationService {
         // The IP limit is already spent above; only the account's own remain.
         ip: null,
       });
-      logOutcome(VERIFY_REQUEST(id), skipped);
+      logMailOutcome(logger, VERIFY_REQUEST(id), skipped);
     }, VERIFY_REQUEST(id));
   }
 
@@ -204,7 +187,7 @@ class RegistrationService {
     afterAnswer(async () => {
       const user = await UserManager.getUser(id, true);
       const skipped = await RegistrationService._sendResetMail(user, resetUrl);
-      logOutcome(RESET_REQUEST(id), skipped);
+      logMailOutcome(logger, RESET_REQUEST(id), skipped);
     }, RESET_REQUEST(id));
   }
 
@@ -236,23 +219,16 @@ class RegistrationService {
    * back and rethrows.
    */
   static async _sendAccountExistsMail(user, { forgotPasswordUrl, ip }) {
-    const gate = await RateLimiter.consumeAll(
+    await sendWithinLimits(
       RegistrationService._verificationLimits(user.id, ip),
+      async () => {
+        await notify("ACCOUNT_EXISTS", {
+          to: user.id,
+          firstName: user.firstName,
+          forgotPasswordUrl: normalizeClientPage(forgotPasswordUrl),
+        });
+      },
     );
-    if (!gate.allowed) {
-      return;
-    }
-
-    try {
-      await notify("ACCOUNT_EXISTS", {
-        to: user.id,
-        firstName: user.firstName,
-        forgotPasswordUrl: normalizeClientPage(forgotPasswordUrl),
-      });
-    } catch (error) {
-      await gate.release();
-      throw error;
-    }
   }
 
   /**
@@ -270,33 +246,26 @@ class RegistrationService {
     if (user.isSuspended) return "suspended";
     if (user.authType && user.authType !== "local") return "sso_account";
 
-    const gate = await RateLimiter.consumeAll(
+    return await sendWithinLimits(
       RegistrationService._verificationLimits(user.id, ip),
+      async () => {
+        const entity = user instanceof User ? user : new User(user);
+        entity.revokeActiveHooks(USER_HOOK_TYPES.VERIFY);
+        const ownVerifyUrl = normalizeClientPage(verifyUrl);
+        const hook = entity.addHook(USER_HOOK_TYPES.VERIFY, {
+          nextUrl,
+          verifyUrl: ownVerifyUrl,
+        });
+        await UserManager.updateUser(entity);
+        await notify("VERIFICATION_REQUEST", {
+          to: entity.id,
+          hookId: hook.id,
+          verifyUrl: ownVerifyUrl,
+        });
+      },
     );
-    if (!gate.allowed) {
-      return "rate_limited";
-    }
-
-    try {
-      const entity = user instanceof User ? user : new User(user);
-      entity.revokeActiveHooks(USER_HOOK_TYPES.VERIFY);
-      const ownVerifyUrl = normalizeClientPage(verifyUrl);
-      const hook = entity.addHook(USER_HOOK_TYPES.VERIFY, {
-        nextUrl,
-        verifyUrl: ownVerifyUrl,
-      });
-      await UserManager.updateUser(entity);
-      await notify("VERIFICATION_REQUEST", {
-        to: entity.id,
-        hookId: hook.id,
-        verifyUrl: ownVerifyUrl,
-      });
-      return null;
-    } catch (error) {
-      await gate.release();
-      throw error;
-    }
   }
+
   /**
    * Mails a fresh reset link when the account can use one and its limits
    * allow it; otherwise does nothing. A failed send gives the reservation
@@ -310,29 +279,21 @@ class RegistrationService {
     if (user.authType !== "local") return "sso_account";
     if (user.isSuspended) return "suspended";
 
-    const gate = await RateLimiter.consumeAll(
+    return await sendWithinLimits(
       limits.forgotPasswordPerAccount(user.id),
+      async () => {
+        const entity = user instanceof User ? user : new User(user);
+        entity.revokeActiveHooks(USER_HOOK_TYPES.FORGOT_PASSWORD);
+        const ownResetUrl = normalizeClientPage(resetUrl);
+        const hook = entity.addForgotPasswordHook(ownResetUrl);
+        await UserManager.updateUser(entity);
+        await notify("FORGOT_PASSWORD_REQUEST", {
+          to: entity.id,
+          hookId: hook.id,
+          resetUrl: ownResetUrl,
+        });
+      },
     );
-    if (!gate.allowed) {
-      return "rate_limited";
-    }
-
-    try {
-      const entity = user instanceof User ? user : new User(user);
-      entity.revokeActiveHooks(USER_HOOK_TYPES.FORGOT_PASSWORD);
-      const ownResetUrl = normalizeClientPage(resetUrl);
-      const hook = entity.addForgotPasswordHook(ownResetUrl);
-      await UserManager.updateUser(entity);
-      await notify("FORGOT_PASSWORD_REQUEST", {
-        to: entity.id,
-        hookId: hook.id,
-        resetUrl: ownResetUrl,
-      });
-      return null;
-    } catch (error) {
-      await gate.release();
-      throw error;
-    }
   }
 }
 

@@ -7,6 +7,32 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. Roll out backend, storefront and Admin UI together.
+
+### Added
+
+- View of the cancellation page ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): `GET /api/:tenant/bookings/:id/request-reject?token=` answers the holder of the signed cancellation link whether the booking can be cancelled, and the refund
+- Preview of the confirmation ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): `GET …/hooks/:hookId/cancellation-refund-preview` also answers the `bookings` of the request, each with its refund or why it can no longer be cancelled, with the tenant's hint
+- Cancellation request for a whole series ([ECCdigital/tickets#1712](https://github.com/ECCdigital/tickets/issues/1712)): `POST …/request-reject` takes `scope: "series"` with the link of any of its dates. The booker gets one mail to confirm, with the dates and the sum of their refund
+- Confirming the cancellation request of a series ([ECCdigital/tickets#1713](https://github.com/ECCdigital/tickets/issues/1713)): the one link cancels every date that can still be cancelled, with one cancellation document and one mail per booking state. The answer names the `outcome` of each date
+- New cancellation link on request ([ECCdigital/tickets#1711](https://github.com/ECCdigital/tickets/issues/1711)): `POST /api/:tenant/bookings/:id/cancellation-link` mails the booker a new link and always answers `202`. Rate-limited per booking and per IP
+
+### Changed
+
+- Confirming a cancellation request ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): with `STORE_FRONT_URL` the link of the second mail leads to the storefront; links sent before still cancel. It is refused after the end and where the policy now forbids it
+- **Breaking**: a cancellation request takes the signed token of the cancellation link ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)), else `404`; `reason` is mandatory, an IBAN or BIC given is checked. With `STORE_FRONT_URL` the link leads to the storefront; links sent before no longer take a request
+- At most one cancellation request is open per booking ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a new one replaces every older one with its bank details, and the link of a replaced one answers `404`
+
+### Removed
+
+- **Breaking**: `GET /api/:tenant/bookings/:id/verify-ownership` and `GET /api/:tenant/bookings/:id/cancellation-refund-preview/public`, with the check by the booker's name ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)); use the view above
+
+### Fixed
+
+- Every end of a booking now drops its open cancellation request with the bank details ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a direct cancellation, one by the administration and the acceptance of a withdrawal
+- A cancellation request and another change of the booking at the same moment no longer undo each other ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706))
+- The end of an event is read in Berlin time, whatever time zone the server runs in ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): on a server in UTC a ticket could be cancelled up to two hours after it, and its uploads were deleted that much later
+
 ### Security
 
 - The sign-in is rate-limited ([ECCdigital/tickets#1510](https://github.com/ECCdigital/tickets/issues/1510)): `POST /auth/signin` and `POST /auth/card/signin` answer `429 too_many_requests` with `Retry-After` after 10 wrong attempts in 15 minutes or 50 in 24 hours per address entered (`RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT`, `_LONG`) or card (`RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT`, `_LONG`), and after 100 in 15 minutes per client IP (`RATE_LIMIT_SIGNIN_PER_IP`, `RATE_LIMIT_CARD_SIGNIN_PER_IP`), each with `_WINDOW_SECONDS`; defaults in `.env-example`. Only wrong credentials count, also for an address without an account; past a limit neither the password nor the card is checked. A hit writes `auth.signin` with `reason: rate_limited` and `limit` (`account` or `ip`). The card sign-in refuses an `appId` or `publicId` that is no string with `400`. Before, passwords and card secrets could be guessed without limit

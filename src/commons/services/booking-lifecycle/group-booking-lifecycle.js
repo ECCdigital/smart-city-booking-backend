@@ -54,6 +54,7 @@ const {
   requestBankDetailsOf,
   withdrawnRefundOf,
   withdrawalRequestPayloadOf,
+  cancellationRequestPayloadOf,
 } = require("./booking-lifecycle");
 const {
   REQUEST_CHANGED,
@@ -62,6 +63,10 @@ const {
   seenWithdrawalRequestCondition,
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
+const {
+  confirmedCancellationRequestCondition,
+  withoutCancellationRequest,
+} = require("../booking/cancellation-request");
 const { withdrawableOf } = require("../booking/booking-withdrawal");
 const { isPrivateBooking } = require("../checkout/business-booking");
 const {
@@ -71,6 +76,7 @@ const {
 } = require("./booking-log");
 const {
   CancellationRefundService,
+  CANCELLATION_ORIGINS,
   refundBankDetails,
 } = require("../payment/cancellation-refund-service");
 const {
@@ -79,7 +85,10 @@ const {
   ForbiddenError,
   NotFoundError,
 } = require("../../../errors/BaseError");
-const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
+const {
+  BookingHook,
+  BOOKING_HOOK_TYPES,
+} = require("../../entities/booking/bookingHook");
 const { decryptBankDetails } = require("../../utilities/bank-details");
 
 /**
@@ -167,6 +176,30 @@ function sharedStatusOf(run, bookings) {
   return status;
 }
 
+/**
+ * The guard over the dates a caller named: as `sharedStatusOf`, and none of
+ * them withdrawn since they were chosen. The group leaves such a date out;
+ * a transition of named dates would write it.
+ */
+function sharedStatusOfNamed(run, bookings) {
+  const counting = countingMembersOf(bookings);
+  if (counting.length === bookings.length) return sharedStatusOf(run, bookings);
+  const withdrawn = bookings.filter((booking) => !counting.includes(booking));
+  logInvalidTransition(
+    run,
+    bookings.map((booking) => ({
+      bookingId: booking.id,
+      stateFrom: booking.status,
+    })),
+  );
+  throw new ConflictError("invalid_transition", {
+    groupBookingId: run.groupBookingId,
+    status: withdrawn[0].status,
+    transition: run.transition,
+    bookingIds: withdrawn.map((booking) => booking.id),
+  });
+}
+
 /** Logs the refusal of the transition table for every member named. */
 function logInvalidTransition(run, members) {
   logTransition(run, members, {
@@ -232,12 +265,21 @@ function createGroupBookingLifecycle(adapters) {
     return { group: narrowed(loaded.group, bookings), bookings, from };
   }
 
-  /** The group and its members in the group's order, in whatever state. */
-  async function loadMembers(tenantId, groupBookingId) {
-    const group = await store.getGroup(tenantId, groupBookingId);
-    if (!group) {
+  /**
+   * The group and its members in the group's order, in whatever state; with
+   * `bookingIds` narrowed to the members they name, the others not read.
+   */
+  async function loadMembers(tenantId, groupBookingId, bookingIds = null) {
+    const loaded = await store.getGroup(tenantId, groupBookingId);
+    if (!loaded) {
       throw new NotFoundError("group_booking_not_found", { groupBookingId });
     }
+    const group = bookingIds
+      ? {
+          ...loaded,
+          bookingIds: loaded.bookingIds.filter((id) => bookingIds.includes(id)),
+        }
+      : loaded;
     const found = await store.getMany(tenantId, group.bookingIds);
     const byId = new Map(found.map((booking) => [booking.id, booking]));
     const missing = group.bookingIds.filter((id) => !byId.has(id));
@@ -259,14 +301,22 @@ function createGroupBookingLifecycle(adapters) {
     return tenant;
   }
 
-  /** The persist write of every member, from the state it is in. */
-  function saveEach(bookings, from, transition) {
+  /**
+   * The persist write of every member, from the state it is in; `options`
+   * as those of `store.save`.
+   */
+  function saveEach(bookings, from, transition, options = {}) {
     return bookings.map((booking) =>
       step(
         PHASE.PERSIST,
         "store",
         "save",
-        () => store.save(booking, { expectStatus: from, transition }),
+        () =>
+          store.save(booking, {
+            expectStatus: from,
+            transition,
+            ...options,
+          }),
         { bookingId: booking.id },
       ),
     );
@@ -275,12 +325,15 @@ function createGroupBookingLifecycle(adapters) {
   /**
    * The write of the one hook of every member whose state stays, each
    * expected in its own state: `hookOf(booking)` names the hook added
-   * (`push`) or removed (`pull`) and the conflict where it does not fit
-   * (`BookingManager.storeBookingIfStatus`).
+   * (`push`), removed (`pull`) or put in place of those of its type
+   * (`replace`) and the conflict where it does not fit
+   * (`BookingManager.storeBookingIfStatus`). An abort takes a hook put in
+   * place back alone, not what came in at the member since.
    */
   function saveHooksEach(bookings, transition, hookOf) {
-    return bookings.map((booking) =>
-      step(
+    return bookings.map((booking) => {
+      const hook = hookOf(booking);
+      return step(
         PHASE.PERSIST,
         "store",
         "save",
@@ -288,11 +341,16 @@ function createGroupBookingLifecycle(adapters) {
           store.save(booking, {
             expectStatus: booking.status,
             transition,
-            hook: hookOf(booking),
+            hook,
           }),
-        { bookingId: booking.id },
-      ),
-    );
+        {
+          bookingId: booking.id,
+          ...(hook.replace && {
+            undo: (previous) => store.takeBackHook(previous, hook.replace),
+          }),
+        },
+      );
+    });
   }
 
   /**
@@ -602,6 +660,105 @@ function createGroupBookingLifecycle(adapters) {
   }
 
   /**
+   * What every cancellation of members in one shared state does: each
+   * written with its own refund audit and without its open requests, then
+   * revoked, one document for them all, the workflow told per member, one
+   * mail. `rejection` says whether it turns down requests; `expectHook` is
+   * the request each member has to carry at the write.
+   */
+  function cancelMembers(
+    run,
+    { group, bookings, from, tenant },
+    {
+      reason,
+      bankDetails,
+      refundPercentage,
+      cancelledByUserId = null,
+      cancelledAt,
+      withDocument = true,
+      rejection = false,
+      expectHook = null,
+    },
+  ) {
+    const { transition, tenantId, trigger } = run;
+    const at = cancelledAt ?? clock();
+    const refunds = bookings.map((booking) => {
+      booking.status = nextStateOf(run, group, from, booking);
+      booking.rejectionReason = reason;
+      // A cancellation ends every open request, its bank details too.
+      booking.hooks = withoutCancellationRequest(
+        withoutWithdrawalRequest(booking.hooks),
+      );
+      const refund = CancellationRefundService.calculate({
+        tenant,
+        booking,
+        cancelledAt: at,
+        origin: REFUND_ORIGIN[trigger],
+        refundPercentage,
+        cancelledByUserId,
+        rejection,
+      });
+      booking.cancellationRefund = CancellationRefundService.toBookingAudit(
+        refund,
+        { status: booking.status, cancelledFrom: from },
+      );
+      return { bookingId: booking.id, ...refund };
+    });
+    const files = [];
+
+    const notice = noticeOf(tenantId, group);
+    const isRejection = () => rejection || SKIP_REASON.CANCELLATION;
+    const isCancellation = () => !rejection || SKIP_REASON.REJECTION;
+    const wanted = () => withDocument || SKIP_REASON.WITHOUT_DOCUMENT;
+    // A series of requests has no receipt to cancel, whoever ends it.
+    const pastRequest = () => from !== STATUS.REQUESTED || `state_${from}`;
+
+    return runPipeline(ctxOf(run, group, bookings, from), [
+      ...saveEach(bookings, from, transition, {
+        writeHooks: true,
+        ...(expectHook && { expectHook }),
+      }),
+      ...accessEach(bookings, "revoke"),
+      step(
+        PHASE.DOCUMENT,
+        "documents",
+        "issue",
+        async () => {
+          const issued = await documents.issue({
+            tenantId,
+            bookingIds: group.bookingIds,
+            type: "cancellation",
+            groupBookingId: group.id,
+            bookings,
+            options: {
+              alreadyPaid: from === STATUS.CONFIRMED,
+              bankDetails: refundBankDetails(bankDetails, from) || undefined,
+              cancellationReason: reason,
+              refundCalculations: refunds,
+            },
+          });
+          files.push(issued.file);
+          return issued;
+        },
+        {
+          when: all(wanted, isCancellation, pastRequest, pricedGroup(bookings)),
+        },
+      ),
+      ...emitEach(bookings, WORKFLOW_EVENT.REJECT, trigger),
+      notice(
+        "BOOKING_REJECTION",
+        { attachments: files, reason },
+        { when: isRejection },
+      ),
+      notice(
+        "BOOKING_CANCEL",
+        { attachments: files, reason },
+        { when: isCancellation },
+      ),
+    ]);
+  }
+
+  /**
    * The cancellation of a group (spec part 2, sections 8 and 9): every
    * member `requested → rejected`, `payment_due | confirmed → cancelled`,
    * each with the reason and its own refund audit with the state cancelled
@@ -640,73 +797,71 @@ function createGroupBookingLifecycle(adapters) {
       load(run),
       loadTenant(tenantId),
     ]);
-    const at = cancelledAt ?? clock();
-    const rejection = from === STATUS.REQUESTED;
-    const refunds = bookings.map((booking) => {
-      booking.status = nextStateOf(run, group, from, booking);
-      booking.rejectionReason = reason;
-      // A cancellation ends an open withdrawal request, its bank details too.
-      booking.hooks = withoutWithdrawalRequest(booking.hooks);
-      const refund = CancellationRefundService.calculate({
-        tenant,
-        booking,
-        cancelledAt: at,
-        origin: REFUND_ORIGIN[trigger],
+    return cancelMembers(
+      run,
+      { group, bookings, from, tenant },
+      {
+        reason,
+        bankDetails,
         refundPercentage,
         cancelledByUserId,
-        rejection,
-      });
-      booking.cancellationRefund = CancellationRefundService.toBookingAudit(
-        refund,
-        { status: booking.status, cancelledFrom: from },
-      );
-      return { bookingId: booking.id, ...refund };
-    });
-    const files = [];
+        cancelledAt,
+        withDocument,
+        rejection: from === STATUS.REQUESTED,
+      },
+    );
+  }
 
-    const notice = noticeOf(tenantId, group);
-    const isRejection = () => rejection || SKIP_REASON.CANCELLATION;
-    const isCancellation = () => !rejection || SKIP_REASON.REJECTION;
-    const wanted = () => withDocument || SKIP_REASON.WITHOUT_DOCUMENT;
+  /**
+   * The cancellation of some dates of a series by their booker, who
+   * confirmed the cancellation request `hookId` they share (glossary
+   * "Stornoanfrage"): those `bookingIds` names, the other dates untouched -
+   * which ones can still be cancelled decides
+   * `cancellation-confirmation-service.js`. As `cancel`, with one document
+   * and one mail over those dates alone, but a date still requested is
+   * cancelled, not rejected: refunded by the tiers and mailed as a
+   * cancellation, without a document. They must share one state; dates in
+   * several are cancelled state by state, each call standing for itself.
+   * Each is written only while it carries that very request
+   * (`ConflictError cancellation_request_changed`); where one write fails,
+   * every date of the call has back what it had, the request too. A date
+   * that left the series since is not in the outcome's `bookingIds`.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, hookId: string, bookingIds: string[], reason?: string, bankDetails?: Object|null }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function cancelRequested(
+    tenantId,
+    groupBookingId,
+    {
+      trigger,
+      actorId = null,
+      hookId,
+      bookingIds,
+      reason = "",
+      bankDetails = null,
+    } = {},
+  ) {
+    const transition = TRANSITION.CANCEL;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
-    return runPipeline(ctxOf(run, group, bookings, from), [
-      ...saveEach(bookings, from, transition),
-      ...accessEach(bookings, "revoke"),
-      step(
-        PHASE.DOCUMENT,
-        "documents",
-        "issue",
-        async () => {
-          const issued = await documents.issue({
-            tenantId,
-            bookingIds: group.bookingIds,
-            type: "cancellation",
-            groupBookingId: group.id,
-            bookings,
-            options: {
-              alreadyPaid: from === STATUS.CONFIRMED,
-              bankDetails: refundBankDetails(bankDetails, from) || undefined,
-              cancellationReason: reason,
-              refundCalculations: refunds,
-            },
-          });
-          files.push(issued.file);
-          return issued;
-        },
-        { when: all(wanted, isCancellation, pricedGroup(bookings)) },
-      ),
-      ...emitEach(bookings, WORKFLOW_EVENT.REJECT, trigger),
-      notice(
-        "BOOKING_REJECTION",
-        { attachments: files, reason },
-        { when: isRejection },
-      ),
-      notice(
-        "BOOKING_CANCEL",
-        { attachments: files, reason },
-        { when: isCancellation },
-      ),
+    const [{ group, bookings }, tenant] = await Promise.all([
+      loadMembers(tenantId, groupBookingId, bookingIds),
+      loadTenant(tenantId),
     ]);
+    const from = sharedStatusOfNamed(run, bookings);
+    return cancelMembers(
+      run,
+      { group, bookings, from, tenant },
+      {
+        reason,
+        bankDetails,
+        expectHook: confirmedCancellationRequestCondition(hookId),
+      },
+    );
   }
 
   /**
@@ -768,9 +923,7 @@ function createGroupBookingLifecycle(adapters) {
       delete booking.cancellationRefund;
       // An open cancellation request from before the cancellation goes: its
       // old link must not cancel the reinstated booking again.
-      booking.hooks = (booking.hooks || []).filter(
-        (hook) => hook.type !== BOOKING_HOOK_TYPES.REJECT,
-      );
+      booking.hooks = withoutCancellationRequest(booking.hooks);
     }
     const confirmed = memberIn(STATUS.CONFIRMED);
     const unpaid = memberIn(STATUS.REQUESTED, STATUS.PAYMENT_DUE);
@@ -791,6 +944,7 @@ function createGroupBookingLifecycle(adapters) {
               expectStatus: from.get(booking.id),
               transition,
               unset: ["cancellationRefund"],
+              writeHooks: true,
             }),
           { bookingId: booking.id },
         ),
@@ -798,6 +952,92 @@ function createGroupBookingLifecycle(adapters) {
       ...accessEach(members, "hold", unpaid),
       ...accessEach(members, "provision", confirmed),
       provisionFailureNotice(notice),
+    ]);
+  }
+
+  /**
+   * The cancellation request of several dates of a series at once, those
+   * `bookingIds` names: which ones their booker can still cancel decides
+   * `cancellation-request-service.js`. Each keeps its state and gets the
+   * very same hook `REJECT` in place of every older one - one id, one
+   * reason, one set of encrypted bank details -, so one link confirms them
+   * all and a later request for one date replaces it there alone. They must
+   * share one state, and each is written only while it is in it
+   * (`ConflictError invalid_transition`); one withdrawn or deleted since
+   * they were chosen refuses them all the same. Where one write fails, every
+   * date that still carries the request has back the one it replaced, and
+   * what else came in meanwhile - a payment, a newer request - stays. The
+   * customer gets one mail to confirm, naming those dates and the sum of
+   * their refund.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, bookingIds: string[], reason?: string, bankDetails?: Object|null }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function requestCancel(
+    tenantId,
+    groupBookingId,
+    {
+      trigger,
+      actorId = null,
+      bookingIds,
+      reason = "",
+      bankDetails = null,
+    } = {},
+  ) {
+    const transition = TRANSITION.REQUEST_CANCEL;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
+
+    const [{ group, bookings }, tenant] = await Promise.all([
+      loadMembers(tenantId, groupBookingId, bookingIds),
+      loadTenant(tenantId),
+    ]);
+    const gone = bookingIds.filter((id) => !group.bookingIds.includes(id));
+    if (gone.length > 0) {
+      throw new ConflictError("invalid_transition", {
+        groupBookingId,
+        transition,
+        bookingIds: gone,
+      });
+    }
+    const from = sharedStatusOfNamed(run, bookings);
+    for (const booking of bookings) {
+      nextStateOf(run, group, from, booking);
+    }
+
+    const hook = BookingHook.create({
+      type: BOOKING_HOOK_TYPES.REJECT,
+      payload: {
+        ...cancellationRequestPayloadOf({ reason, bankDetails }, from),
+        // Which dates the request was for, also once one no longer has it.
+        series: { groupBookingId, bookingIds: group.bookingIds },
+      },
+    });
+    // As the booker's cancellation would refund each of them now.
+    const cancelledAt = clock();
+    const refundPreview = CancellationRefundService.sumOf(
+      bookings.map((booking) =>
+        CancellationRefundService.calculate({
+          tenant,
+          booking,
+          cancelledAt,
+          origin: CANCELLATION_ORIGINS.USER,
+        }),
+      ),
+    );
+
+    const notice = noticeOf(tenantId, group);
+
+    return runPipeline(ctxOf(run, group, bookings, from), [
+      ...saveHooksEach(bookings, transition, () => ({ replace: hook })),
+      notice("VERIFY_BOOKING_REJECTION", {
+        hookId: hook.id,
+        reason,
+        refundPreview,
+        alreadyPaid: from === STATUS.CONFIRMED,
+      }),
     ]);
   }
 
@@ -988,6 +1228,7 @@ function createGroupBookingLifecycle(adapters) {
             store.save(booking, {
               expectStatus: from,
               transition,
+              writeHooks: true,
               expectHook: seenWithdrawalRequestCondition(
                 requests.get(booking.id),
               ),
@@ -1119,8 +1360,10 @@ function createGroupBookingLifecycle(adapters) {
     confirm,
     pay,
     cancel,
+    cancelRequested,
     reinstate,
     sendPaymentLink,
+    requestCancel,
     requestWithdrawal,
     acceptWithdrawal,
     rejectWithdrawal,

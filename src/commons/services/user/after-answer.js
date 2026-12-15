@@ -10,12 +10,14 @@ const inFlight = new Set();
  * verification resend, forgot password; ECCdigital/tickets#259): looking up
  * the address, creating the account and sending its mail never delay the
  * answer, so neither its time nor its status tells whether the address has
- * an account. What fails is logged as the event of the work with `result:
+ * an account. The same for a booking number and a new cancellation link
+ * (ECCdigital/tickets#1711). What fails is logged as the event of the work with `result:
  * failed`, never answered.
  *
  * @param {() => Promise<*>} work
  * @param {Object} event The fields of the work's line: `logEvent`, the
- *   person as `userHash` and, where it has one, its `step`; never the address
+ *   person as `userHash` and, where it has one, its `step`, or the
+ *   `tenantId` of a booking; never the address
  */
 function afterAnswer(work, event) {
   const running = new Promise((resolve) => setImmediate(resolve))

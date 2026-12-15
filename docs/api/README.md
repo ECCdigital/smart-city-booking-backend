@@ -292,15 +292,29 @@ Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenan
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview
 
-Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the public and the hook preview answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
+Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the hook preview and the cancellation page answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
 
-### GET /api/:tenant/bookings/:id/cancellation-refund-preview/public?name=
+### GET /api/:tenant/bookings/:id/request-reject?token=
 
-Returns a customer-safe refund preview for self-cancellation. **Requires matching booking owner name. No JWT.**
+The view of the cancellation page: the booking, whether and why not it can be cancelled, the customer-safe refund preview, whether a cancellation request is open. For a booking of a series `series` says whether the whole series can be requested at once, with the dates it takes and the sum of their refund. **Requires the signed token of the cancellation link in the booking mails. No JWT.** Without a fitting token `404 booking_not_found`, as for an unknown booking.
+
+### POST /api/:tenant/bookings/:id/request-reject
+
+Sends the cancellation request: `{ token, scope?, reason, bankDetails? }`, with the same token. `scope: "series"` sends it for every date of the series that can still be cancelled, with one mail to confirm. Answers `201`; the second mail carries the link that confirms it. `400 reason_required`, `iban_invalid`, `bic_invalid`; `403 booking_user_cancellation_disabled`; `409 booking_ended` after the end of the event, else of the booking; `400 scope_invalid` and, where the whole series is not offered, `409 series_not_cancellable`.
+
+### POST /api/:tenant/bookings/:id/cancellation-link
+
+Asks for a new cancellation link, for whoever has an old or broken one. No body. **Public.** Always `202 Accepted`, whether there is such a booking or not; the booking is read and the mail sent after the answer. The mail goes to the address of the booking, only where the booker can still cancel it, at most once a minute and five times an hour. Past 30 requests per IP and hour `429 too_many_requests` with `Retry-After`.
 
 ### GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview
 
-Returns a customer-safe refund preview for a pending REJECT verification hook. **No JWT.**
+What the confirmation of an open cancellation request would cancel now: the customer-safe refund preview with `tenantName`, `paid`, `cancellable` and the `bookings` of the request, each with its state and why it can no longer be cancelled. For a series that is every date the request was for, the amounts summed over those left; `unpaidRefundPreview` has the sums of the unpaid ones where others are paid. **No JWT**, the id of the request from the second mail is the secret. `404 booking_hook_not_found` for a request replaced, confirmed or gone.
+
+### GET /api/:tenant/bookings/:id/hooks/:hookId/release
+
+Confirms the cancellation request and cancels at the refund of now. Answers the `bookings` with their `outcome`. **No JWT.** `404 booking_hook_not_found`; `409 booking_ended`, `invalid_transition`, `cancellation_request_changed`; `403 booking_user_cancellation_disabled`.
+
+For a series it cancels the dates that still carry the request and can still be cancelled, one cancellation per booking state. `outcome` is `cancelled`, `failed` (not cancelled, the same link confirms it again) or `left_out` with the `blockedReason`. No date left: `409 no_date_cancellable`, in place of `booking_ended` and `booking_user_cancellation_disabled`.
 
 ### POST /api/:tenant/bookings/:id/reject
 
@@ -318,7 +332,7 @@ Saves the internal comment of a group booking: `{ "updateData": { "internalComme
 
 Cancels or rejects a group booking. Without an override, each booking uses its policy proposal; an optional `refundPercentage` applies to all bookings in the group. Optional `bankDetails` are rendered on the aggregated cancellation PDF when a refund document is generated. A group that is cancelled already, or whose members differ in state, answers `409 invalid_transition`; an unknown group `404`. The same applies to `POST /group-bookings/:id/commit` and `/pay`.
 
-Customer self-cancellations always use the current tenant policy when the verification link is released. Expected refund amounts are exposed via the public/hook preview endpoints and included in verify-rejection and booking-cancel mails. Rule-engine and workflow cancellations retain a full refund. Refunds are documented for manual processing; payment providers are not called automatically.
+Customer self-cancellations always use the current tenant policy when the verification link is released. Expected refund amounts are exposed by the view of the cancellation page (`GET /bookings/:id/request-reject`) and the preview of the confirmation (`GET /bookings/:id/hooks/:hookId/cancellation-refund-preview`), and included in verify-rejection and booking-cancel mails. Rule-engine and workflow cancellations retain a full refund. Refunds are documented for manual processing; payment providers are not called automatically.
 
 ### POST /api/:tenant/bookings/:id/cancellation-receipt
 

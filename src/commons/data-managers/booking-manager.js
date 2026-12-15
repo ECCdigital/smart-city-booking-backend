@@ -64,24 +64,48 @@ const WRITTEN_APART = Object.freeze([
 ]);
 
 /**
- * A booking split for a write: `rest` to set, `onInsert` the fields of
- * customer uploads and notices it carries, for a new booking alone.
- * Leaves the entity as it is.
+ * The hooks, the open requests of a booking: a write of the whole booking
+ * leaves them alone unless it means to change them, so a request that came
+ * in since the booking was read is not undone. A restore puts them back only
+ * where the write it undoes changed them (`snapshotOf`).
+ */
+const HOOKS_FIELD = "hooks";
+
+/**
+ * A booking split for a write: `rest` to set, `onInsert` the fields written
+ * apart it carries, for a new booking alone. Leaves the entity as it is.
  *
  * @param {Booking} bookingEntity
+ * @param {{ withHooks?: boolean }} [options] Whether the hooks are set too
  * @returns {{rest: Object, onInsert: Object}}
  */
-function splitForWrite(bookingEntity) {
+function splitForWrite(bookingEntity, { withHooks = false } = {}) {
+  const apart = withHooks ? WRITTEN_APART : [...WRITTEN_APART, HOOKS_FIELD];
   const rest = {};
   const onInsert = {};
   for (const [field, value] of Object.entries(bookingEntity)) {
-    if (!WRITTEN_APART.includes(field)) {
+    if (!apart.includes(field)) {
       rest[field] = value;
     } else if (value !== undefined) {
       onInsert[field] = value;
     }
   }
   return { rest, onInsert };
+}
+
+/**
+ * The document before a conditional write as an abort restores it: with its
+ * hooks where the write changed them, also where there were none, without
+ * them where it left them alone.
+ *
+ * @param {Object|null} previous
+ * @param {{ withHooks: boolean }} options
+ * @returns {Object|null}
+ */
+function snapshotOf(previous, { withHooks }) {
+  if (!previous) return null;
+  const { [HOOKS_FIELD]: hooks = [], ...rest } = previous;
+  return withHooks ? { ...rest, [HOOKS_FIELD]: hooks } : rest;
 }
 
 /** The `$unset` of some fields, or nothing. */
@@ -100,6 +124,41 @@ function hookConditionOf(expectHook) {
   return expectHook.id === null
     ? { "hooks.type": { $ne: expectHook.type } }
     : { hooks: { $elemMatch: { type: expectHook.type, id: expectHook.id } } };
+}
+
+/**
+ * The update pipeline that puts `hooks` in place of every hook of the type:
+ * taking the old ones out and putting the new ones in is one operation, so
+ * of two requests racing exactly one is left. The hooks stand as literals,
+ * no value of them read as an expression.
+ */
+function inPlaceOfType(type, hooks) {
+  const others = {
+    $filter: {
+      input: { $ifNull: ["$hooks", []] },
+      as: "hook",
+      cond: { $ne: ["$$hook.type", type] },
+    },
+  };
+  const literals = hooks.map((hook) => ({ $literal: { ...hook } }));
+  return [{ $set: { hooks: { $concatArrays: [others, literals] } } }];
+}
+
+/** The condition and the change of a write of one hook. */
+function hookWriteOf({ push, pull, replace }) {
+  if (push) {
+    return {
+      condition: { "hooks.type": { $ne: push.type } },
+      change: { $push: { hooks: { ...push } } },
+    };
+  }
+  if (pull) {
+    return {
+      condition: { "hooks.id": pull.id },
+      change: { $pull: { hooks: { id: pull.id } } },
+    };
+  }
+  return { condition: {}, change: inPlaceOfType(replace.type, [replace]) };
 }
 
 /**
@@ -317,6 +376,28 @@ class BookingManager {
   }
 
   /**
+   * A booking that carries a hook, where only the hook is known; any of
+   * them where several carry the same one, as the dates of a series'
+   * cancellation request do.
+   * @param {string} tenantId Identifier of the tenant
+   * @param {string} hookId
+   * @param {{reach: string, userId?: string|null}} scope The reach the
+   *   caller reads under (ADR 0002): `own` narrows to the user's own,
+   *   the domain says `DOMAIN`; none is a programming error
+   * @returns {Promise<Booking|null>} Booking or null
+   */
+  static async getBookingByHookId(tenantId, hookId, scope) {
+    const rawBooking = await BookingModel.findOne({
+      tenantId: tenantId,
+      "hooks.id": hookId,
+      ...condition(scope),
+    });
+    if (!rawBooking) return null;
+    const [booking] = await BookingManager._toEntities([rawBooking], scope);
+    return booking;
+  }
+
+  /**
    * Get all bookings related to a bookable object
    * @param {string} tenantId Identifier of the tenant
    * @param {string} bookableId Bookable ID
@@ -429,7 +510,7 @@ class BookingManager {
   }
 
   /**
-   * Store a booking (create or update)
+   * Store a booking (create or update). An existing one keeps its hooks.
    * @param {Booking|Object} booking Booking to store
    * @param {boolean} upsert Whether to create if not exists
    * @param {{ unset?: string[] }} [options] Optional fields to remove via $unset
@@ -447,8 +528,8 @@ class BookingManager {
     for (const field of unsetFields) {
       delete bookingEntity[field];
     }
-    // The fields of customer uploads only for a new booking: an existing
-    // one keeps what their atomic writes stored.
+    // The fields of customer uploads and the hooks only for a new booking:
+    // an existing one keeps what their own writes stored.
     const { rest, onInsert } = splitForWrite(bookingEntity);
     const update = { $set: rest, ...unsetOf(unsetFields) };
     if (upsert && Object.keys(onInsert).length > 0) {
@@ -471,20 +552,27 @@ class BookingManager {
    * booking untouched: `push` adds the hook where the booking carries none
    * of its type yet, `pull` removes the hook it names by its id where the
    * booking still carries that very hook - not one that replaced it
-   * meanwhile. So a step that changes only a hook - a withdrawal request,
-   * its rejection - never writes back fields another write changed.
+   * meanwhile -, `replace` puts the hook in place of every hook of its
+   * type. So a step that changes only a hook - a withdrawal request, its
+   * rejection, a cancellation request - never writes back fields another
+   * write changed.
    *
    * With `expectHook` the whole booking is written, but only where the
    * stored one still carries the hook of that type by its id - or, with
    * the id `null`, none of that type: the acceptance of a withdrawal takes
    * over the request the staff saw, not one that replaced it.
    *
+   * The hooks of the stored booking stay as they are, unless `writeHooks`
+   * says that the transition changes them - one that ends the open requests.
+   * A snapshot of a write that left them alone does not carry them, so an
+   * abort leaves them alone too.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object }, expectHook?: { type: string, id: string|null } }} [options]
+   * @param {{ unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object }, expectHook?: { type: string, id: string|null } }} [options]
    *   Fields to remove from the document with the write (`reinstate` drops
-   *   the refund audit), or the one hook to add or to remove, or the hook
-   *   the stored booking must carry
+   *   the refund audit), or the one hook to add, to remove or to put in place
+   *   of those of its type, or the hook the stored booking must carry
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
@@ -509,10 +597,12 @@ class BookingManager {
     }
     // Never the fields of customer uploads and notices: the booking
     // exists, and they are their atomic writes'.
-    const { rest } = splitForWrite(bookingEntity);
+    const { rest } = splitForWrite(bookingEntity, {
+      withHooks: options.writeHooks === true,
+    });
     const update = { $set: rest, ...unsetOf(unsetFields) };
 
-    return await BookingModel.findOneAndUpdate(
+    const previous = await BookingModel.findOneAndUpdate(
       {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
@@ -522,28 +612,49 @@ class BookingManager {
       update,
       { upsert: false, new: false },
     ).lean();
+    return snapshotOf(previous, { withHooks: options.writeHooks === true });
   }
 
   /**
    * The write of `storeBookingIfStatus` with `hook`: one hook added where
-   * the booking carries none of its type, or one hook removed by its id
-   * where the booking still carries it; both under the state.
+   * the booking carries none of its type, one hook put in place of every
+   * hook of its type, or one hook removed by its id where the booking still
+   * carries it; all under the state.
    */
-  static async _storeHookIfStatus(bookingEntity, expectStatus, { push, pull }) {
-    return await BookingModel.findOneAndUpdate(
+  static async _storeHookIfStatus(bookingEntity, expectStatus, hook) {
+    const { condition, change } = hookWriteOf(hook);
+    const previous = await BookingModel.findOneAndUpdate(
       {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
         status: expectStatus,
-        ...(push
-          ? { "hooks.type": { $ne: push.type } }
-          : { "hooks.id": pull.id }),
+        ...condition,
       },
-      push
-        ? { $push: { hooks: { ...push } } }
-        : { $pull: { hooks: { id: pull.id } } },
+      change,
       { upsert: false, new: false },
     ).lean();
+    return snapshotOf(previous, { withHooks: true });
+  }
+
+  /**
+   * Takes back a hook written with `replace`: those of its type the previous
+   * document carried are back in its place, the rest of the booking stays as
+   * it is by now. Only while the booking still carries that very hook, so a
+   * newer one, or a cancellation that took it along, is not undone.
+   *
+   * @param {Object} previous What `storeBookingIfStatus` answered
+   * @param {Object} hook The hook it wrote
+   * @returns {Promise<boolean>} Whether the booking still carried it
+   */
+  static async takeBackHook(previous, hook) {
+    const replaced = (previous.hooks || []).filter(
+      ({ type }) => type === hook.type,
+    );
+    const { matchedCount } = await BookingModel.updateOne(
+      { id: previous.id, tenantId: previous.tenantId, "hooks.id": hook.id },
+      inPlaceOfType(hook.type, replaced),
+    );
+    return matchedCount > 0;
   }
 
   /**
@@ -650,18 +761,20 @@ class BookingManager {
    * {@link storeBookingIfStatus} answered it: what the document did not
    * carry is gone again, unlike a `$set` of it. The fields of customer
    * uploads and notices stay as stored now, in the same write: an upload,
-   * check, dismissal or link sent since the snapshot is not undone.
+   * check, dismissal or link sent since the snapshot is not undone. So do
+   * the hooks where the snapshot carries none: its write left them alone.
    *
    * @param {Object} document The document to put back
    * @returns {Promise<void>}
    */
   static async replaceBooking(document) {
-    const { rest: fields } = splitForWrite(document);
+    const { rest: fields } = splitForWrite(document, { withHooks: true });
     delete fields._id;
     delete fields.__v;
+    const kept = ["_id", ...WRITTEN_APART];
+    if (!document[HOOKS_FIELD]) kept.push(HOOKS_FIELD);
     // An update pipeline on the driver: the snapshot as a literal (no value
-    // of it read as an expression), `_id` and the fields of customer
-    // uploads and notices from the stored document.
+    // of it read as an expression), the fields kept from the stored document.
     await BookingModel.collection.updateOne(
       { id: fields.id, tenantId: fields.tenantId },
       [
@@ -669,9 +782,7 @@ class BookingManager {
           $replaceWith: {
             $mergeObjects: [
               { $literal: fields },
-              Object.fromEntries(
-                ["_id", ...WRITTEN_APART].map((field) => [field, `$${field}`]),
-              ),
+              Object.fromEntries(kept.map((field) => [field, `$${field}`])),
             ],
           },
         },

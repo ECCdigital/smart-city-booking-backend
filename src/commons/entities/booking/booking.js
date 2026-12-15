@@ -186,27 +186,6 @@ class Booking {
   }
 
   /**
-   * Remove a hook from the booking
-   * @param {string} hookId Hook ID to remove
-   */
-  removeHook(hookId) {
-    const hookIndex = this.hooks.findIndex((hook) => hook.id === hookId);
-    if (hookIndex === -1) {
-      throw new Error(`Hook with ID ${hookId} not found`);
-    }
-    this.hooks.splice(hookIndex, 1);
-  }
-
-  /**
-   * Get a hook by ID
-   * @param {string} hookId Hook ID
-   * @returns {BookingHook|null} The hook or null if not found
-   */
-  getHook(hookId) {
-    return this.hooks.find((hook) => hook.id === hookId) || null;
-  }
-
-  /**
    * Get hooks by type
    * @param {string} type Hook type
    * @returns {BookingHook[]} Array of hooks

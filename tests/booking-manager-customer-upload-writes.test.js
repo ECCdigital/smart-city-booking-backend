@@ -1,5 +1,5 @@
 /**
- * The writes of a whole booking leave the fields of customer uploads to
+ * The writes of a whole booking leave the hooks and the fields of customer uploads to
  * their atomic writes: a booking read before an upload, a check or a run
  * of the job, and stored after it, does not undo it. Only a new booking -
  * the checkout with its files - gets them, on insert. The shape of each
@@ -53,6 +53,8 @@ const noticeMoments = {
   paymentLinkNoticeDismissedAt: 3,
 };
 
+const hook = { id: "h-1", type: "REJECT", timeCreated: 1, payload: {} };
+
 const keysOf = (object) => Object.keys(object || {});
 
 describe("whole writes of a booking and its customer uploads", function () {
@@ -89,6 +91,16 @@ describe("whole writes of a booking and its customer uploads", function () {
       for (const field of [...UPLOAD_FIELDS, ...NOTICE_FIELDS]) {
         assert.ok(!(field in update.$set), `$set carries ${field}`);
       }
+    });
+
+    it("leaves the hooks of a booking alone, which a new booking gets on insert", async function () {
+      const updateOne = sinon.stub(BookingModel, "updateOne").resolves();
+
+      await BookingManager.storeBooking(booking({ hooks: [hook] }));
+
+      const [, update] = updateOne.firstCall.args;
+      assert.ok(!("hooks" in update.$set), "$set carries hooks");
+      assert.strictEqual(update.$setOnInsert.hooks[0].id, hook.id);
     });
 
     it("unsets the fields asked for beside it", async function () {
@@ -129,6 +141,28 @@ describe("whole writes of a booking and its customer uploads", function () {
       assert.deepStrictEqual(options, { upsert: false, new: false });
       assert.strictEqual(previous.status, "requested");
     });
+
+    it("leaves the hooks alone unless the write means to change them", async function () {
+      const findOneAndUpdate = sinon
+        .stub(BookingModel, "findOneAndUpdate")
+        .returns({ lean: async () => ({}) });
+
+      await BookingManager.storeBookingIfStatus(
+        booking({ hooks: [hook] }),
+        "confirmed",
+      );
+      await BookingManager.storeBookingIfStatus(
+        booking({ hooks: [hook] }),
+        "confirmed",
+        { writeHooks: true },
+      );
+
+      const [plain, withHooks] = findOneAndUpdate
+        .getCalls()
+        .map(({ args: [, update] }) => update.$set);
+      assert.ok(!("hooks" in plain), "$set carries hooks");
+      assert.strictEqual(withHooks.hooks[0].id, hook.id);
+    });
   });
 
   describe("replaceBooking", function () {
@@ -142,6 +176,7 @@ describe("whole writes of a booking and its customer uploads", function () {
         ...booking({
           status: "requested",
           name: "$customerUploads",
+          hooks: [hook],
           ...noticeMoments,
         }),
       });
@@ -151,6 +186,7 @@ describe("whole writes of a booking and its customer uploads", function () {
       const [snapshot, kept] = pipeline[0].$replaceWith.$mergeObjects;
       assert.strictEqual(snapshot.$literal.status, "requested");
       assert.strictEqual(snapshot.$literal.name, "$customerUploads");
+      assert.deepStrictEqual(snapshot.$literal.hooks, [hook]);
       for (const field of ["_id", "__v", ...UPLOAD_FIELDS, ...NOTICE_FIELDS]) {
         assert.ok(!(field in snapshot.$literal), `snapshot carries ${field}`);
       }
@@ -164,6 +200,38 @@ describe("whole writes of a booking and its customer uploads", function () {
         paymentLinkSentAt: "$paymentLinkSentAt",
         paymentLinkNoticeDismissedAt: "$paymentLinkNoticeDismissedAt",
       });
+    });
+
+    it("leaves the hooks as stored now where the write it undoes left them alone", async function () {
+      const updateOne = sinon.stub(BookingModel.collection, "updateOne");
+      updateOne.resolves();
+      const stored = () => ({ ...booking(), hooks: [hook] });
+      sinon
+        .stub(BookingModel, "findOneAndUpdate")
+        .callsFake(() => ({ lean: async () => stored() }));
+      const restoredAfter = async (options) => {
+        await BookingManager.replaceBooking(
+          await BookingManager.storeBookingIfStatus(
+            booking(),
+            "confirmed",
+            options,
+          ),
+        );
+        const [, pipeline] = updateOne.lastCall.args;
+        const [snapshot, kept] = pipeline[0].$replaceWith.$mergeObjects;
+        return { hooks: snapshot.$literal.hooks, kept: kept.hooks };
+      };
+
+      assert.deepStrictEqual(await restoredAfter({}), {
+        hooks: undefined,
+        kept: "$hooks",
+      });
+      for (const options of [{ writeHooks: true }, { hook: { pull: hook } }]) {
+        assert.deepStrictEqual(await restoredAfter(options), {
+          hooks: [hook],
+          kept: undefined,
+        });
+      }
     });
   });
 });

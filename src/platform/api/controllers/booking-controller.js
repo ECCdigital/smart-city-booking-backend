@@ -2,10 +2,7 @@ const {
   BookableManager,
 } = require("../../../commons/data-managers/bookable-manager");
 const BookingManager = require("../../../commons/data-managers/booking-manager");
-const {
-  Booking,
-  BOOKING_HOOK_TYPES,
-} = require("../../../commons/entities/booking/booking");
+const { Booking } = require("../../../commons/entities/booking/booking");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 const ReceiptService = require("../../../commons/services/payment/receipt-service");
@@ -21,9 +18,6 @@ const {
   NotFoundError,
 } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
-const {
-  decryptBankDetails,
-} = require("../../../commons/utilities/bank-details");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
@@ -66,6 +60,17 @@ const {
   withdrawalRequestBankDetailsOf,
 } = require("../../../commons/services/booking/withdrawal-request");
 const {
+  cancellationConfirmationOf,
+  confirmCancellationRequest,
+} = require("../../../commons/services/booking/cancellation-confirmation-service");
+const {
+  cancellationFormOf,
+  requestCancellation,
+} = require("../../../commons/services/booking/cancellation-request-service");
+const {
+  requestCancellationLink,
+} = require("../../../commons/services/booking/cancellation-link-request");
+const {
   CancellationRefundService,
   refundBankDetails,
 } = require("../../../commons/services/payment/cancellation-refund-service");
@@ -83,6 +88,12 @@ function bookingFromRequest(body = {}) {
   delete fields.status;
   return new Booking(fields);
 }
+
+/** The error body the cancellation page reads. */
+const codeAndMessage = (error) => ({
+  code: error.code,
+  message: error.message,
+});
 
 /**
  * Web Controller for Bookings.
@@ -770,51 +781,27 @@ class BookingController {
     }
   }
 
-  static async getPublicCancellationRefundPreview(request, response) {
-    try {
-      const tenantId = request.params.tenant;
-      const bookingId = request.params.id;
-      const name = request.query.name;
-
-      if (!tenantId || !bookingId || !name) {
-        return response.status(400).send("Missing required parameters.");
-      }
-
-      const preview = await BookingService.getPublicCancellationRefundPreview(
-        tenantId,
-        bookingId,
-        name,
-      );
-      return response.status(200).send(preview);
-    } catch (err) {
-      failRequestWith(response, err);
-      return response
-        .status(err.statusCode || 500)
-        .send(err.message || "Could not calculate cancellation refund");
-    }
-  }
-
+  /**
+   * `GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview`:
+   * what the page „Stornierung bestätigen“ shows before the booker confirms
+   * the cancellation request of the link. 404 `booking_hook_not_found` for
+   * a request that is replaced, confirmed or gone; a booking that can no
+   * longer be cancelled is a 200 that says why.
+   */
   static async getHookCancellationRefundPreview(request, response) {
     try {
-      const tenantId = request.params.tenant;
-      const bookingId = request.params.id;
-      const hookId = request.params.hookId;
-
-      if (!tenantId || !bookingId || !hookId) {
-        return response.status(400).send("Missing required parameters.");
-      }
-
-      const preview = await BookingService.getHookCancellationRefundPreview(
-        tenantId,
-        bookingId,
+      const { tenant, id, hookId } = request.params;
+      const preview = await cancellationConfirmationOf({
+        tenantId: tenant,
+        bookingId: id,
         hookId,
-      );
+      });
       return response.status(200).send(preview);
     } catch (err) {
-      failRequestWith(response, err);
-      return response
-        .status(err.statusCode || 500)
-        .send(err.message || "Could not calculate cancellation refund");
+      answerTransitionError(err, response, {
+        code: "cancellation_confirmation_read_failed",
+        fallback: "Could not read the cancellation request",
+      });
     }
   }
 
@@ -865,31 +852,76 @@ class BookingController {
     }
   }
 
+  /**
+   * `GET /api/:tenant/bookings/:id/request-reject?token=`: what the
+   * cancellation page shows of the booking its signed link names. 404
+   * `booking_not_found` without a token signed for this booking; a booking
+   * the booker cannot cancel is a 200 that says why.
+   */
+  static async getCancellationRequestForm(request, response) {
+    try {
+      const { tenant, id } = request.params;
+      const form = await cancellationFormOf({
+        tenantId: tenant,
+        bookingId: id,
+        token: request.query.token,
+      });
+      return response.status(200).send(form);
+    } catch (err) {
+      answerTransitionError(err, response, {
+        code: "cancellation_request_read_failed",
+        fallback: "Could not read the cancellation request",
+        body: codeAndMessage,
+      });
+    }
+  }
+
+  /**
+   * `POST /api/:tenant/bookings/:id/request-reject`: the cancellation
+   * request of the booker, with the token of the signed link. Body:
+   * `{ token, scope?, reason, bankDetails? }`. Checked in this order: the
+   * token and the booking (404 `booking_not_found`), its end (409
+   * `booking_ended`) and policy (403 `booking_user_cancellation_disabled`),
+   * the fields (400), its state (the lifecycle's 409 `invalid_transition`).
+   * With `scope: "series"` the request is for every date of the booking's
+   * series its booker can still cancel; where that is not offered it is the
+   * 409 `series_not_cancellable` in place of end and policy. Answers 201.
+   */
   static async requestRejectBooking(request, response) {
     try {
-      const tenant = request.params.tenant;
-      const id = request.params.id;
-      if (!id) {
-        return response.sendStatus(400);
-      }
-
-      const payload = request.body || {};
-      const reason = payload.reason ?? "";
-      const bankDetails = payload.bankDetails ?? null;
-
-      await bookingLifecycle.requestCancel(tenant, id, {
-        trigger: TRIGGER.CUSTOMER,
-        reason,
-        bankDetails,
-      });
-
+      const { tenant, id } = request.params;
+      const { token, scope, reason, bankDetails } = request.body || {};
+      await requestCancellation(
+        { tenantId: tenant, bookingId: id, token },
+        { scope, reason, bankDetails },
+      );
       response.sendStatus(201);
     } catch (err) {
       answerTransitionError(err, response, {
         code: "booking_reject_request_failed",
         fallback: "Could not reject booking",
-        body: (error) => ({ code: error.code, message: error.message }),
+        body: codeAndMessage,
       });
+    }
+  }
+
+  /**
+   * `POST /api/:tenant/bookings/:id/cancellation-link`: asks for a new
+   * cancellation link, sent to the address of the booking. No body. Always
+   * 202, whether there is such a booking or not and without waiting for the
+   * mail; only the limit per IP answers 429 with `Retry-After`.
+   */
+  static async requestCancellationLink(request, response, next) {
+    try {
+      const { tenant, id } = request.params;
+      await requestCancellationLink({
+        tenantId: tenant,
+        bookingId: id,
+        ip: request.ip,
+      });
+      response.sendStatus(202);
+    } catch (err) {
+      next(err);
     }
   }
 
@@ -950,41 +982,28 @@ class BookingController {
     }
   }
 
+  /**
+   * `GET /api/:tenant/bookings/:id/hooks/:hookId/release`: the booker
+   * confirms the cancellation request of the link, which cancels the
+   * booking at the refund of now. Checked in this order: the request (404
+   * `booking_hook_not_found`), the end of the booking (409 `booking_ended`)
+   * and its policy (403 `booking_user_cancellation_disabled`), its state
+   * (the lifecycle's 409 `invalid_transition`), the request again at the
+   * write (409 `cancellation_request_changed`). The request of a series
+   * cancels its dates that are left, also where the booking of the link is
+   * not one of them; none left is the 409 `no_date_cancellable` in place of
+   * end and policy. Answers the bookings of the request, each with its
+   * `outcome`: of a series some may have failed.
+   */
   static async releaseBookingHook(request, response) {
     try {
-      const tenant = request.params.tenant;
-      const id = request.params.id;
-      const hookId = request.params.hookId;
-      if (!id || !hookId) {
-        return response.sendStatus(400);
-      }
-
-      // A hook route is authorized by the hook (`tokenAuthorized`): the
-      // domain reads the booking for it.
-      const booking = await BookingService.getBookingOfHook(tenant, id);
-
-      if (!booking || !booking.hooks || booking.hooks.length === 0) {
-        return response.sendStatus(404);
-      }
-
-      const hook = booking.hooks.find((h) => h.id === hookId);
-      if (hook) {
-        if (hook.type === BOOKING_HOOK_TYPES.REJECT) {
-          const { reason, bankDetails } = hook.payload || {};
-          await bookingLifecycle.cancel(tenant, id, {
-            trigger: TRIGGER.CUSTOMER,
-            reason,
-            hookId,
-            bankDetails: decryptBankDetails(bankDetails),
-          });
-        } else {
-          return response.sendStatus(400);
-        }
-      } else {
-        return response.sendStatus(404);
-      }
-
-      response.sendStatus(200);
+      const { tenant, id, hookId } = request.params;
+      const bookings = await confirmCancellationRequest({
+        tenantId: tenant,
+        bookingId: id,
+        hookId,
+      });
+      return response.status(200).send({ bookings });
     } catch (err) {
       answerTransitionError(err, response, {
         code: "booking_rejection_failed",
@@ -1586,38 +1605,6 @@ class BookingController {
       return response
         .status(err.statusCode || 500)
         .send("Could not get public booking status");
-    }
-  }
-
-  static async verifyBookingOwnership(request, response) {
-    const {
-      params: { tenant, id },
-      query: { name },
-    } = request;
-
-    if (!tenant || !id || !name) {
-      logger.warn(`${tenant} -- Missing required parameters.`);
-      return response.status(400).send("Missing required parameters.");
-    }
-
-    try {
-      const status = await BookingService.verifyBookingOwnership(
-        tenant,
-        id,
-        name,
-      );
-
-      logger.info(`${tenant} -- sending booking ownership status to user`);
-      if (status === true) {
-        return response.sendStatus(200);
-      } else {
-        return response.sendStatus(401);
-      }
-    } catch (err) {
-      failRequestWith(response, err);
-      return response
-        .status(err.statusCode || 500)
-        .send("Could not check booking ownership");
     }
   }
 }
