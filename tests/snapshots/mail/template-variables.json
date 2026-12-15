@@ -181,7 +181,7 @@
     "label": "Storno-Link",
     "description": "Storno-Anfrage des Kunden; leer, wenn die Buchung nicht vom Kunden stornierbar oder nicht mehr live ist, oder in einer Sammelmitteilung, darum in einem {{#if cancellationUrl}}...{{/if}}-Block einsetzen",
     "kind": "url",
-    "sample": "https://buchung.example.test/booking/request-reject/tenant-1?id=BK-987654",
+    "sample": "https://buchung.example.test/booking/request-reject/tenant-1?id=BK-987654&token=BEISPIEL-TOKEN",
     "sampleAggregated": "",
     "requires": {
       "text": "leer, wenn die Buchung nicht vom Kunden stornierbar ist oder nicht mehr läuft"

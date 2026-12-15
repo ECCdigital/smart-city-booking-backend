@@ -1,9 +1,10 @@
 /**
- * The storefront addresses a booking notice links to, built from
- * `FRONTEND_URL`. Pure URL construction: whether a link applies (the public
- * status view enabled, the booking cancellable and live) is decided by the
- * caller, `render.js`. The variable catalog of `mail-snippet-overrides.js`
- * builds its sample links from the same functions.
+ * The addresses a booking notice links to, built from `STORE_FRONT_URL`
+ * (the storefront) and `FRONTEND_URL` (the Admin UI). Pure URL
+ * construction: whether a link applies (the public status view enabled, the
+ * booking cancellable and live) is decided by the caller, `render.js`. The
+ * variable catalog of `mail-snippet-overrides.js` builds its sample links
+ * from the same functions.
  */
 
 const {
@@ -12,15 +13,37 @@ const {
   signCustomerUploadGroupLink,
   signCustomerUploadLink,
 } = require("../services/customer-upload/customer-upload-link");
+const {
+  signCancellationToken,
+} = require("../services/booking/cancellation-link");
 
 /** The public status page of a booking - the QR code's address. */
 function bookingStatusUrl(booking, tenantId) {
   return `${process.env.FRONTEND_URL}/booking/status/${tenantId}?id=${booking.id}&name=${encodeURIComponent(booking.name)}`;
 }
 
-/** The customer's cancellation request of a booking. */
-function cancellationUrl(booking, tenantId) {
-  return `${process.env.FRONTEND_URL}/booking/request-reject/${tenantId}?id=${booking.id}`;
+/**
+ * The page where the customer requests the cancellation of a booking: the
+ * storefront's, or the Admin UI's without `STORE_FRONT_URL`, with the
+ * booking's signed token. Whoever has the link may send the request.
+ *
+ * @param {Object} booking
+ * @param {string} tenantId
+ * @param {string} [token] In place of the signed one: a sample names none
+ *   that holds
+ * @returns {string}
+ */
+function cancellationUrl(
+  booking,
+  tenantId,
+  token = signCancellationToken({ tenantId, bookingId: booking.id }),
+) {
+  const tenantPart = encodeURIComponent(tenantId);
+  const bookingPart = encodeURIComponent(booking.id);
+  const tokenPart = encodeURIComponent(token);
+  return hasStoreFront()
+    ? `${storeFrontBase()}/cancellation/${tenantPart}/${bookingPart}?token=${tokenPart}`
+    : `${process.env.FRONTEND_URL}/booking/request-reject/${tenantPart}?id=${bookingPart}&token=${tokenPart}`;
 }
 
 /**

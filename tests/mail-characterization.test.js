@@ -99,9 +99,12 @@ describe("mail characterization: every notice as it goes out today", function ()
     env = {
       FRONTEND_URL: process.env.FRONTEND_URL,
       BACKEND_URL: process.env.BACKEND_URL,
+      STORE_FRONT_URL: process.env.STORE_FRONT_URL,
     };
     process.env.FRONTEND_URL = FRONTEND_URL;
     process.env.BACKEND_URL = BACKEND_URL;
+    // An instance without a storefront: the links lead to the Admin UI.
+    delete process.env.STORE_FRONT_URL;
     sinon.useFakeTimers({ now: NOW, toFake: ["Date"] });
   });
 
@@ -109,6 +112,9 @@ describe("mail characterization: every notice as it goes out today", function ()
     sinon.restore();
     process.env.FRONTEND_URL = env.FRONTEND_URL;
     process.env.BACKEND_URL = env.BACKEND_URL;
+    if (env.STORE_FRONT_URL !== undefined) {
+      process.env.STORE_FRONT_URL = env.STORE_FRONT_URL;
+    }
   });
 
   /** Runs a send and pins the first of the mails it produced. */

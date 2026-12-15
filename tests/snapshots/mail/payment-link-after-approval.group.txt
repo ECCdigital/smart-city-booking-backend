@@ -84,7 +84,7 @@ Attachments:
 </ul>
 
   <a
-    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;G-1"
+    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;G-1&amp;token&#x3D;eyJ0Ijoic3RhZHRoYWxsZSIsImIiOiJHLTEifQ.HHLgd3DoLRuQFtfQvrnM-dVZM77Uj7Ikkv0_Rp7wiis"
     style="background-color: #e53935;
             color: #ffffff;
             padding: 12px 24px;
@@ -118,7 +118,7 @@ Attachments:
 </ul>
 
   <a
-    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;G-2"
+    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;G-2&amp;token&#x3D;eyJ0Ijoic3RhZHRoYWxsZSIsImIiOiJHLTIifQ.rSQ1pl7zSBIvchHRtLp9sMzjkJkBzI5hZ4BsFfER5RQ"
     style="background-color: #e53935;
             color: #ffffff;
             padding: 12px 24px;
@@ -150,7 +150,7 @@ Attachments:
 </ul>
 
   <a
-    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;G-3"
+    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;G-3&amp;token&#x3D;eyJ0Ijoic3RhZHRoYWxsZSIsImIiOiJHLTMifQ.3UgV9ShovauT3lCUCqUdPoRZYoQ99JGrEOKaKrQanBA"
     style="background-color: #e53935;
             color: #ffffff;
             padding: 12px 24px;
