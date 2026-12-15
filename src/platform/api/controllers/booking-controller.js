@@ -1567,7 +1567,7 @@ class BookingController {
       query: { lastname },
     } = request;
 
-    if (!tenant || !id || !lastname) {
+    if (!tenant || !id || !lastname || typeof lastname !== "string") {
       logger.warn(`${tenant} -- Missing required parameters.`);
       return response.status(400).send("Missing required parameters.");
     }
@@ -1595,7 +1595,7 @@ class BookingController {
       query: { name },
     } = request;
 
-    if (!tenant || !id || !name) {
+    if (!tenant || !id || !name || typeof name !== "string") {
       logger.warn(`${tenant} -- Missing required parameters.`);
       return response.status(400).send("Missing required parameters.");
     }
