@@ -22,6 +22,9 @@ const {
   TENANT,
   OWNER,
 } = require("./helpers/booking-lifecycle-harness");
+const {
+  installInMemoryRateLimitEvents,
+} = require("./helpers/in-memory-rate-limit-events");
 
 const CHANGED_AT = new Date("2026-09-24T10:00:00.000Z");
 
@@ -282,6 +285,8 @@ describe("GET /auth/me: the supervision of the user's tenants", function () {
 
   before(async function () {
     h = await installHarness();
+    // The sign-in counts its attempts.
+    installInMemoryRateLimitEvents();
   });
 
   after(async function () {
