@@ -12,3 +12,7 @@ require("mongoose").set("bufferCommands", false);
 // The virus scan of customer uploads is `required` in every test unless a
 // test switches it off: a developer's own setting must not change them.
 delete process.env.CUSTOMER_UPLOAD_VIRUS_SCAN;
+
+// The key the links in the mails are signed with, the same in every test:
+// the snapshots of the mails carry its tokens.
+process.env.CRYPTO_SECRET = "0123456789abcdef0123456789abcdef";

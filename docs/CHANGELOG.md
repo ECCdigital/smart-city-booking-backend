@@ -7,9 +7,32 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. Roll out backend, storefront and Admin UI together.
+
+### Added
+
+- View of the cancellation page ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): `GET /api/:tenant/bookings/:id/request-reject?token=` answers the holder of the signed cancellation link whether the booking can be cancelled, and the refund
+- Preview of the confirmation ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): `GET …/hooks/:hookId/cancellation-refund-preview` also answers the `bookings` of the request, each with its refund or why it can no longer be cancelled, with the tenant's hint
+- Cancellation request for a whole series ([ECCdigital/tickets#1712](https://github.com/ECCdigital/tickets/issues/1712)): `POST …/request-reject` takes `scope: "series"` with the link of any of its dates. The booker gets one mail to confirm, with the dates and the sum of their refund
+- Confirming the cancellation request of a series ([ECCdigital/tickets#1713](https://github.com/ECCdigital/tickets/issues/1713)): the one link cancels every date that can still be cancelled, with one cancellation document and one mail per booking state. The answer names the `outcome` of each date
+- New cancellation link on request ([ECCdigital/tickets#1711](https://github.com/ECCdigital/tickets/issues/1711)): `POST /api/:tenant/bookings/:id/cancellation-link` mails the booker a new link and always answers `202`. Rate-limited per booking and per IP
+
 ### Changed
 
 - A medium in public use stays public ([ECCdigital/tickets#181](https://github.com/ECCdigital/tickets/issues/181)): `PATCH /api/v2/:tenant/media/:id` with `visibility: "intern"` answers `409 media_in_use` with the usage proof also while a bookable or an event with a publication wish (`isPublic` or `isListedInCatalog`) or a legal document of the tenant holds the medium, as before for the branding and the Hero. Before, visitors without a sign-in could no longer load it there, and nothing warned of it. An offer without the wish, a booking and the legal documents of the instance do not block
+- Confirming a cancellation request ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): with `STORE_FRONT_URL` the link of the second mail leads to the storefront; links sent before still cancel. It is refused after the end and where the policy now forbids it
+- **Breaking**: a cancellation request takes the signed token of the cancellation link ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)), else `404`; `reason` is mandatory, an IBAN or BIC given is checked. With `STORE_FRONT_URL` the link leads to the storefront; links sent before no longer take a request
+- At most one cancellation request is open per booking ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a new one replaces every older one with its bank details, and the link of a replaced one answers `404`
+
+### Removed
+
+- **Breaking**: `GET /api/:tenant/bookings/:id/verify-ownership` and `GET /api/:tenant/bookings/:id/cancellation-refund-preview/public`, with the check by the booker's name ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)); use the view above
+
+### Fixed
+
+- Every end of a booking now drops its open cancellation request with the bank details ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a direct cancellation, one by the administration and the acceptance of a withdrawal
+- A cancellation request and another change of the booking at the same moment no longer undo each other ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706))
+- The end of an event is read in Berlin time, whatever time zone the server runs in ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): on a server in UTC a ticket could be cancelled up to two hours after it, and its uploads were deleted that much later
 
 ### Security
 
@@ -114,6 +137,12 @@ Upgrading from 4.5: read the [upgrade notes](migrations/v4.6-upgrade.md) first. 
 - A customer upload of an image that reads but does not decode - a JPEG or PNG cut off or garbled - is refused with `400 customer_upload_format_not_allowed`, as the type check refuses an image it cannot read, instead of a `500` when it is encoded anew
 - Payment method of a booking paid by invoice ([ECCdigital/tickets#1608](https://github.com/ECCdigital/tickets/issues/1608)): marked as paid without a payment method, receipts and the attendee list CSV name „Rechnung“ instead of „Unbekannt“
 
+## [4.5.2] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
+
 ## [4.5.1] — 2026-12-07
 
 ### Fixed
@@ -141,6 +170,12 @@ Upgrading from 4.4: read the [upgrade notes](migrations/v4.5-upgrade.md) first. 
 - The web integration marks a flat-rate price ([ECCdigital/smart-city-booking-issues#39](https://github.com/ECCdigital/smart-city-booking-issues/issues/39)): the HTML of `/html/:tenant/bookables` and `/html/:tenant/bookables/:id`, which booking-manager.js embeds, shows a price category with `fixedPrice` as „Pauschalpreis“ (`<span class="price-category-flat-rate">`) and without the unit, as the storefront does. Before, it read as a price per hour or day
 - Rejecting a request is free of charge ([ECCdigital/tickets#753](https://github.com/ECCdigital/tickets/issues/753)): a request the administration or the system rejects, single or series, refunds in full - no cancellation fee on the cancellation document, outside the tiers, a `refundPercentage` is ignored. The admin previews of a request answer the same; calculation and refund audit carry `rejection: true`. Such a rejection issues no cancellation document, whatever `skipCancellation` says; the rejection mail goes out without attachment. A customer withdrawing a request still pays the tiers and gets the document. OpenAPI updated
 - A customer cancelling their own request sees the tiers in the preview ([ECCdigital/tickets#1360](https://github.com/ECCdigital/tickets/issues/1360)): `GET /api/:tenant/bookings/:id/cancellation-refund-preview` read every request as its rejection by the administration since ECCdigital/tickets#753, so the storefront promised a free cancellation while `POST …/cancel` kept the fee of the tiers. Under the reach `own` the route now answers the customer's preview - the tiers, in the customer-safe form without `origin`, `rejection` and `cancelledByUserId` - and `403 booking_user_cancellation_disabled` where the customer may not cancel; under `any` it stays the administration's. OpenAPI updated
+
+## [4.4.5] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
 
 ## [4.4.4] — 2026-12-07
 
@@ -260,6 +295,12 @@ Upgrading from 4.4: read the [upgrade notes](migrations/v4.5-upgrade.md) first. 
 - A simulated group checkout (`?simulate=true`, the price preview of a group or series) no longer stores a group booking ([ECCdigital/tickets#488](https://github.com/ECCdigital/tickets/issues/488)): before, it left a group in the database whose members were never stored. It now answers the group it would book with the computed members in `bookings`, which were empty before
 - An admin edit of a booking (`PUT /api/:tenant/bookings`) keeps the owner `assignedUserId` the booking was created with ([ECCdigital/tickets#484](https://github.com/ECCdigital/tickets/issues/484)): before, the first mail of the form became the owner, so a guest booking fell silently to the account of that mail and a booking of an account left the customer's list when the mail changed. The first mail as owner applies only when a manual booking is created
 - A manual booking follows its corrected mail ([ECCdigital/tickets#563](https://github.com/ECCdigital/tickets/issues/563)): when an admin edit changes the first address of a manual booking's mail (`bookedVia: admin`), the owner `assignedUserId` moves to the new address, so the account of a mistyped address no longer sees the booking. Bookings of an account, guest bookings and bookings without a Buchungsweg keep their owner. See the [upgrade notes](migrations/v4.4-upgrade.md#owner-of-a-booking-after-an-admin-edit)
+
+## [4.3.6] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
 
 ## [4.3.5] — 2026-12-07
 

@@ -1,7 +1,7 @@
 /**
  * The rate limits of the public entry points (spec §6.3), of the geo
- * services (map ECCdigital/tickets#372) and of the storefront's search
- * (ECCdigital/tickets#1254), with their
+ * services (map ECCdigital/tickets#372), of the storefront's search
+ * (ECCdigital/tickets#1254) and of the new cancellation link, with their
  * defaults and the environment variables that override them. Each limit is
  * read at call time, so a changed environment counts at once. Every limit
  * has its own key even when two of them guard the same subject: the limiter
@@ -93,6 +93,35 @@ function forgotPasswordPerIp(ip) {
   return {
     key: `forgot-password:ip:${ip}`,
     ...limitFrom("RATE_LIMIT_FORGOT_PASSWORD_PER_IP", 30, 3600),
+  };
+}
+
+/**
+ * Mails with a new cancellation link per booking: 1 per minute and 5 per
+ * hour, both at once (ECCdigital/tickets#1711).
+ */
+function cancellationLinkPerBooking({ tenantId, bookingId }) {
+  const booking = `${tenantId}:${bookingId}`;
+  return [
+    {
+      key: `cancellation-link:booking:short:${booking}`,
+      ...limitFrom("RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_SHORT", 1, 60),
+    },
+    {
+      key: `cancellation-link:booking:long:${booking}`,
+      ...limitFrom("RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_LONG", 5, 3600),
+    },
+  ];
+}
+
+/**
+ * Requests for a new cancellation link per IP: 30 per hour, on top of the
+ * limits per booking.
+ */
+function cancellationLinkPerIp(ip) {
+  return {
+    key: `cancellation-link:ip:${ip}`,
+    ...limitFrom("RATE_LIMIT_CANCELLATION_LINK_PER_IP", 30, 3600),
   };
 }
 
@@ -251,6 +280,8 @@ module.exports = {
   verificationMailPerIp,
   forgotPasswordPerAccount,
   forgotPasswordPerIp,
+  cancellationLinkPerBooking,
+  cancellationLinkPerIp,
   signinPerAccount,
   signinPerIp,
   cardSigninPerCard,

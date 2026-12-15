@@ -68,6 +68,7 @@ const {
   adminBookingUrl,
   adminGroupBookingUrl,
   adminTenantMembersUrl,
+  cancellationConfirmationUrl,
   customerUploadUrlOf,
   customerUploadSeriesUrl,
   hasStoreFront,
@@ -441,14 +442,40 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: false,
     addRejectionLink: false,
-    // Paid where the booking is `confirmed`, read off the booking as the
-    // cancellation document does: no caller can leave it out.
-    templateData: ({ reason, hookId, refundPreview = null }, loaded) => ({
+    // `alreadyPaid` is as of the moment of `refundPreview`: a payment in
+    // between would make the amounts say something else. A caller without it
+    // gets it read off the booking. The dates of a series requested together
+    // share their state, the hook and one link; their `refundPreview` is the
+    // sum of their amounts alone.
+    templateData: (
+      { reason, hookId, refundPreview = null, alreadyPaid = null },
+      loaded,
+    ) => ({
       cancelReason: reason,
-      verifyRejectionUrl: `${process.env.FRONTEND_URL}/booking/verify-reject/${loaded.tenantId}?id=${loaded.bookings[0].id}&hookId=${hookId}`,
+      verifyRejectionUrl: cancellationConfirmationUrl(
+        loaded.bookings[0],
+        loaded.tenantId,
+        hookId,
+      ),
       ...CancellationRefundService.toMailTemplateData(refundPreview),
-      alreadyPaid: loaded.bookings[0].status === STATUS.CONFIRMED,
+      alreadyPaid:
+        alreadyPaid ?? loaded.bookings[0].status === STATUS.CONFIRMED,
     }),
+  },
+
+  // The cancellation link once more, asked for on the cancellation page with
+  // the booking number (ECCdigital/tickets#1711); a fixed text the tenant
+  // cannot override. Only for a booking its booker can cancel: the caller
+  // checks it.
+  CANCELLATION_LINK: {
+    family: "booking",
+    templateName: "cancellation-link",
+    audience: "booker",
+    subject: (ctx) =>
+      `Ihr neuer Link zum Stornieren Ihrer Buchung im ${ctx.tenant.name}`,
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: true,
   },
 
   // A customer upload rejected, or „Erneut anfordern“ of a checked upload

@@ -105,10 +105,20 @@ const {
 const {
   GroupBooking,
 } = require("../../src/commons/entities/groupBooking/groupBooking");
+const {
+  signCancellationToken,
+} = require("../../src/commons/services/booking/cancellation-link");
 
 const {
   reached,
 } = require("../../src/commons/services/supervision/public-projection");
+const {
+  carriesHook,
+  hooksAfter,
+  hooksAfterTakingBack,
+  snapshotOf,
+  restored,
+} = require("./hook-write");
 const { installBlacklistCollection } = require("./blacklist-collection");
 const { installReportCollection } = require("./report-collection");
 const {
@@ -566,6 +576,17 @@ async function installHarness({
         .map((doc) => new Booking(clone(doc))),
     );
   sinon
+    .stub(BookingManager, "getBookingByHookId")
+    .callsFake(async (tenantId, hookId, scope) => {
+      const doc = [...store.values()].find(
+        (stored) =>
+          ofTenant(stored, tenantId) &&
+          withinReach(stored, scope) &&
+          (stored.hooks || []).some(({ id }) => id === hookId),
+      );
+      return doc ? entityFor(doc, scope) : null;
+    });
+  sinon
     .stub(BookingManager, "storeBooking")
     .callsFake(async (booking, upsert, options = {}) => {
       const entity =
@@ -581,7 +602,13 @@ async function installHarness({
       }
       // `updateOne(filter, document)` is a `$set` of the document's fields:
       // what the document does not carry stays as it was.
-      const merged = { ...(store.get(entity.id) || {}), ...toDocument(entity) };
+      // The hooks are the lifecycle's: only a new booking brings its own.
+      const current = store.get(entity.id);
+      const merged = {
+        ...(current || {}),
+        ...toDocument(entity),
+        ...(current && { hooks: current.hooks }),
+      };
       for (const field of unset) {
         delete merged[field];
       }
@@ -617,21 +644,24 @@ async function installHarness({
         return null;
       }
       // The hook the stored booking must carry (`expectHook`).
-      const expected = options.expectHook;
-      if (expected) {
-        const hooks = (previous.hooks || []).filter(
-          (hook) => hook.type === expected.type,
-        );
-        const fits =
-          expected.id === null
-            ? hooks.length === 0
-            : hooks.some((hook) => hook.id === expected.id);
-        if (!fits) return null;
+      if (options.expectHook && !carriesHook(previous, options.expectHook)) {
+        return null;
+      }
+      // A hook alone is written without the rest of the booking.
+      const hooks = options.hook ? hooksAfter(previous, options.hook) : null;
+      if (options.hook && !hooks) {
+        return null;
       }
       if (shouldFail("store.save", label(entity.id))) {
         record("store.save", label(entity.id));
       }
-      const merged = { ...previous, ...toDocument(entity) };
+      const merged = hooks
+        ? clone({ ...previous, hooks })
+        : {
+            ...previous,
+            ...toDocument(entity),
+            ...(!options.writeHooks && { hooks: previous.hooks }),
+          };
       for (const field of unset) {
         delete merged[field];
       }
@@ -645,7 +675,7 @@ async function installHarness({
         "store.save",
         `${label(entity.id)} ${stateOf(merged)}${docs.length ? ` [${docs.join(",")}]` : ""}`,
       );
-      return clone(previous);
+      return snapshotOf(previous, options);
     });
   // The atomic write of the refund state: only a booking that carries one
   // and is not in the asked state yet matches; `completed` records moment
@@ -709,9 +739,19 @@ async function installHarness({
       }
     });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {
-    store.set(document.id, clone(document));
+    store.set(document.id, restored(store.get(document.id), document));
     record("store.restore", `${label(document.id)} ${stateOf(document)}`);
   });
+  sinon
+    .stub(BookingManager, "takeBackHook")
+    .callsFake(async (previous, hook) => {
+      const doc = store.get(previous.id);
+      const hooks = hooksAfterTakingBack(doc, previous, hook);
+      if (!hooks) return false;
+      doc.hooks = clone(hooks);
+      record("store.takeBackHook", label(previous.id));
+      return true;
+    });
   sinon
     .stub(BookingManager, "addAttachment")
     .callsFake(async (tenantId, id, attachment) => {
@@ -1225,6 +1265,12 @@ async function installHarness({
     as,
     manualBooking,
     webhook,
+    /**
+     * The token of a booking's cancellation link, for a test that is not
+     * about the link and has no mail to take it from.
+     */
+    cancellationToken: (bookingId) =>
+      signCancellationToken({ tenantId: TENANT, bookingId }),
     /** The stored document of a booking. */
     stored: (id) => store.get(id),
     /** The stored documents of a group's members, in group order. */

@@ -441,6 +441,25 @@ class CancellationRefundService {
   }
 
   /**
+   * The amounts of several cancellations added up, in cents.
+   *
+   * @param {Object[]} calculations What `calculate` answered, or previews
+   * @returns {{ originalAmountEur: number, refundAmountEur: number, cancellationFeeEur: number }}
+   */
+  static sumOf(calculations) {
+    const sum = (field) =>
+      calculations.reduce(
+        (total, calculation) => total + Math.round(calculation[field] * 100),
+        0,
+      ) / 100;
+    return {
+      originalAmountEur: sum("originalAmountEur"),
+      refundAmountEur: sum("refundAmountEur"),
+      cancellationFeeEur: sum("cancellationFeeEur"),
+    };
+  }
+
+  /**
    * Build Handlebars-friendly refund fields for cancellation mails.
    * Accepts a full calculation or a customer preview object.
    */

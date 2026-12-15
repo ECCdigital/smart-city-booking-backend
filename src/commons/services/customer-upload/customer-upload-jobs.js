@@ -15,6 +15,12 @@ const {
 } = require("../../schemas/customerUploadReferenceSchema");
 const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
 const {
+  endOfBooking,
+  eventEndOf,
+  eventIdsOf,
+  timeOf,
+} = require("../booking/booking-end");
+const {
   effectiveCustomerUploadSettings,
   isSensitiveUpload,
   normalizeCustomerUploadSettings,
@@ -38,30 +44,8 @@ const SCHEDULE = "7 * * * *";
 
 const LIVE = new Set(LIVE_STATUSES);
 
-const timeOf = (value) => {
-  if (value === null || value === undefined) return null;
-  const time = Number(value);
-  return Number.isFinite(time) ? time : null;
-};
-
 /** The event a ticket booking is for, or null for any other booking. */
-const eventIdOf = (booking) =>
-  (booking.bookableItems || [])
-    .map((item) => item?._bookableUsed?.eventId)
-    .find((id) => typeof id === "string" && id !== "") ?? null;
-
-/**
- * The end of an event as a time: its end date and time, the start date
- * without an end date, the end of that day without a time. Null for an
- * event without dates.
- */
-function eventEndOf(event) {
-  const info = event?.information;
-  const day = info?.endDate || info?.startDate;
-  if (!day) return null;
-  const time = new Date(`${day}T${info.endTime || "23:59"}`).getTime();
-  return Number.isFinite(time) ? time : null;
-}
+const eventIdOf = (booking) => eventIdsOf(booking)[0] ?? null;
 
 /**
  * Where the deletion deadline of a customer upload starts, in stages: the
@@ -77,7 +61,7 @@ function eventEndOf(event) {
  * @returns {?number}
  */
 function endOf(booking, { eventEnd = null, uploadedAt = null } = {}) {
-  const end = timeOf(eventEnd) ?? timeOf(booking.timeEnd) ?? timeOf(uploadedAt);
+  const end = endOfBooking(booking, eventEnd) ?? timeOf(uploadedAt);
   if (LIVE.has(booking.status)) return end;
   const endedAt = timeOf(booking.customerUploadEndedAt);
   if (end === null) return endedAt;
@@ -552,4 +536,4 @@ class CustomerUploadJobs {
   }
 }
 
-module.exports = { CustomerUploadJobs, endOf, eventEndOf };
+module.exports = { CustomerUploadJobs, endOf };

@@ -12,5 +12,5 @@ module.exports = {
   payment: require("./payment"),
   mail: require("./mail"),
   workflow: require("./workflow"),
-  clock: Date.now,
+  clock: () => Date.now(),
 };

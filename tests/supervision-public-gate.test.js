@@ -73,7 +73,6 @@ const UNGATED = [
   `/api/${TENANT}/bookings/${FIXTURE_ID}/status/public`,
   `/api/${TENANT}/bookings/${FIXTURE_ID}/status`,
   `/api/v2/${TENANT}/bookings/${FIXTURE_ID}/status`,
-  `/api/${TENANT}/bookings/${FIXTURE_ID}/cancellation-refund-preview/public`,
   `/api/instances/public`,
   `/api/holidays`,
 ];
@@ -188,6 +187,18 @@ describe("supervision: the public delivery of a tenant without a projection", fu
       for (const path of UNGATED) {
         expect((await get(path)).status, path).to.equal(before[path]);
       }
+    });
+
+    it(`keeps the cancellation page of a booking of a ${level} tenant open`, async function () {
+      const { id } = await h.manualBooking(FIXTURE_ID);
+      const path = `/api/${TENANT}/bookings/${id}/request-reject?token=${h.cancellationToken(id)}`;
+      expect((await get(path)).status).to.equal(200);
+
+      h.tenant.supervisionLevel = level;
+
+      const res = await get(path);
+      expect(res.status).to.equal(200);
+      expect(res.body.booking.id).to.equal(id);
     });
   }
 

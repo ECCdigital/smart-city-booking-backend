@@ -425,7 +425,10 @@ describe("BookingService cancellation refunds", function () {
     assert.strictEqual(content.cancellationRefund.appliedRefundPercentage, 25);
     const [reinstated, expectStatus, options] = writes.secondCall.args;
     assert.strictEqual(expectStatus, "cancelled");
-    assert.deepStrictEqual(options, { unset: ["cancellationRefund"] });
+    assert.deepStrictEqual(options, {
+      unset: ["cancellationRefund"],
+      writeHooks: true,
+    });
     assert.strictEqual(reinstated.status, "confirmed");
     assert.strictEqual(reinstated.priceEur, 97.5);
     assert.strictEqual(reinstated.isRejected, false);

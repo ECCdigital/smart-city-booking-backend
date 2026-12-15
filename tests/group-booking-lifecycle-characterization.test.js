@@ -24,12 +24,18 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
+const BookingManager = require("../src/commons/data-managers/booking-manager");
+const MailerService = require("../src/commons/mail-service/mail-service");
+const CancellationService = require("../src/commons/services/payment/cancellation-service");
+const { decryptBankDetails } = require("../src/commons/utilities/bank-details");
 
 describe("group booking lifecycle today: what each state change does at the seam", function () {
   let h;
 
   beforeEach(async function () {
+    setDate();
     h = await installHarness();
   });
 
@@ -917,6 +923,1119 @@ describe("group booking lifecycle today: what each state change does at the seam
         "INVOICE_PAYMENT_REQUIRED",
       ]);
       expect(h.takeEffects()).to.deep.equal([]);
+    });
+  });
+
+  describe("the cancellation request of a series with the link of one of its dates", function () {
+    const BANK_DETAILS = {
+      accountHolder: "Erika Muster",
+      bankName: "Sparkasse",
+      iban: "DE89370400440532013000",
+      bic: "COBADEFFXXX",
+    };
+    const NOT_OFFERED = {
+      offered: false,
+      bookings: [],
+      paid: false,
+      refundPreview: null,
+      openRequest: false,
+    };
+
+    /** A series of `count` dates, a day apart, as `status` leaves it. */
+    async function series(count, status = "confirmed") {
+      const { data } = await groupCheckout(
+        status === "requested" ? "room" : "auto-room",
+        {
+          bookingAttempts: Array.from({ length: count }, (_, day) => ({
+            timeBegin: TIME_BEGIN + day * DAY,
+            timeEnd: TIME_END + day * DAY,
+          })),
+        },
+      );
+      const { id, bookingIds } = data.groupBooking;
+      if (status === "confirmed") await pay(id);
+      expect(states(id)).to.deep.equal(Array(count).fill(status));
+      h.clearEffects();
+      return bookingIds;
+    }
+
+    const readForm = (id) =>
+      api()
+        .get(`/api/${TENANT}/bookings/${id}/request-reject`)
+        .query({ token: h.cancellationToken(id) });
+
+    /** The dates the view names, by the day of the series they are on. */
+    const daysOf = ({ bookings }) =>
+      bookings.map(({ timeBegin }) => (timeBegin - TIME_BEGIN) / DAY);
+
+    /** Of five dates one is over, one cancelled, one not for the booker. */
+    async function seriesWithTwoLeft() {
+      const ids = await series(5);
+      Object.assign(h.stored(ids[0]), { timeBegin: 1, timeEnd: 2 });
+      await api()
+        .post(`/api/${TENANT}/bookings/${ids[1]}/reject`)
+        .set(h.as(ADMIN))
+        .send({ reason: "Defekt" });
+      h.stored(ids[2]).cancellationPolicy = { userCancellable: false };
+      h.clearEffects();
+      return ids;
+    }
+
+    const requestCancellation = (id, body = {}) =>
+      api()
+        .post(`/api/${TENANT}/bookings/${id}/request-reject`)
+        .send({
+          token: h.cancellationToken(id),
+          scope: "series",
+          reason: "Krank",
+          ...body,
+        });
+
+    const requestsOf = (id) =>
+      h.stored(id).hooks.filter((hook) => hook.type === "REJECT");
+
+    /** The ids of the request at each date, `undefined` for none. */
+    const requestIdsOf = (ids) =>
+      ids.map((id) => {
+        const requests = requestsOf(id);
+        expect(requests.length).to.be.at.most(1);
+        return requests[0]?.id;
+      });
+
+    const lastMail = () => MailerService.send.lastCall.args[0];
+
+    /** The links of a mail as a client reads them, its entities decoded. */
+    const linksOf = (html) =>
+      [...html.matchAll(/href="([^"]*)"/g)].map(
+        ([, href]) =>
+          new URL(
+            href.replace(/&#x3D;/g, "=").replace(/&amp;/g, "&"),
+            "https://pages.example.test",
+          ),
+      );
+
+    const storedOf = (ids) => JSON.stringify(ids.map((id) => h.stored(id)));
+
+    describe("the view of the cancellation page", function () {
+      it("names the dates the whole series takes and the sum of their refund, and no id", async function () {
+        h.tenant.cancellationRefundTiers = [
+          { hoursBeforeStart: 0, refundPercentage: 25 },
+        ];
+        const ids = await seriesWithTwoLeft();
+
+        const res = await readForm(ids[3]);
+
+        expect(res.status).to.equal(200);
+        expect(res.body.series).to.deep.equal({
+          offered: true,
+          bookings: [3, 4].map((day) => ({
+            title: "Raum (sofort)",
+            bookableTitles: ["Raum (sofort)"],
+            timeBegin: TIME_BEGIN + day * DAY,
+            timeEnd: TIME_END + day * DAY,
+          })),
+          paid: true,
+          refundPreview: {
+            originalAmountEur: 80,
+            refundAmountEur: 20,
+            cancellationFeeEur: 60,
+          },
+          openRequest: false,
+        });
+        const [groupId] = h.groups.keys();
+        for (const id of [groupId, ids[4]]) {
+          expect(res.text).not.to.include(id);
+        }
+      });
+
+      it("offers the rest of the series at a date that is over or cancelled itself", async function () {
+        const [over, cancelled] = await seriesWithTwoLeft();
+
+        for (const [id, blockedReason] of [
+          [over, "ended"],
+          [cancelled, "cancelled"],
+        ]) {
+          const { body } = await readForm(id);
+          expect(body).to.include({ cancellable: false, blockedReason });
+          expect(daysOf(body.series)).to.deep.equal([3, 4]);
+        }
+      });
+
+      it("does not offer the series where its dates are in different states", async function () {
+        const ids = await series(3, "requested");
+        await api()
+          .get(`/api/${TENANT}/bookings/${ids[2]}/commit`)
+          .set(h.as(ADMIN));
+        expect(h.stored(ids[2]).status).to.equal("payment_due");
+
+        const { body } = await readForm(ids[0]);
+
+        expect(body.cancellable).to.equal(true);
+        expect(body.series).to.deep.equal(NOT_OFFERED);
+      });
+
+      it("does not offer the series where one date is left", async function () {
+        const ids = await series(2);
+        h.stored(ids[0]).cancellationPolicy = { userCancellable: false };
+
+        const { body } = await readForm(ids[1]);
+
+        expect(body.cancellable).to.equal(true);
+        expect(body.series).to.deep.equal(NOT_OFFERED);
+      });
+
+      it("reads an unpaid series as not paid", async function () {
+        const ids = await series(2, "requested");
+
+        const { body } = await readForm(ids[0]);
+
+        expect(body.series).to.include({ offered: true, paid: false });
+      });
+    });
+
+    describe("POST /bookings/:id/request-reject with scope: series", function () {
+      it("leaves one request at each date that can still be cancelled, the others untouched, and one mail", async function () {
+        const ids = await seriesWithTwoLeft();
+        const others = storedOf(ids.slice(0, 3));
+
+        const res = await requestCancellation(ids[3], {
+          bankDetails: BANK_DETAILS,
+        });
+
+        expect(res.status).to.equal(201);
+        expect(storedOf(ids.slice(0, 3))).to.equal(others);
+        const [[first], [second]] = ids.slice(3).map(requestsOf);
+        expect(second).to.deep.equal(first);
+        expect(first.payload.reason).to.equal("Krank");
+        expect(decryptBankDetails(first.payload.bankDetails)).to.deep.equal(
+          BANK_DETAILS,
+        );
+        expect(ids.slice(3).map((id) => h.stored(id).status)).to.deep.equal([
+          "confirmed",
+          "confirmed",
+        ]);
+        expect(h.takeEffects()).to.deep.equal([
+          "store.save B4 confirmed [receipt]",
+          "store.save B5 confirmed [receipt]",
+          "mail.VERIFY_BOOKING_REJECTION erika@example.test",
+        ]);
+      });
+
+      it("takes the whole series with the link of one date from its mail, and the mail to confirm names every date, the sum and one link", async function () {
+        h.tenant.cancellationRefundTiers = [
+          { hoursBeforeStart: 0, refundPercentage: 25 },
+        ];
+        const ids = await series(3);
+        const confirmation = lastMail();
+        expect(confirmation.type).to.equal("BOOKING_CONFIRMATION");
+        const tokens = linksOf(confirmation.html)
+          .filter((url) =>
+            /\/(cancellation|request-reject)\//.test(url.pathname),
+          )
+          .map((url) => url.searchParams.get("token"));
+        expect(tokens).to.have.length(3);
+
+        const res = await requestCancellation(ids[1], { token: tokens[1] });
+
+        expect(res.status).to.equal(201);
+        const [requestId, ...others] = requestIdsOf(ids);
+        expect(others).to.deep.equal([requestId, requestId]);
+        const mail = lastMail();
+        expect(mail.type).to.equal("VERIFY_BOOKING_REJECTION");
+        for (const id of ids) expect(mail.html).to.include(id);
+        const text = mail.html.replace(/\s+/g, " ");
+        expect(text).to.match(/bezahlten Betrags: 30,00 € von 120,00 €/);
+        expect(text).to.include("Einbehaltener Betrag: 90,00 €");
+        const links = linksOf(mail.html).filter(
+          (url) => url.protocol !== "mailto:",
+        );
+        expect(links).to.have.length(1);
+        expect(links[0].searchParams.get("hookId")).to.equal(requestId);
+      });
+
+      it("leads the mail to confirm to the storefront where there is one, at the first of the dates", async function () {
+        const before = process.env.STORE_FRONT_URL;
+        process.env.STORE_FRONT_URL = "https://store.example.test";
+        try {
+          const ids = await seriesWithTwoLeft();
+
+          const res = await requestCancellation(ids[4]);
+
+          expect(res.status).to.equal(201);
+          const [requestId] = requestIdsOf([ids[3]]);
+          expect(linksOf(lastMail().html).map(({ href }) => href)).to.include(
+            `https://store.example.test/cancellation/${TENANT}/${ids[3]}/confirm?hookId=${requestId}`,
+          );
+        } finally {
+          if (before === undefined) delete process.env.STORE_FRONT_URL;
+          else process.env.STORE_FRONT_URL = before;
+        }
+      });
+
+      it("leaves out a date deleted before that its series still names", async function () {
+        const ids = await series(3);
+        h.store.delete(ids[2]);
+        expect(daysOf((await readForm(ids[0])).body.series)).to.deep.equal([
+          0, 1,
+        ]);
+
+        const res = await requestCancellation(ids[0]);
+
+        expect(res.status).to.equal(201);
+        const [first, second] = requestIdsOf(ids.slice(0, 2));
+        expect(first).to.be.a("string").and.equal(second);
+      });
+
+      it("takes the one date of the link without a scope or with the scope booking", async function () {
+        const ids = await series(2);
+
+        for (const scope of [undefined, null, "booking"]) {
+          h.stored(ids[0]).hooks = [];
+          const res = await requestCancellation(ids[0], { scope });
+          expect(res.status).to.equal(201);
+          expect(requestIdsOf(ids)[0]).to.be.a("string");
+          expect(requestIdsOf(ids)[1]).to.equal(undefined);
+        }
+      });
+
+      it("drops the bank details of an unpaid series at every date, unchecked", async function () {
+        const ids = await series(2, "requested");
+
+        const res = await requestCancellation(ids[0], {
+          bankDetails: { ...BANK_DETAILS, iban: "DE00" },
+        });
+
+        expect(res.status).to.equal(201);
+        for (const id of ids) {
+          const { payload } = requestsOf(id)[0];
+          expect(payload.reason).to.equal("Krank");
+          expect(payload).not.to.have.property("bankDetails");
+        }
+      });
+
+      it("takes the place of an older request for one date, also in the view", async function () {
+        const ids = await series(2);
+        await requestCancellation(ids[0], { scope: "booking" });
+        const [single] = requestIdsOf(ids);
+        expect((await readForm(ids[1])).body).to.deep.include({
+          openRequest: false,
+        });
+        expect((await readForm(ids[1])).body.series.openRequest).to.equal(true);
+
+        await requestCancellation(ids[1]);
+
+        const [first, second] = requestIdsOf(ids);
+        expect(first).to.be.a("string").and.not.equal(single);
+        expect(second).to.equal(first);
+      });
+
+      it("gives way to a later request for one date there alone", async function () {
+        const ids = await series(3);
+        await requestCancellation(ids[0]);
+        const [shared] = requestIdsOf(ids);
+
+        await requestCancellation(ids[1], {
+          scope: "booking",
+          reason: "Anders",
+        });
+
+        const [first, single, third] = requestIdsOf(ids);
+        expect([first, third]).to.deep.equal([shared, shared]);
+        expect(single).not.to.equal(shared);
+        expect(requestsOf(ids[1])[0].payload.reason).to.equal("Anders");
+      });
+
+      it("mails the amounts as of the request, also where a date is paid before the mail goes out", async function () {
+        const ids = await series(2, "payment_due");
+        const write = BookingManager.storeBookingIfStatus;
+        BookingManager.storeBookingIfStatus = async (...args) => {
+          const previous = await write(...args);
+          if (args[0].id === ids[1]) h.stored(ids[0]).status = "confirmed";
+          return previous;
+        };
+
+        expect((await requestCancellation(ids[0])).status).to.equal(201);
+
+        // As for dates not paid: the sum is of both, one of them due then.
+        expect(lastMail().html).to.not.include("Erstattungsbetrag");
+      });
+
+      it("a write that fails at the last date leaves every date as it was, an older request too, and no mail", async function () {
+        const ids = await series(3);
+        await requestCancellation(ids[0], { scope: "booking" });
+        const before = storedOf(ids);
+        h.clearEffects();
+        h.failing.add("store.save B3");
+
+        const res = await requestCancellation(ids[1]);
+
+        expect(res.status).to.equal(500);
+        expect(storedOf(ids)).to.equal(before);
+        expect(
+          h.takeEffects().filter((row) => /^mail/.test(row)),
+        ).to.deep.equal([]);
+      });
+
+      it("a date that leaves its state while the request is written leaves every date as it was: 409 invalid_transition", async function () {
+        const ids = await series(2);
+        const write = BookingManager.storeBookingIfStatus;
+        BookingManager.storeBookingIfStatus = async (...args) => {
+          BookingManager.storeBookingIfStatus = write;
+          h.stored(ids[1]).status = "cancelled";
+          return write(...args);
+        };
+
+        const res = await requestCancellation(ids[0]);
+
+        expect(res.status).to.equal(409);
+        expect(res.body.code).to.equal("invalid_transition");
+        expect(requestIdsOf(ids)).to.deep.equal([undefined, undefined]);
+        expect(
+          h.takeEffects().filter((row) => /^mail/.test(row)),
+        ).to.deep.equal([]);
+      });
+
+      describe("where a write fails takes back its own request alone", function () {
+        /** Runs `change` after the first date is written, before the second. */
+        function beforeTheSecondWrite(change) {
+          const write = BookingManager.storeBookingIfStatus;
+          let writes = 0;
+          BookingManager.storeBookingIfStatus = async (...args) => {
+            writes += 1;
+            if (writes === 2) {
+              BookingManager.storeBookingIfStatus = write;
+              await change();
+            }
+            return write(...args);
+          };
+        }
+
+        it("a payment that came in meanwhile stays, the request replaced is back", async function () {
+          const ids = await series(2, "payment_due");
+          await requestCancellation(ids[0], { scope: "booking" });
+          const [older] = requestIdsOf(ids);
+          beforeTheSecondWrite(() => {
+            Object.assign(h.stored(ids[0]), {
+              status: "confirmed",
+              timePaid: 1,
+            });
+            h.stored(ids[1]).status = "cancelled";
+          });
+
+          const res = await requestCancellation(ids[0]);
+
+          expect(res.status).to.equal(409);
+          expect(h.stored(ids[0])).to.include({
+            status: "confirmed",
+            timePaid: 1,
+          });
+          expect(requestIdsOf(ids)).to.deep.equal([older, undefined]);
+        });
+
+        it("a newer request that came in meanwhile stays", async function () {
+          const ids = await series(2);
+          await requestCancellation(ids[0], { scope: "booking" });
+          beforeTheSecondWrite(async () => {
+            await requestCancellation(ids[0], {
+              scope: "booking",
+              reason: "Neuer",
+            });
+            h.stored(ids[1]).status = "cancelled";
+          });
+
+          const res = await requestCancellation(ids[0]);
+
+          expect(res.status).to.equal(409);
+          expect(
+            requestsOf(ids[0]).map(({ payload }) => payload.reason),
+          ).to.deep.equal(["Neuer"]);
+        });
+
+        it("a cancellation that came in meanwhile leaves no request behind", async function () {
+          const ids = await series(2);
+          await requestCancellation(ids[0], { scope: "booking" });
+          beforeTheSecondWrite(async () => {
+            await api()
+              .post(`/api/${TENANT}/bookings/${ids[0]}/reject`)
+              .set(h.as(ADMIN))
+              .send({ reason: "Defekt" });
+            h.stored(ids[1]).status = "cancelled";
+          });
+
+          expect((await requestCancellation(ids[0])).status).to.equal(409);
+
+          expect(h.stored(ids[0]).status).to.equal("cancelled");
+          expect(requestIdsOf(ids)).to.deep.equal([undefined, undefined]);
+        });
+      });
+
+      describe("is refused, nothing stored and no mail", function () {
+        async function expectRefused(ids, body, status, code, id = ids[0]) {
+          h.clearEffects();
+          const before = JSON.stringify([...h.store]);
+          const res = await requestCancellation(id, body);
+          expect(res.status).to.equal(status);
+          expect(res.body).to.deep.equal({ code, message: code });
+          expect(JSON.stringify([...h.store])).to.equal(before);
+          expect(h.takeEffects()).to.deep.equal([]);
+        }
+
+        it("where a date left the state of the others since the view", async function () {
+          const ids = await series(3, "requested");
+          expect((await readForm(ids[0])).body.series.offered).to.equal(true);
+          await api()
+            .get(`/api/${TENANT}/bookings/${ids[2]}/commit`)
+            .set(h.as(ADMIN));
+
+          await expectRefused(ids, {}, 409, "series_not_cancellable");
+        });
+
+        it("where one date is left", async function () {
+          const ids = await series(2);
+          Object.assign(h.stored(ids[0]), { timeBegin: 1, timeEnd: 2 });
+
+          await expectRefused(ids, {}, 409, "series_not_cancellable", ids[1]);
+        });
+
+        it("for a booking without a series", async function () {
+          const { id } = await h.manualBooking("auto-room");
+
+          await expectRefused([id], {}, 409, "series_not_cancellable");
+        });
+
+        it("with the token of another series or another date", async function () {
+          const others = await series(2);
+          const ids = await series(2);
+
+          for (const id of [others[0], ids[1]]) {
+            await expectRefused(
+              ids,
+              { token: h.cancellationToken(id) },
+              404,
+              "booking_not_found",
+            );
+          }
+        });
+
+        it("with a scope it does not know, a missing reason or a wrong IBAN", async function () {
+          const ids = await series(2);
+
+          for (const [body, code] of [
+            [{ scope: "group" }, "scope_invalid"],
+            [{ reason: " " }, "reason_required"],
+            [{ bankDetails: { iban: "DE00" } }, "iban_invalid"],
+          ]) {
+            await expectRefused(ids, body, 400, code);
+          }
+        });
+      });
+    });
+
+    describe("the confirmation: GET /bookings/:id/hooks/:hookId/release with the one link of the series", function () {
+      /** Requests the cancellation of the series; answers its one link. */
+      async function requestSeries(ids, body) {
+        const res = await requestCancellation(ids[0], body);
+        expect(res.status).to.equal(201);
+        const link = linkToConfirm();
+        h.clearEffects();
+        return link;
+      }
+
+      /** What the link of the last mail to confirm names. */
+      function linkToConfirm() {
+        const mail = lastMail();
+        expect(mail.type).to.equal("VERIFY_BOOKING_REJECTION");
+        const url = linksOf(mail.html).find(({ searchParams }) =>
+          searchParams.has("hookId"),
+        );
+        return {
+          // In the query of the Admin UI's link, the path of the storefront's.
+          id:
+            url.searchParams.get("id") ??
+            url.pathname.match(/([^/]+)\/confirm$/)[1],
+          hookId: url.searchParams.get("hookId"),
+        };
+      }
+
+      const hookRoute =
+        (name) =>
+        ({ id, hookId }) =>
+          api().get(`/api/${TENANT}/bookings/${id}/hooks/${hookId}/${name}`);
+      const preview = hookRoute("cancellation-refund-preview");
+      const release = hookRoute("release");
+
+      const statesOf = (ids) => ids.map((id) => h.stored(id).status);
+
+      /** The outcome the answer names per date, by its place in `ids`. */
+      const outcomesOf = ({ body }, ids) =>
+        ids.map((id) => body.bookings.find((date) => date.id === id)?.outcome);
+
+      it("cancels every date with one document, which alone carries the bank details, and one mail", async function () {
+        const ids = await series(3);
+        const link = await requestSeries(ids, { bankDetails: BANK_DETAILS });
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(200);
+        expect(res.body.bookings[1]).to.deep.equal({
+          id: ids[1],
+          tenantId: TENANT,
+          title: "Raum (sofort)",
+          bookableTitles: ["Raum (sofort)"],
+          timeBegin: TIME_BEGIN + DAY,
+          timeEnd: TIME_END + DAY,
+          outcome: "cancelled",
+          blockedReason: null,
+        });
+        expect(outcomesOf(res, ids)).to.deep.equal(Array(3).fill("cancelled"));
+        expect(statesOf(ids)).to.deep.equal(Array(3).fill("cancelled"));
+        for (const id of ids) {
+          expect(h.stored(id).hooks).to.deep.equal([]);
+          expect(h.stored(id).rejectionReason).to.equal("Krank");
+          expect(h.stored(id).cancellationRefund).to.include({
+            origin: "user",
+            cancelledFrom: "confirmed",
+          });
+        }
+        const { options } = CancellationService.render.lastCall.args[0];
+        expect(options).to.deep.include({
+          alreadyPaid: true,
+          cancellationReason: "Krank",
+          bankDetails: BANK_DETAILS,
+        });
+        expect(storedOf(ids)).not.to.include("bankDetails");
+        expect(h.takeEffects()).to.deep.equal([
+          "store.save B1 cancelled [receipt]",
+          "store.save B2 cancelled [receipt]",
+          "store.save B3 cancelled [receipt]",
+          "access.revoke B1",
+          "access.revoke B2",
+          "access.revoke B3",
+          "documents.aggregatedCancellation B1,B2,B3",
+          "store.attach B1 cancellation",
+          "store.attach B2 cancellation",
+          "store.attach B3 cancellation",
+          "workflow.onReject B1",
+          "workflow.onReject B2",
+          "workflow.onReject B3",
+          "mail.BOOKING_CANCEL erika@example.test [ST-1.pdf]",
+        ]);
+      });
+
+      const cancelByStaff = (id) =>
+        api()
+          .post(`/api/${TENANT}/bookings/${id}/reject`)
+          .set(h.as(ADMIN))
+          .send({ reason: "Defekt" });
+
+      const over = (id) =>
+        Object.assign(h.stored(id), { timeBegin: 1, timeEnd: 2 });
+
+      /** The mails and documents since, the other effects left aside. */
+      const papers = () =>
+        h.takeEffects().filter((row) => /^(mail|documents)\./.test(row));
+
+      it("cancels the dates still carrying the request alone: one is cancelled by staff, one requested anew, one over, one never requested", async function () {
+        const ids = await series(6);
+        h.stored(ids[5]).cancellationPolicy = { userCancellable: false };
+        const link = await requestSeries(ids);
+        await cancelByStaff(ids[2]);
+        await requestCancellation(ids[3], { scope: "booking" });
+        const own = linkToConfirm();
+        over(ids[4]);
+        const untouched = storedOf(ids.slice(2));
+        h.clearEffects();
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(200);
+        expect(
+          ids.map((id) => {
+            const date = res.body.bookings.find((entry) => entry.id === id);
+            return date && [date.outcome, date.blockedReason];
+          }),
+        ).to.deep.equal([
+          ["cancelled", null],
+          ["cancelled", null],
+          ["left_out", "cancelled"],
+          ["left_out", "replaced"],
+          ["left_out", "ended"],
+          undefined,
+        ]);
+        expect(statesOf(ids.slice(0, 2))).to.deep.equal([
+          "cancelled",
+          "cancelled",
+        ]);
+        expect(storedOf(ids.slice(2))).to.equal(untouched);
+        const mail = lastMail();
+        expect(ids.map((id) => mail.html.includes(id))).to.deep.equal([
+          true,
+          true,
+          false,
+          false,
+          false,
+          false,
+        ]);
+        expect(papers()).to.deep.equal([
+          "documents.aggregatedCancellation B1,B2",
+          "mail.BOOKING_CANCEL erika@example.test [ST-2.pdf]",
+        ]);
+
+        expect((await release(own)).status).to.equal(200);
+        expect(h.stored(ids[3]).status).to.equal("cancelled");
+      });
+
+      describe("counts also where the date it names is out", function () {
+        const OUT = {
+          "requested anew on its own": (id) =>
+            requestCancellation(id, { scope: "booking" }),
+          "cancelled on its own": (id) => cancelByStaff(id),
+          deleted: (id) => {
+            h.store.delete(id);
+            const [group] = h.groups.values();
+            group.bookingIds = group.bookingIds.filter((other) => other !== id);
+          },
+        };
+        for (const [what, leave] of Object.entries(OUT)) {
+          it(what, async function () {
+            const ids = await series(3);
+            const link = await requestSeries(ids);
+            expect(link.id).to.equal(ids[0]);
+            await leave(ids[0]);
+            h.clearEffects();
+
+            expect((await preview(link)).body.cancellable).to.equal(true);
+            const res = await release(link);
+
+            expect(res.status).to.equal(200);
+            expect(outcomesOf(res, ids.slice(1))).to.deep.equal([
+              "cancelled",
+              "cancelled",
+            ]);
+            expect(statesOf(ids.slice(1))).to.deep.equal([
+              "cancelled",
+              "cancelled",
+            ]);
+            expect(papers()[0]).to.equal(
+              "documents.aggregatedCancellation B2,B3",
+            );
+          });
+        }
+      });
+
+      it("is a 404 with the number of a booking the request was not for", async function () {
+        const ids = await series(3);
+        h.stored(ids[2]).cancellationPolicy = { userCancellable: false };
+        const { hookId } = await requestSeries(ids);
+        const before = storedOf(ids);
+
+        for (const id of [ids[2], "ZZZZ-ZZZZ"]) {
+          for (const res of [
+            await preview({ id, hookId }),
+            await release({ id, hookId }),
+          ]) {
+            expect(res.status).to.equal(404);
+            expect(res.body.code).to.equal("booking_hook_not_found");
+          }
+        }
+        expect(storedOf(ids)).to.equal(before);
+      });
+
+      const payAlone = async (id) => {
+        const res = await api()
+          .post(`/api/${TENANT}/bookings/${id}/pay`)
+          .set(h.as(ADMIN));
+        expect(res.status).to.equal(200);
+      };
+
+      /** A series requested awaiting payment, two of its dates paid since. */
+      async function requestedThenPaid() {
+        const ids = await series(3, "payment_due");
+        const link = await requestSeries(ids);
+        await payAlone(ids[0]);
+        await payAlone(ids[1]);
+        expect(statesOf(ids)).to.deep.equal([
+          "confirmed",
+          "confirmed",
+          "payment_due",
+        ]);
+        h.clearEffects();
+        return { ids, link };
+      }
+
+      describe("where its dates are in different states by now", function () {
+        it("cancels state by state, each with its own document and mail, one date alone as a single booking", async function () {
+          const { ids, link } = await requestedThenPaid();
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(outcomesOf(res, ids)).to.deep.equal(
+            Array(3).fill("cancelled"),
+          );
+          expect(statesOf(ids)).to.deep.equal(Array(3).fill("cancelled"));
+          expect(
+            ids.map((id) => h.stored(id).cancellationRefund.cancelledFrom),
+          ).to.deep.equal(["confirmed", "confirmed", "payment_due"]);
+          expect(papers()).to.deep.equal([
+            "documents.aggregatedCancellation B1,B2",
+            "mail.BOOKING_CANCEL erika@example.test [ST-1.pdf]",
+            "documents.cancellation B3",
+            "mail.BOOKING_CANCEL erika@example.test [ST-2.pdf]",
+          ]);
+          expect(
+            CancellationService.render
+              .getCalls()
+              .map(({ args: [{ options }] }) => options.alreadyPaid),
+          ).to.deep.equal([true, false]);
+        });
+
+        it("keeps the cancellation of one state where the other fails; the same link confirms that again", async function () {
+          const { ids, link } = await requestedThenPaid();
+          const before = storedOf(ids.slice(0, 2));
+          h.failing.add("store.save B2");
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(outcomesOf(res, ids)).to.deep.equal([
+            "failed",
+            "failed",
+            "cancelled",
+          ]);
+          expect(storedOf(ids.slice(0, 2))).to.equal(before);
+          expect(h.stored(ids[2]).status).to.equal("cancelled");
+          expect(papers()).to.deep.equal([
+            "documents.cancellation B3",
+            "mail.BOOKING_CANCEL erika@example.test [ST-1.pdf]",
+          ]);
+
+          h.failing.clear();
+          const again = await release(link);
+
+          expect(again.status).to.equal(200);
+          expect(outcomesOf(again, ids)).to.deep.equal([
+            "cancelled",
+            "cancelled",
+            "left_out",
+          ]);
+          expect(papers()).to.deep.equal([
+            "documents.aggregatedCancellation B1,B2",
+            "mail.BOOKING_CANCEL erika@example.test [ST-2.pdf]",
+          ]);
+        });
+
+        it("says of a date a second click cancelled meanwhile that it is cancelled, not that it failed", async function () {
+          const { ids, link } = await requestedThenPaid();
+          const write = BookingManager.storeBookingIfStatus;
+          let second;
+          BookingManager.storeBookingIfStatus = async (...args) => {
+            if (args[0].id === ids[2]) {
+              BookingManager.storeBookingIfStatus = write;
+              second = await release(link);
+            }
+            return write(...args);
+          };
+
+          const res = await release(link);
+
+          expect(outcomesOf(second, ids)).to.deep.equal([
+            "left_out",
+            "left_out",
+            "cancelled",
+          ]);
+          expect(res.status).to.equal(200);
+          expect(outcomesOf(res, ids)).to.deep.equal([
+            "cancelled",
+            "cancelled",
+            "left_out",
+          ]);
+          expect(res.body.bookings[2].blockedReason).to.equal("cancelled");
+        });
+
+        /** Runs `change` while the first state is written. */
+        function whileTheFirstIsWritten(change) {
+          const write = BookingManager.storeBookingIfStatus;
+          BookingManager.storeBookingIfStatus = async (...args) => {
+            BookingManager.storeBookingIfStatus = write;
+            await change();
+            return write(...args);
+          };
+        }
+
+        it("leaves out a date that is over by the time its state comes up", async function () {
+          const { ids, link } = await requestedThenPaid();
+          whileTheFirstIsWritten(() =>
+            Object.assign(h.stored(ids[2]), { timeBegin: 1, timeEnd: 2 }),
+          );
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(outcomesOf(res, ids)).to.deep.equal([
+            "cancelled",
+            "cancelled",
+            "left_out",
+          ]);
+          expect(res.body.bookings[2].blockedReason).to.equal("ended");
+          expect(h.stored(ids[2]).status).to.equal("payment_due");
+        });
+
+        it("does not name a date deleted by the time its state comes up", async function () {
+          const { ids, link } = await requestedThenPaid();
+          whileTheFirstIsWritten(() => h.store.delete(ids[2]));
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(
+            res.body.bookings.map(({ id, outcome }) => [id, outcome]),
+          ).to.deep.equal([
+            [ids[0], "cancelled"],
+            [ids[1], "cancelled"],
+          ]);
+        });
+
+        it("is an error where no state could be cancelled, and the same link confirms again", async function () {
+          const { ids, link } = await requestedThenPaid();
+          const before = storedOf(ids);
+          h.failing.add("store.save");
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(500);
+          expect(storedOf(ids)).to.equal(before);
+          expect(papers()).to.deep.equal([]);
+
+          h.failing.clear();
+          expect((await release(link)).status).to.equal(200);
+          expect(statesOf(ids)).to.deep.equal(Array(3).fill("cancelled"));
+        });
+      });
+
+      it("does not name a date deleted between the choice of the dates and their cancellation", async function () {
+        const ids = await series(3);
+        const link = await requestSeries(ids);
+        const read = GroupBookingManager.getGroupBooking;
+        GroupBookingManager.getGroupBooking = async (...args) => {
+          GroupBookingManager.getGroupBooking = read;
+          const group = await read(...args);
+          h.store.delete(ids[2]);
+          group.bookingIds = ids.slice(0, 2);
+          return group;
+        };
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(200);
+        expect(
+          res.body.bookings.map(({ id, outcome }) => [id, outcome]),
+        ).to.deep.equal([
+          [ids[0], "cancelled"],
+          [ids[1], "cancelled"],
+        ]);
+      });
+
+      it("cancels a series still requested without a document, with the mail of a cancellation", async function () {
+        const ids = await series(2, "requested");
+        const link = await requestSeries(ids);
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(200);
+        expect(statesOf(ids)).to.deep.equal(["rejected", "rejected"]);
+        expect(h.stored(ids[0]).cancellationRefund).to.include({
+          origin: "user",
+          rejection: false,
+        });
+        expect(papers()).to.deep.equal([
+          "mail.BOOKING_CANCEL erika@example.test",
+        ]);
+      });
+
+      it("where no date is left cancels nothing and says so: 409 no_date_cancellable", async function () {
+        const ids = await series(2);
+        const link = await requestSeries(ids);
+        over(ids[0]);
+        h.stored(ids[1]).cancellationPolicy = { userCancellable: false };
+        const before = storedOf(ids);
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(409);
+        expect(res.body.code).to.equal("no_date_cancellable");
+        expect(storedOf(ids)).to.equal(before);
+        expect(h.takeEffects()).to.deep.equal([]);
+      });
+
+      it("cancels each date once where it is confirmed twice at the same moment", async function () {
+        const ids = await series(3);
+        const link = await requestSeries(ids);
+
+        const answers = await Promise.all([release(link), release(link)]);
+
+        expect(answers.map(({ status }) => status)).to.include(200);
+        expect(answers.map(({ status }) => status)).not.to.include(500);
+        expect(answers.filter(({ status }) => status === 200)).to.have.length(
+          1,
+        );
+        expect(statesOf(ids)).to.deep.equal(Array(3).fill("cancelled"));
+        expect(papers()).to.deep.equal([
+          "documents.aggregatedCancellation B1,B2,B3",
+          "mail.BOOKING_CANCEL erika@example.test [ST-1.pdf]",
+        ]);
+      });
+
+      it("a date requested anew while the request is confirmed stays, and the others with it until the next confirmation", async function () {
+        const ids = await series(3);
+        const link = await requestSeries(ids);
+        const write = BookingManager.storeBookingIfStatus;
+        BookingManager.storeBookingIfStatus = async (...args) => {
+          BookingManager.storeBookingIfStatus = write;
+          await requestCancellation(ids[2], { scope: "booking" });
+          return write(...args);
+        };
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(409);
+        expect(res.body.code).to.equal("cancellation_request_changed");
+        expect(statesOf(ids)).to.deep.equal(Array(3).fill("confirmed"));
+
+        expect(outcomesOf(await release(link), ids)).to.deep.equal([
+          "cancelled",
+          "cancelled",
+          "left_out",
+        ]);
+        expect(h.stored(ids[2]).status).to.equal("confirmed");
+      });
+
+      describe("the preview", function () {
+        /** Each date of a preview by its state and why it is left out. */
+        const standOf = ({ bookings }) =>
+          bookings.map(({ status, cancellable, blockedReason }) => [
+            status,
+            cancellable,
+            blockedReason,
+          ]);
+
+        beforeEach(function () {
+          h.tenant.cancellationRefundTiers = [
+            { hoursBeforeStart: 0, refundPercentage: 25 },
+          ];
+        });
+
+        it("names every date of the request with its state, and the refund of now over those left", async function () {
+          const ids = await series(5);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[2]);
+          await requestCancellation(ids[3], { scope: "booking" });
+          over(ids[4]);
+
+          const { status, body } = await preview(link);
+
+          expect(status).to.equal(200);
+          expect(body.bookings.map(({ id }) => id)).to.deep.equal(ids);
+          expect(standOf(body)).to.deep.equal([
+            ["confirmed", true, null],
+            ["confirmed", true, null],
+            ["cancelled", false, "cancelled"],
+            ["confirmed", false, "replaced"],
+            ["confirmed", false, "ended"],
+          ]);
+          expect(body.bookings[1].refundPreview).to.include({
+            bookingId: ids[1],
+            refundAmountEur: 10,
+          });
+          expect(body.bookings[3].refundPreview).to.equal(null);
+          expect({ ...body, bookings: null }).to.deep.equal({
+            bookings: null,
+            bookingId: ids[0],
+            originalAmountEur: 80,
+            refundAmountEur: 20,
+            cancellationFeeEur: 60,
+            suggestedRefundPercentage: null,
+            appliedRefundPercentage: null,
+            hoursBeforeStart: null,
+            appliedTierHours: null,
+            timeBeforeStart: null,
+            unpaidRefundPreview: null,
+            tenantName: "Stadt Musterhausen",
+            paid: true,
+            cancellable: true,
+          });
+        });
+
+        it("keeps apart what comes back for the paid dates and what stays due for the others", async function () {
+          const { link } = await requestedThenPaid();
+
+          const { body } = await preview(link);
+
+          expect(body).to.deep.include({
+            paid: true,
+            originalAmountEur: 80,
+            refundAmountEur: 20,
+            cancellationFeeEur: 60,
+            unpaidRefundPreview: {
+              originalAmountEur: 40,
+              refundAmountEur: 10,
+              cancellationFeeEur: 30,
+            },
+          });
+        });
+
+        it("speaks of the one date left as of a single booking", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[0]);
+
+          const { body } = await preview(link);
+
+          expect(body).to.include({
+            bookingId: ids[0],
+            paid: true,
+            refundAmountEur: 10,
+            appliedRefundPercentage: 25,
+          });
+        });
+
+        it("says that nothing is left", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          ids.forEach(over);
+
+          const { status, body } = await preview(link);
+
+          expect(status).to.equal(200);
+          expect(body).to.include({
+            cancellable: false,
+            paid: true,
+            refundAmountEur: null,
+            unpaidRefundPreview: null,
+          });
+          expect(standOf(body)).to.deep.equal(
+            Array(2).fill(["confirmed", false, "ended"]),
+          );
+        });
+
+        it("says of a date cancelled and taken back that the request does not count for it any more", async function () {
+          const ids = await series(3);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[1]);
+          const res = await api()
+            .post(`/api/${TENANT}/bookings/${ids[1]}/reinstate`)
+            .set(h.as(ADMIN));
+          expect(h.stored(ids[1]).status, res.text).to.equal("confirmed");
+
+          const { body } = await preview(link);
+
+          expect(standOf(body)[1]).to.deep.equal([
+            "confirmed",
+            false,
+            "dropped",
+          ]);
+        });
+      });
     });
   });
 });

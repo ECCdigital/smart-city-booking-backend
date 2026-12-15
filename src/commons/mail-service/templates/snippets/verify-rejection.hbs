@@ -1,8 +1,16 @@
+{{#if isAggregated}}
+<p>
+  Für die nachfolgenden Termine wurde eine gemeinsame Stornierung vorgemerkt.
+  Wenn Sie die Stornierung aller dieser Termine bestätigen möchten, klicken Sie
+  bitte auf den nachfolgenden Button.
+</p>
+{{else}}
 <p>
   Für die nachfolgende Buchung wurde eine Stornierung vorgemerkt. Wenn Sie diese
   Stornierung bestätigen möchten, klicken Sie bitte auf den nachfolgenden
   Button.
 </p>
+{{/if}}
 <p>
   Sollten Sie die Stornierung nicht veranlasst haben, können Sie diese Nachricht
   ignorieren.
@@ -17,6 +25,9 @@
 
 {{#if hasRefundPreview}}
   <p>
+    {{#if isAggregated}}
+    <strong>Voraussichtlich für alle Termine zusammen</strong>:
+    {{else}}
     <strong>Voraussichtliche Erstattungsstufe</strong>:
     {{#if alreadyPaid}}
       {{#if appliedTierLabel}}{{appliedTierLabel}} mit {{/if}}{{refundPercentage}}&nbsp;%
@@ -25,6 +36,7 @@
       {{#if appliedTierLabel}}{{appliedTierLabel}}, es{{else}}Es{{/if}}
       entfallen
       {{refundPercentage}}&nbsp;% des Betrags
+    {{/if}}
     {{/if}}
     <br />
     {{#if alreadyPaid}}

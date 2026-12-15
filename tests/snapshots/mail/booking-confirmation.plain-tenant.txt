@@ -101,7 +101,7 @@ Attachments: RE-1.pdf, Hausordnung.pdf, buchung-B-1.ics, qrcode.png
 
   <br /><br />
   <a
-    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-1"
+    href="https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-1&amp;token&#x3D;eyJ0Ijoic3RhZHRoYWxsZSIsImIiOiJCLTEifQ.6X0zmwigowizP3XzZu2aoCnZ7TNu7lw52U09yJSs00I"
     style="background-color: #e53935;
       color: #ffffff;
       padding: 12px 24px;

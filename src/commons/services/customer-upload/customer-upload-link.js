@@ -1,4 +1,4 @@
-const crypto = require("crypto");
+const { readToken, signToken } = require("../../utilities/signed-token");
 
 /**
  * The signed link of a guest: a
@@ -7,12 +7,10 @@ const crypto = require("crypto");
  * lets the guest hand in, replace and delete proofs until the booking
  * ends; after that the backend refuses it.
  *
- * The token names tenant and booking and is signed with HMAC-SHA256 under a
- * key derived from `CRYPTO_SECRET` for this purpose alone. It carries no
- * expiry of its own: the end is read off the booking each time, so a booking
- * moved later keeps its link valid as long as it lasts.
- *
- * A token is `base64url(JSON {t, b}) "." base64url(signature)`.
+ * The token names tenant and booking, `{t, b}`, and is signed for this
+ * purpose alone (`utilities/signed-token.js`). It carries no expiry of its
+ * own: the end is read off the booking each time, so a booking moved later
+ * keeps its link valid as long as it lasts.
  *
  * A series has a link of its own, `{t, g}` with the id of the group in
  * place of the booking: without a storefront the mails of a series lead to
@@ -21,19 +19,6 @@ const crypto = require("crypto");
  */
 
 const PURPOSE = "biletado:customer-upload-link:v1";
-
-function key() {
-  const secret = process.env.CRYPTO_SECRET;
-  if (!secret) {
-    throw new Error(
-      "CRYPTO_SECRET is not set; links for customer uploads cannot be signed",
-    );
-  }
-  return crypto.createHash("sha256").update(`${PURPOSE}:${secret}`).digest();
-}
-
-const signatureOf = (payload) =>
-  crypto.createHmac("sha256", key()).update(payload).digest();
 
 /**
  * @param {Object} booking
@@ -61,12 +46,7 @@ function linkHolds(booking, now = Date.now()) {
  * @returns {string}
  */
 function signCustomerUploadLink(booking) {
-  return sign({ t: booking.tenantId, b: booking.id });
-}
-
-function sign(content) {
-  const payload = Buffer.from(JSON.stringify(content)).toString("base64url");
-  return `${payload}.${signatureOf(payload).toString("base64url")}`;
+  return signToken(PURPOSE, { t: booking.tenantId, b: booking.id });
 }
 
 /**
@@ -77,7 +57,7 @@ function sign(content) {
  * @returns {string}
  */
 function signCustomerUploadGroupLink(tenantId, groupBookingId) {
-  return sign({ t: tenantId, g: groupBookingId });
+  return signToken(PURPOSE, { t: tenantId, g: groupBookingId });
 }
 
 /**
@@ -90,33 +70,15 @@ function signCustomerUploadGroupLink(tenantId, groupBookingId) {
  *   token signed here
  */
 function verifyCustomerUploadLink(token) {
-  if (typeof token !== "string") return null;
-  const [payload, signature, ...rest] = token.split(".");
-  if (!payload || !signature || rest.length > 0) return null;
-
-  const expected = signatureOf(payload);
-  const given = Buffer.from(signature, "base64url");
-  if (
-    given.length !== expected.length ||
-    !crypto.timingSafeEqual(given, expected)
-  ) {
-    return null;
+  const { t, b, g } = readToken(PURPOSE, token) ?? {};
+  if (typeof t !== "string") return null;
+  if (typeof b === "string" && g === undefined) {
+    return { tenantId: t, bookingId: b };
   }
-  try {
-    const { t, b, g } = JSON.parse(
-      Buffer.from(payload, "base64url").toString("utf8"),
-    );
-    if (typeof t !== "string") return null;
-    if (typeof b === "string" && g === undefined) {
-      return { tenantId: t, bookingId: b };
-    }
-    if (typeof g === "string" && b === undefined) {
-      return { tenantId: t, groupBookingId: g };
-    }
-    return null;
-  } catch {
-    return null;
+  if (typeof g === "string" && b === undefined) {
+    return { tenantId: t, groupBookingId: g };
   }
+  return null;
 }
 
 module.exports = {

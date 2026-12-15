@@ -115,7 +115,9 @@ router.post(
 );
 ```
 
-Declares that the handler checks a secret itself (hooks, webhooks). The marker decides nothing.
+Declares that the handler checks a secret itself (the signed token of a mail link, hooks, webhooks). The marker decides nothing.
+
+The token of the cancellation link names one booking and is also enough for the dates of its series (`scope: "series"`), never for another series: the handler reads the group off the booking the token names, nothing of the request names one.
 
 ### A second question: `also`
 

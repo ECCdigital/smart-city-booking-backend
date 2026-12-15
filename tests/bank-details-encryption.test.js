@@ -16,6 +16,11 @@ const {
   ADMIN,
   CUSTOMER,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
+const {
+  TRIGGER,
+  bookingLifecycle,
+} = require("../src/commons/services/booking-lifecycle");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const CancellationService = require("../src/commons/services/payment/cancellation-service");
 const { Booking } = require("../src/commons/entities/booking/booking");
@@ -33,6 +38,7 @@ describe("bank details of a cancellation request", function () {
   const secret = process.env.CRYPTO_SECRET;
 
   beforeEach(async function () {
+    setDate();
     h = await installHarness();
   });
 
@@ -60,7 +66,9 @@ describe("bank details of a cancellation request", function () {
   }
 
   const requestReject = (id, body) =>
-    api().post(`/api/${TENANT}/bookings/${id}/request-reject`).send(body);
+    api()
+      .post(`/api/${TENANT}/bookings/${id}/request-reject`)
+      .send({ token: h.cancellationToken(id), ...body });
   const releaseHook = (id, hookId) =>
     api()
       .get(`/api/${TENANT}/bookings/${id}/hooks/${hookId}/release`)
@@ -70,7 +78,7 @@ describe("bank details of a cancellation request", function () {
     const id = await confirmedBooking();
 
     const res = await requestReject(id, {
-      reason: "",
+      reason: "Krank",
       bankDetails: BANK_DETAILS,
     });
 
@@ -84,7 +92,7 @@ describe("bank details of a cancellation request", function () {
 
   it("hands the decrypted bank details to the cancellation document on release", async function () {
     const id = await confirmedBooking();
-    await requestReject(id, { reason: "", bankDetails: BANK_DETAILS });
+    await requestReject(id, { reason: "Krank", bankDetails: BANK_DETAILS });
     const [hook] = h.stored(id).hooks;
 
     const res = await releaseHook(id, hook.id);
@@ -96,7 +104,7 @@ describe("bank details of a cancellation request", function () {
 
   it("still reads bank details stored in plain text before the migration", async function () {
     const id = await confirmedBooking();
-    await requestReject(id, { reason: "" });
+    await requestReject(id, { reason: "Krank" });
     const [hook] = h.stored(id).hooks;
     hook.payload.bankDetails = { ...BANK_DETAILS };
 
@@ -119,7 +127,7 @@ describe("bank details of a cancellation request", function () {
 
     it("for one booking", async function () {
       const id = await confirmedBooking();
-      await requestReject(id, { reason: "", bankDetails: BANK_DETAILS });
+      await requestReject(id, { reason: "Krank", bankDetails: BANK_DETAILS });
 
       const res = await api()
         .get(`/api/${TENANT}/bookings/${id}`)
@@ -131,7 +139,7 @@ describe("bank details of a cancellation request", function () {
 
     it("for the list", async function () {
       const id = await confirmedBooking();
-      await requestReject(id, { reason: "", bankDetails: BANK_DETAILS });
+      await requestReject(id, { reason: "Krank", bankDetails: BANK_DETAILS });
 
       const res = await api().get(`/api/${TENANT}/bookings`).set(h.as(ADMIN));
 
@@ -142,7 +150,7 @@ describe("bank details of a cancellation request", function () {
 
     it("for the customer's own bookings", async function () {
       const id = await confirmedBooking();
-      await requestReject(id, { reason: "", bankDetails: BANK_DETAILS });
+      await requestReject(id, { reason: "Krank", bankDetails: BANK_DETAILS });
       sinon
         .stub(BookingManager, "getAssignedBookings")
         .callsFake(async () => [new Booking(h.stored(id))]);
@@ -157,7 +165,7 @@ describe("bank details of a cancellation request", function () {
 
     it("masks bank details stored in plain text as well", async function () {
       const id = await confirmedBooking();
-      await requestReject(id, { reason: "" });
+      await requestReject(id, { reason: "Krank" });
       h.stored(id).hooks[0].payload.bankDetails = { ...BANK_DETAILS };
 
       const res = await api()
@@ -168,17 +176,26 @@ describe("bank details of a cancellation request", function () {
     });
   });
 
-  it("writes nothing and answers an error when CRYPTO_SECRET is missing", async function () {
+  // Without the secret the route stops at the token of the link already, so
+  // the encryption is seen at the transition behind it.
+  it("writes nothing and fails when CRYPTO_SECRET is missing", async function () {
     const id = await confirmedBooking();
+    const request = (bankDetails) =>
+      bookingLifecycle.requestCancel(TENANT, id, {
+        trigger: TRIGGER.CUSTOMER,
+        reason: "Krank",
+        bankDetails,
+      });
     delete process.env.CRYPTO_SECRET;
 
-    const res = await requestReject(id, {
-      reason: "",
-      bankDetails: BANK_DETAILS,
-    });
+    const error = await request(BANK_DETAILS).then(
+      () => null,
+      (err) => err,
+    );
 
-    expect(res.status).to.equal(500);
+    expect(error?.message).to.contain("CRYPTO_SECRET is missing");
     expect(h.stored(id).hooks).to.deep.equal([]);
+    expect(h.takeEffects()).to.deep.equal([]);
   });
 
   it("writes nothing and answers an error when CRYPTO_SECRET has the wrong length", async function () {
@@ -186,7 +203,7 @@ describe("bank details of a cancellation request", function () {
     process.env.CRYPTO_SECRET = "too-short";
 
     const res = await requestReject(id, {
-      reason: "",
+      reason: "Krank",
       bankDetails: BANK_DETAILS,
     });
 

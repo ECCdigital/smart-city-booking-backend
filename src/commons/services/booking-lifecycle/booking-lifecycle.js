@@ -64,6 +64,10 @@ const {
   withdrawalMessageOf,
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
+const {
+  confirmedCancellationRequestCondition,
+  withoutCancellationRequest,
+} = require("../booking/cancellation-request");
 const { withdrawalOffered } = require("../booking/booking-withdrawal");
 const {
   TRANSITION_RESULT,
@@ -101,6 +105,18 @@ function assertLive(booking, transition) {
  */
 function isPaidBooking(booking) {
   return booking.status === STATUS.CONFIRMED && isPriced(booking);
+}
+
+/**
+ * What the hook of a cancellation request keeps: the reason and, of a paid
+ * booking (`refundBankDetails`), the bank details encrypted.
+ */
+function cancellationRequestPayloadOf({ reason, bankDetails }, status) {
+  const sanitized = refundBankDetails(bankDetails, status);
+  return {
+    reason,
+    ...(sanitized && { bankDetails: encryptBankDetails(sanitized) }),
+  };
 }
 
 /**
@@ -178,7 +194,8 @@ function requestBankDetailsOf(bookings) {
 /**
  * A booking withdrawn (glossary "Widerruf"), already in the state the
  * transition leads to from `from` (`guardedNextState`): the full refund
- * calculated and kept as its audit. Answers the refund calculation.
+ * calculated and kept as its audit, an open cancellation request dropped
+ * with its bank details. Answers the refund calculation.
  *
  * The withdrawal request stays at the booking as its history: a booking no
  * longer live has no open request (`openWithdrawalRequestOf`), and the
@@ -189,6 +206,7 @@ function withdrawnRefundOf(
   booking,
   { tenant, from, cancelledAt, trigger, cancelledByUserId },
 ) {
+  booking.hooks = withoutCancellationRequest(booking.hooks);
   const refund = CancellationRefundService.calculate({
     tenant,
     booking,
@@ -836,7 +854,9 @@ function createBookingLifecycle(adapters) {
    * carries the reason, the refund audit with the state cancelled from
    * (glossary "Wiederherstellung" returns to it) and, where a refund is
    * due, the open refund state (glossary "Erstattungsstand"), and drops the
-   * hook of a cancellation request; then the access is revoked, the cancellation
+   * hooks of the open requests - the confirmation of a cancellation request
+   * (`hookId`) writes only while the booking carries that very one
+   * (`ConflictError cancellation_request_changed`); then the access is revoked, the cancellation
    * document issued for a priced booking unless the caller leaves it out or
    * it is a rejection (a rejected request costs nothing, so has no document),
    * with the bank details of a paid one (`refundBankDetails`), the workflow
@@ -877,11 +897,10 @@ function createBookingLifecycle(adapters) {
     const from = booking.status;
     booking.status = guardedNextState(run, booking, from);
     booking.rejectionReason = reason;
-    if (hookId) {
-      booking.removeHook(hookId);
-    }
-    // A cancellation ends an open withdrawal request, its bank details too.
-    booking.hooks = withoutWithdrawalRequest(booking.hooks);
+    // A cancellation ends every open request, its bank details too.
+    booking.hooks = withoutCancellationRequest(
+      withoutWithdrawalRequest(booking.hooks),
+    );
 
     const rejection =
       booking.status === STATUS.REJECTED &&
@@ -911,7 +930,14 @@ function createBookingLifecycle(adapters) {
     const ctx = { ...run, bookingId, booking, store, stateFrom: from };
     return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
-        store.save(booking, { expectStatus: from, transition }),
+        store.save(booking, {
+          expectStatus: from,
+          transition,
+          writeHooks: true,
+          ...(hookId && {
+            expectHook: confirmedCancellationRequestCondition(hookId),
+          }),
+        }),
       ),
       step(PHASE.PROVISION, "access", "revoke", () =>
         access.revoke(tenantId, bookingId),
@@ -961,7 +987,8 @@ function createBookingLifecycle(adapters) {
   /**
    * The cancellation request: the state stays, a hook `REJECT` with the
    * reason and the bank details of a paid booking (`refundBankDetails`)
-   * is written, and the customer is asked to
+   * is written in place of every older one - at most one request is open -,
+   * and the customer is asked to
    * verify, with the refund the customer's cancellation would bring. Only
    * where the booking's cancellation policy allows it: otherwise
    * `ForbiddenError booking_user_cancellation_disabled`, the answer of
@@ -990,12 +1017,11 @@ function createBookingLifecycle(adapters) {
     const status = booking.status;
     guardedNextState(run, booking, status);
 
-    const payload = { reason };
-    const sanitizedBankDetails = refundBankDetails(bankDetails, status);
-    if (sanitizedBankDetails) {
-      payload.bankDetails = encryptBankDetails(sanitizedBankDetails);
-    }
-    const hook = booking.addHook(BOOKING_HOOK_TYPES.REJECT, payload);
+    booking.hooks = withoutCancellationRequest(booking.hooks);
+    const hook = booking.addHook(
+      BOOKING_HOOK_TYPES.REJECT,
+      cancellationRequestPayloadOf({ reason, bankDetails }, status),
+    );
 
     // The preview shows what the customer's cancellation would refund:
     // releasing the hook cancels as the customer, whoever asked.
@@ -1012,15 +1038,22 @@ function createBookingLifecycle(adapters) {
 
     const notice = noticeOf(tenantId, bookingId);
 
+    // The hook alone is written, in place of every older request: a change
+    // of the booking meanwhile stays, and of two requests racing one is left.
     const ctx = { ...run, bookingId, booking, store, stateFrom: status };
     return runPipeline(ctx, [
       step(PHASE.PERSIST, "store", "save", () =>
-        store.save(booking, { expectStatus: status, transition }),
+        store.save(booking, {
+          expectStatus: status,
+          transition,
+          hook: { replace: hook },
+        }),
       ),
       notice("VERIFY_BOOKING_REJECTION", {
         hookId: hook.id,
         reason,
         refundPreview,
+        alreadyPaid: status === STATUS.CONFIRMED,
       }),
     ]);
   }
@@ -1056,9 +1089,7 @@ function createBookingLifecycle(adapters) {
     delete booking.cancellationRefund;
     // An open cancellation request from before the cancellation goes: its
     // old link must not cancel the reinstated booking again.
-    booking.hooks = booking.hooks.filter(
-      (hook) => hook.type !== BOOKING_HOOK_TYPES.REJECT,
-    );
+    booking.hooks = withoutCancellationRequest(booking.hooks);
     const confirmed = inState(booking, STATUS.CONFIRMED);
     const unpaid = inState(booking, STATUS.REQUESTED, STATUS.PAYMENT_DUE);
 
@@ -1073,6 +1104,7 @@ function createBookingLifecycle(adapters) {
           expectStatus: from,
           transition,
           unset: ["cancellationRefund"],
+          writeHooks: true,
         }),
       ),
       step(
@@ -1278,6 +1310,7 @@ function createBookingLifecycle(adapters) {
         store.save(booking, {
           expectStatus: from,
           transition,
+          writeHooks: true,
           expectHook: seenWithdrawalRequestCondition(seen),
         }),
       ),
@@ -1480,4 +1513,5 @@ module.exports = {
   requestBankDetailsOf,
   withdrawnRefundOf,
   withdrawalRequestPayloadOf,
+  cancellationRequestPayloadOf,
 };
