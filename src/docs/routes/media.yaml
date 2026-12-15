@@ -179,8 +179,10 @@
       to a booking document follows the booking alone.
 
       `visibility: "intern"` is refused while the medium is shown to anonymous
-      visitors — the instance branding, an image Block of the Hero Layout or
-      the Hero Background.
+      visitors — a bookable or an event to be listed on websites or in the
+      catalog (`isPublic` or `isListedInCatalog`), a legal document of the
+      tenant, the instance branding, an image Block of the Hero Layout or the
+      Hero Background.
     security:
       - bearerAuth: []
     parameters:
@@ -214,8 +216,9 @@
       "409":
         description: |
           `visibility: "intern"` on a medium anonymous visitors are shown. The
-          body is the usage proof of those sites alone — branding and `hero` —
-          in the shape of `GET /media/{id}/usage`.
+          body is the usage proof of those sites alone — published `bookable`
+          and `event`, `tenant`, branding and `hero` — in the shape of
+          `GET /media/{id}/usage`.
         content:
           application/json:
             schema:

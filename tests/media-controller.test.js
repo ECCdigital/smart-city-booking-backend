@@ -799,11 +799,38 @@ describe("MediaControllerV2", function () {
       assert.strictEqual(MediaManager.storeMedia.called, false);
       assert.deepStrictEqual(
         MediaUsageService.findPublicUsage.firstCall.args[0],
-        { mediaId: "media-1" },
+        { tenantId: TENANT, mediaId: "media-1" },
       );
     });
 
-    it("lets a medium only a legal document holds go internal", async function () {
+    it("refuses to turn a medium of published offers and tenant documents internal", async function () {
+      grant({ manageMedia: { updateAny: true } });
+      publicUsage = [
+        { type: "bookable", id: "bookable-1", title: "Meeting room 1" },
+        { type: "event", id: "event-1", title: "Summer party" },
+        { type: "tenant", id: TENANT, title: "Stadt" },
+      ];
+
+      await assert.rejects(
+        () =>
+          MediaControllerV2.updateMedia(
+            createRequest({
+              user: OWNER,
+              params: { id: "media-1" },
+              body: { visibility: "intern" },
+            }),
+            createResponse(),
+          ),
+        (error) => {
+          assert.strictEqual(error.statusCode, 409);
+          assert.deepStrictEqual(error.toJSON(), publicUsage);
+          return true;
+        },
+      );
+      assert.strictEqual(MediaManager.storeMedia.called, false);
+    });
+
+    it("lets a medium only a legal document of the instance holds go internal", async function () {
       grant({ manageMedia: { updateAny: true } });
       // The full proof names the instance; the public half does not, because a
       // legal document may hold an internal medium.

@@ -11,6 +11,7 @@ const EventManager = require("../src/commons/data-managers/event-manager");
 const EventModel = require("../src/commons/data-managers/models/eventModel");
 const InstanceManager = require("../src/commons/data-managers/instance-manager");
 const InstanceModel = require("../src/commons/data-managers/models/instanceModel");
+const TenantModel = require("../src/commons/data-managers/models/tenantModel");
 const MediaManager = require("../src/commons/data-managers/media-manager");
 const MediaModel = require("../src/commons/data-managers/models/mediaModel");
 const MediaService = require("../src/commons/services/media/media-service");
@@ -40,6 +41,25 @@ const CATALOG = "catalog-1";
  */
 function leanFind(sandbox, Model, docs) {
   return sandbox.stub(Model, "find").returns({ lean: async () => docs });
+}
+
+/** Every value a dotted path reaches in a record, through arrays as MongoDB does. */
+function valuesAt(value, [key, ...rest]) {
+  if (Array.isArray(value)) {
+    return value.flatMap((entry) => valuesAt(entry, [key, ...rest]));
+  }
+  if (key === undefined) return [value];
+  if (value === null || typeof value !== "object") return [];
+  return valuesAt(value[key], rest);
+}
+
+/** Whether a stored record meets a filter of equalities, `$and` and `$or`. */
+function matches(record, filter) {
+  return Object.entries(filter).every(([key, wanted]) => {
+    if (key === "$and") return wanted.every((part) => matches(record, part));
+    if (key === "$or") return wanted.some((part) => matches(record, part));
+    return valuesAt(record, key.split(".")).includes(wanted);
+  });
 }
 
 function documentFixture(overrides = {}) {
@@ -379,7 +399,7 @@ describe("media usage proof", function () {
     });
 
     describe("the sites an anonymous visitor sees", function () {
-      it("are the branding and the Hero, not the legal documents", async function () {
+      it("are the branding and the Hero, not the legal documents of the instance", async function () {
         stubUnused();
         InstanceManager.getBrandingMediaUsage.resolves([
           { id: null, title: "instance" },
@@ -408,6 +428,165 @@ describe("media usage proof", function () {
         });
 
         assert.deepStrictEqual(usage, []);
+      });
+
+      describe("at the tenant", function () {
+        const reference = { source: "media", mediaId: MEDIA };
+        let bookables;
+        let events;
+        let tenants;
+
+        // Stored records behind the real managers: what counts is which of
+        // them the search finds, not how it asks.
+        beforeEach(function () {
+          bookables = [];
+          events = [];
+          tenants = [];
+          sandbox
+            .stub(InstanceModel, "findOne")
+            .returns({ lean: async () => null });
+          sandbox
+            .stub(CatalogModel, "findOne")
+            .returns({ lean: async () => null });
+          sandbox.stub(BookableModel, "find").callsFake((filter) => ({
+            lean: async () =>
+              bookables.filter((record) => matches(record, filter)),
+          }));
+          sandbox.stub(EventModel, "find").callsFake((filter) => ({
+            lean: async () =>
+              events.filter((record) => matches(record, filter)),
+          }));
+          sandbox.stub(TenantModel, "findOne").callsFake((filter) => ({
+            lean: async () =>
+              tenants.find((record) => matches(record, filter)) ?? null,
+          }));
+        });
+
+        function findPublicUsage(tenantId = TENANT) {
+          return MediaUsageService.findPublicUsage({
+            tenantId,
+            mediaId: MEDIA,
+          });
+        }
+
+        function bookable(overrides = {}) {
+          return {
+            id: "bookable-1",
+            tenantId: TENANT,
+            title: "Meeting room 1",
+            images: [reference],
+            isPublic: false,
+            isListedInCatalog: false,
+            ...overrides,
+          };
+        }
+
+        function event(overrides = {}) {
+          return {
+            id: "event-1",
+            tenantId: TENANT,
+            information: { name: "Summer party" },
+            isPublic: false,
+            isListedInCatalog: false,
+            ...overrides,
+          };
+        }
+
+        for (const [name, wish] of [
+          ["on websites alone", { isPublic: true }],
+          ["in the catalog alone", { isListedInCatalog: true }],
+        ]) {
+          it(`include a bookable to be listed ${name}`, async function () {
+            bookables = [bookable(wish)];
+
+            assert.deepStrictEqual(await findPublicUsage(), [
+              { type: "bookable", id: "bookable-1", title: "Meeting room 1" },
+            ]);
+          });
+
+          it(`include an event to be listed ${name}`, async function () {
+            events = [event({ ...wish, images: [reference] })];
+
+            assert.deepStrictEqual(await findPublicUsage(), [
+              { type: "event", id: "event-1", title: "Summer party" },
+            ]);
+          });
+        }
+
+        it("include a bookable by its attachments", async function () {
+          bookables = [
+            bookable({
+              isPublic: true,
+              images: [],
+              attachments: [{ reference }],
+            }),
+          ];
+
+          assert.deepStrictEqual(await findPublicUsage(), [
+            { type: "bookable", id: "bookable-1", title: "Meeting room 1" },
+          ]);
+        });
+
+        for (const [site, holder] of [
+          [
+            "teaser image",
+            { information: { name: "Summer party", teaserImage: reference } },
+          ],
+          [
+            "contact person image",
+            { eventOrganizer: { contactPersonImage: reference } },
+          ],
+          [
+            "photo of a speaker",
+            { eventOrganizer: { speakers: [{ image: reference }] } },
+          ],
+          ["attachments", { attachments: [{ reference }] }],
+        ]) {
+          it(`include an event by its ${site}`, async function () {
+            events = [event({ isPublic: true, ...holder })];
+
+            assert.deepStrictEqual(await findPublicUsage(), [
+              { type: "event", id: "event-1", title: "Summer party" },
+            ]);
+          });
+        }
+
+        it("leave out offers nobody wants published", async function () {
+          bookables = [bookable()];
+          events = [event({ images: [reference] })];
+
+          assert.deepStrictEqual(await findPublicUsage(), []);
+        });
+
+        it("leave out a published offer that holds another medium", async function () {
+          bookables = [
+            bookable({
+              isPublic: true,
+              images: [{ source: "media", mediaId: "media-2" }],
+            }),
+          ];
+
+          assert.deepStrictEqual(await findPublicUsage(), []);
+        });
+
+        it("include the legal documents of the tenant", async function () {
+          tenants = [
+            { id: TENANT, name: "Stadt", legalDocuments: [{ reference }] },
+          ];
+
+          assert.deepStrictEqual(await findPublicUsage(), [
+            { type: "tenant", id: TENANT, title: "Stadt" },
+          ]);
+        });
+
+        it("stay within the tenant of the medium", async function () {
+          bookables = [bookable({ isPublic: true })];
+          tenants = [
+            { id: TENANT, name: "Stadt", legalDocuments: [{ reference }] },
+          ];
+
+          assert.deepStrictEqual(await findPublicUsage("tenant2"), []);
+        });
       });
     });
   });

@@ -645,9 +645,16 @@ class BookableManager {
    *
    * @param {string} tenantId Tenant ID
    * @param {string} mediaId ID of the medium
+   * @param {Object} [options]
+   * @param {boolean} [options.wantingPublication] Only bookables with a
+   *   publication wish (`wantsPublicationQuery`)
    * @returns {Promise<Array<{id: string, title: string}>>} Usage sites
    */
-  static async getMediaUsage(tenantId, mediaId) {
+  static async getMediaUsage(
+    tenantId,
+    mediaId,
+    { wantingPublication = false } = {},
+  ) {
     if (!mediaId) {
       return [];
     }
@@ -659,6 +666,8 @@ class BookableManager {
           { "images.mediaId": mediaId },
           { "attachments.reference.mediaId": mediaId },
         ],
+        // Under `$and`: the wish is an `$or` of its own.
+        ...(wantingPublication && { $and: [wantsPublicationQuery()] }),
       },
       { id: 1, title: 1 },
     ).lean();

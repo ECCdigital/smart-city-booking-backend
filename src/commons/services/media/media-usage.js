@@ -110,32 +110,42 @@ class MediaUsageService {
   }
 
   /**
-   * The usage sites of a medium that anonymous visitors see: the branding and
-   * the Hero. They are what keeps a medium from turning internal — the pages
-   * they paint are served to whoever asks, so an internal medium behind one
-   * would simply stop loading.
+   * The usage sites of a medium that take public media only: the bookables and
+   * events with a publication wish, the legal documents of the tenant, the
+   * branding and the Hero. They are what keeps a medium from turning internal —
+   * anonymous visitors are shown them, so an internal medium behind one would
+   * simply stop loading. The same rule `MediaReferenceGuard` holds when one of
+   * them is saved.
    *
-   * Everything else is left out on purpose. The legal documents of the
-   * instance may hold an internal medium, and the public entities of a tenant
-   * are guarded at their own save, where the entity's visibility is known.
+   * Everything else is left out on purpose: an offer nobody wants published, a
+   * booking and the legal documents of the instance may hold an internal
+   * medium.
    *
    * @param {Object} params
+   * @param {string|null} params.tenantId - Tenant of the medium.
    * @param {string} params.mediaId - Id of the medium.
    * @returns {Promise<Array<{type: string, id: string|null, title: string}>>}
    *   One entry per usage site, empty when nothing public holds the medium.
    */
-  static async findPublicUsage({ mediaId }) {
+  static async findPublicUsage({ tenantId, mediaId }) {
     if (!mediaId) {
       return [];
     }
 
-    const [branding, hero] = await Promise.all([
+    const wanted = { wantingPublication: true };
+    const [bookables, events, branding, tenant, hero] = await Promise.all([
+      BookableManager.getMediaUsage(tenantId, mediaId, wanted),
+      EventManager.getMediaUsage(tenantId, mediaId, wanted),
       InstanceManager.getBrandingMediaUsage(mediaId),
+      TenantManager.getMediaUsage(tenantId, mediaId),
       heroSites(mediaId),
     ]);
 
     return [
+      ...labelled(USAGE_TYPE.BOOKABLE, bookables),
+      ...labelled(USAGE_TYPE.EVENT, events),
       ...labelled(USAGE_TYPE.INSTANCE, branding),
+      ...labelled(USAGE_TYPE.TENANT, tenant),
       ...labelled(USAGE_TYPE.HERO, hero),
     ];
   }

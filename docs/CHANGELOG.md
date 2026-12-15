@@ -7,6 +7,10 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+### Changed
+
+- A medium in public use stays public ([ECCdigital/tickets#181](https://github.com/ECCdigital/tickets/issues/181)): `PATCH /api/v2/:tenant/media/:id` with `visibility: "intern"` answers `409 media_in_use` with the usage proof also while a bookable or an event with a publication wish (`isPublic` or `isListedInCatalog`) or a legal document of the tenant holds the medium, as before for the branding and the Hero. Before, the image or document vanished from the storefront and the mails without a warning. An offer without the wish, a booking and the legal documents of the instance do not block
+
 ### Security
 
 - The sign-in is rate-limited ([ECCdigital/tickets#1510](https://github.com/ECCdigital/tickets/issues/1510)): `POST /auth/signin` and `POST /auth/card/signin` answer `429 too_many_requests` with `Retry-After` after 10 wrong attempts in 15 minutes or 50 in 24 hours per address entered (`RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT`, `_LONG`) or card (`RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT`, `_LONG`), and after 100 in 15 minutes per client IP (`RATE_LIMIT_SIGNIN_PER_IP`, `RATE_LIMIT_CARD_SIGNIN_PER_IP`), each with `_WINDOW_SECONDS`; defaults in `.env-example`. Only wrong credentials count, also for an address without an account; past a limit neither the password nor the card is checked. A hit writes `auth.signin` with `reason: rate_limited` and `limit` (`account` or `ip`). The card sign-in refuses an `appId` or `publicId` that is no string with `400`. Before, passwords and card secrets could be guessed without limit
