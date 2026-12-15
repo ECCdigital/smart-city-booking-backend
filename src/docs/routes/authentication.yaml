@@ -114,6 +114,80 @@
       "503":
         description: The card app could not be reached
 
+/auth/card/signup:
+  post:
+    tags:
+      - Authentication
+    summary: Register with a card
+    description: |
+      The card app checks the card as at `POST /auth/card/signin`, and wrong
+      credentials count against the same limits.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [appId, publicId, secret, email]
+            properties:
+              appId:
+                type: string
+                description: The id of the card app (`GET /auth/card-methods`)
+              publicId:
+                type: string
+                description: The number of the card
+              secret:
+                type: string
+              email:
+                type: string
+              firstName:
+                type: string
+              lastName:
+                type: string
+              company:
+                type: string
+              vatId:
+                type: string
+              nextUrl:
+                type: string
+              verifyUrl:
+                type: string
+              linkUrl:
+                type: string
+              legalAcceptance:
+                type: object
+    responses:
+      "201":
+        description: The account is created and waits for its verification
+      "202":
+        description: |
+          The address has an account: a mail asks it to confirm the link with
+          the card.
+      "400":
+        description: A field is missing, or `appId` or `publicId` is no string
+      "401":
+        description: |
+          The card app refuses the card: `reason` is `not_found`,
+          `secret_mismatch` or `expired`.
+      "403":
+        description: |
+          The account is suspended, the address is on the blacklist, or the
+          card app is switched off
+      "404":
+        description: No card app with this `appId`
+      "409":
+        description: |
+          The card (`card_already_linked`) or the account
+          (`account_already_has_card`) is linked already
+      "429":
+        description: |
+          `too_many_requests`, with the limits and the answer of
+          `POST /auth/card/signin`.
+      "502":
+        description: The card app answered with an error
+      "503":
+        description: The card app could not be reached
+
 /auth/sso/signin:
   post:
     tags:

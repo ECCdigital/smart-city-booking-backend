@@ -60,14 +60,15 @@ function refuseSignin(reason, user, id) {
  *
  * @param {string} id The address entered
  * @param {string} password
- * @param {() => void} countIt Counts the attempt (`countSigninAttempt`)
+ * @param {() => void} keepCounted Keeps the attempt counted
+ *   (`countSigninAttempt`)
  * @returns {Promise<{ user?: Object, refusal?: { message: string, status: number } }>}
  *   The account signed in, or the answer that refuses it
  */
-async function checkPassword(id, password, countIt) {
+async function checkPassword(id, password, keepCounted) {
   const user = await UserManager.getUser(id, true);
   if (!passwordMatches(user, password)) {
-    countIt();
+    keepCounted();
     refuseSignin(credentialsRefusal(user), user, id);
     return { refusal: INVALID_CREDENTIALS };
   }
@@ -106,7 +107,7 @@ passport.use(
             perAccount: limits.signinPerAccount(id),
             perIp: limits.signinPerIp(request.ip),
           },
-          (countIt) => checkPassword(id, password, countIt),
+          (keepCounted) => checkPassword(id, password, keepCounted),
         );
         if (refusal) return done(refusal, false);
 

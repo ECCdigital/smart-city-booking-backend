@@ -1,6 +1,6 @@
 /**
  * The rate limits of the sign-in with a password and with a card
- * (ECCdigital/tickets#1510): only wrong credentials count, per account (or
+ * (ECCdigital/tickets#1510), and of the registration with a card: only wrong credentials count, per account (or
  * card) and per IP; past a limit the answer is 429 with `Retry-After` and
  * the credentials are not checked, right ones neither.
  *
@@ -26,6 +26,8 @@ const InstanceManager = require("../src/commons/data-managers/instance-manager")
 const RateLimitEventManager = require("../src/commons/data-managers/rate-limit-event-manager");
 const UserManager = require("../src/commons/data-managers/user-manager");
 const JwtHelper = require("../src/commons/utilities/jwt-helper");
+const BlacklistService = require("../src/commons/services/blacklist/blacklist-service");
+const UserService = require("../src/commons/services/user-service");
 const { User } = require("../src/commons/entities/user/user");
 const { captureLogLines } = require("./helpers/log-lines");
 const {
@@ -290,6 +292,19 @@ describe("sign-in: rate limits (ECCdigital/tickets#1510)", function () {
       for (const res of answers) {
         assert.ok([401, 429].includes(res.status), `status ${res.status}`);
       }
+    });
+
+    it("names the wait of the long window once both are spent", async function () {
+      for (let i = 0; i < 5; i++) {
+        if (i > 0) clock.tick(15 * MINUTE);
+        await fail(10);
+      }
+
+      const res = await signin(OWNER, PASSWORD);
+
+      assertTooManyRequests(res);
+      // The oldest failure is an hour old and leaves after 24.
+      assert.strictEqual(Number(res.headers["retry-after"]), 23 * 60 * 60);
     });
 
     it("frees the account after the wait it names", async function () {
@@ -584,6 +599,93 @@ describe("sign-in: rate limits (ECCdigital/tickets#1510)", function () {
         .set("X-Forwarded-For", IP_A)
         .send({ id: OWNER, password: PASSWORD });
       assert.strictEqual(password.status, 200);
+    });
+
+    // The registration checks the same secret (ECCdigital/tickets#1705).
+    describe("POST /auth/card/signup", function () {
+      const signup = (secret, ip = IP_A, body = {}) =>
+        request(app)
+          .post("/auth/card/signup")
+          .set("X-Forwarded-For", ip)
+          .send({
+            appId: "city-card",
+            publicId: CARD,
+            secret,
+            email: "neu@example.test",
+            ...body,
+          });
+
+      async function failSignup(count) {
+        for (let i = 0; i < count; i++) {
+          const res = await signup(WRONG);
+          assert.strictEqual(res.status, 401, `failure ${i + 1} of ${count}`);
+          assert.strictEqual(res.body.reason, "secret_mismatch");
+        }
+      }
+
+      beforeEach(function () {
+        cardUser = null;
+        sinon.stub(UserService, "singUpUser").resolves();
+        sinon.stub(BlacklistService, "assertMayRegister").resolves();
+      });
+
+      it("answers 429 after 10 wrong secrets and does not call the card app", async function () {
+        await failSignup(10);
+        cardApp.resetHistory();
+
+        const res = await signup(SECRET);
+
+        assertTooManyRequests(res);
+        assert.strictEqual(cardApp.callCount, 0);
+      });
+
+      it("shares the limit of the card with the sign-in", async function () {
+        await fail(5);
+        await failSignup(5);
+
+        assertTooManyRequests(await signup(SECRET));
+        assertTooManyRequests(await cardSignin(SECRET));
+      });
+
+      it("shares the limit of the IP with the sign-in", async function () {
+        process.env.RATE_LIMIT_CARD_SIGNIN_PER_IP = "2";
+        await fail(1, "card-2");
+        await failSignup(1);
+
+        assertTooManyRequests(await signup(SECRET));
+        assert.strictEqual((await signup(SECRET, IP_B)).status, 201);
+      });
+
+      it("does not count a registration, a card linked already or an error of the card app", async function () {
+        await failSignup(9);
+
+        assert.strictEqual((await signup(SECRET)).status, 201);
+        cardUser = { id: CARD_HOLDER };
+        assert.strictEqual((await signup(SECRET)).status, 409);
+        cardApp
+          .onCall(cardApp.callCount)
+          .rejects(
+            Object.assign(new Error("500"), { response: { status: 500 } }),
+          );
+        assert.strictEqual((await signup(SECRET)).status, 502);
+
+        await failSignup(1);
+        assertTooManyRequests(await signup(SECRET));
+      });
+
+      it("writes no auth.signin: it is no sign-in", async function () {
+        await failSignup(10);
+        assertTooManyRequests(await signup(SECRET));
+
+        assert.deepStrictEqual(signinLines(), []);
+      });
+
+      it("refuses a card number that is no text, before the card app", async function () {
+        const res = await signup(WRONG, IP_A, { publicId: [CARD] });
+
+        assert.strictEqual(res.status, 400);
+        assert.strictEqual(cardApp.callCount, 0);
+      });
     });
   });
 });

@@ -156,11 +156,11 @@ describe("rate-limit limits", function () {
     ].map(({ name, limit, windowMs }) => [name, limit, windowMs]);
 
   const SIGNIN_DEFAULTS = [
-    ["signin_per_account_short", 10, 900_000],
     ["signin_per_account_long", 50, 86_400_000],
+    ["signin_per_account_short", 10, 900_000],
     ["signin_per_ip", 100, 900_000],
-    ["card_signin_per_card_short", 10, 900_000],
     ["card_signin_per_card_long", 50, 86_400_000],
+    ["card_signin_per_card_short", 10, 900_000],
     ["card_signin_per_ip", 100, 900_000],
   ];
 
@@ -204,7 +204,7 @@ describe("rate-limit limits", function () {
   });
 
   it("takes the spellings of one address or card number as one", function () {
-    const keyOf = ([short]) => short.key;
+    const keyOf = ([first]) => first.key;
     assert.strictEqual(
       keyOf(limits.signinPerAccount(" Max@Example.TEST ")),
       keyOf(limits.signinPerAccount("max@example.test")),

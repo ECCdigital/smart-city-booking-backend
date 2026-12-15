@@ -7,7 +7,10 @@ const {
 } = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 const { logTokenRefusal } = require("../../../middleware/auth-middleware");
-const { countSigninAttempt } = require("../signin-attempt");
+const {
+  countCredentialsAttempt,
+  countSigninAttempt,
+} = require("../signin-attempt");
 const { SIGNIN_RESULT, logSignin } = require("../signin-log");
 const limits = require("../../../commons/services/rate-limit/limits");
 const SsoService = require("../../../commons/services/sso/sso-service");
@@ -136,9 +139,38 @@ function ssoRefusal(error) {
 
 /**
  * The reasons of the card app that say the credentials are wrong: only these
- * count against the limits of the sign-in with a card.
+ * count against the limits of a card.
  */
 const WRONG_CARD_CREDENTIALS = ["not_found", "secret_mismatch"];
+
+/**
+ * The limits of a card, shared by its sign-in and its registration: both
+ * check the same secret (ECCdigital/tickets#1705).
+ */
+function cardLimits(request) {
+  const { appId, publicId } = request.body;
+  return {
+    perAccount: limits.cardSigninPerCard(appId, publicId),
+    perIp: limits.cardSigninPerIp(request.ip),
+  };
+}
+
+/** Wraps the call that checks a card: wrong credentials stay counted. */
+function checkCard(check) {
+  return async (keepCounted) => {
+    try {
+      return await check();
+    } catch (error) {
+      if (WRONG_CARD_CREDENTIALS.includes(error.reason)) keepCounted();
+      throw error;
+    }
+  };
+}
+
+/** Both name the card in its limit, so both have one spelling only. */
+function namesCardAsText({ appId, publicId }) {
+  return typeof appId === "string" && typeof publicId === "string";
+}
 
 /** Why a card did not sign in, for the log. */
 function cardRefusal(error) {
@@ -731,31 +763,17 @@ class AuthenticationController {
           message: "appId, publicId, and secret are required",
         });
       }
-      // Both name the card in its limit, so both have one spelling only.
-      if (typeof appId !== "string" || typeof publicId !== "string") {
+      if (!namesCardAsText(request.body)) {
         return response.status(400).json({
           message: "appId and publicId must be strings",
         });
       }
 
       const result = await countSigninAttempt(
-        {
-          method: "card",
-          perAccount: limits.cardSigninPerCard(appId, publicId),
-          perIp: limits.cardSigninPerIp(request.ip),
-        },
-        async (countIt) => {
-          try {
-            return await CardAuthService.verifyCardAndResolveUser(
-              appId,
-              publicId,
-              secret,
-            );
-          } catch (error) {
-            if (WRONG_CARD_CREDENTIALS.includes(error.reason)) countIt();
-            throw error;
-          }
-        },
+        { method: "card", ...cardLimits(request) },
+        checkCard(() =>
+          CardAuthService.verifyCardAndResolveUser(appId, publicId, secret),
+        ),
       );
 
       if (result.status === "registration_required") {
@@ -799,6 +817,10 @@ class AuthenticationController {
     }
   }
 
+  /**
+   * Registration with a card. Wrong credentials count against the limits of
+   * the sign-in with a card, past one it answers 429 as that does.
+   */
   static async cardSignup(request, response) {
     try {
       const {
@@ -821,21 +843,31 @@ class AuthenticationController {
           message: "appId, publicId, secret, and email are required",
         });
       }
+      if (!namesCardAsText(request.body)) {
+        return response.status(400).json({
+          message: "appId and publicId must be strings",
+        });
+      }
 
-      const result = await CardAuthService.registerWithCard({
-        appId,
-        publicId,
-        secret,
-        email,
-        firstName,
-        lastName,
-        company,
-        vatId,
-        nextUrl,
-        verifyUrl,
-        linkUrl,
-        legalAcceptance,
-      });
+      const result = await countCredentialsAttempt(
+        cardLimits(request),
+        checkCard(() =>
+          CardAuthService.registerWithCard({
+            appId,
+            publicId,
+            secret,
+            email,
+            firstName,
+            lastName,
+            company,
+            vatId,
+            nextUrl,
+            verifyUrl,
+            linkUrl,
+            legalAcceptance,
+          }),
+        ),
+      );
 
       if (result.status === "link_requested") {
         return response.status(202).json({
@@ -853,6 +885,9 @@ class AuthenticationController {
           "Account created. Please verify your email to complete signup.",
       });
     } catch (error) {
+      if (error instanceof TooManyRequestsError) {
+        return ApiResponse.fail(response, error);
+      }
       if (answeredAddressBlacklisted(response, error)) return;
       failRequestWith(response, error);
       response.status(error.status || 500).json({

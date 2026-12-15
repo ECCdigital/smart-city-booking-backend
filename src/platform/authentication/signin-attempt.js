@@ -18,39 +18,31 @@ async function giveBack(attempt) {
 }
 
 /**
- * Runs `check`, the check of the credentials of one sign-in, as one attempt
- * against the limits. The attempt is counted before the check, so parallel
- * guesses cannot pass a limit; past one, `check` does not run at all
- * (ECCdigital/tickets#1510).
+ * Runs `check`, a check of credentials, as one attempt against the limits.
+ * The attempt is counted before the check, so parallel guesses cannot pass a
+ * limit; past one, `check` does not run at all (ECCdigital/tickets#1510).
  *
- * Only wrong credentials count: `check` says so by calling the `countIt` it
- * gets. However it ends otherwise, also with an error, the attempt is given
- * back once, before the answer.
+ * Only wrong credentials stay counted: `check` says so by calling the
+ * `keepCounted` it gets. However it ends otherwise, also with an error, the
+ * attempt is given back once, before the answer.
  *
  * @template T
  * @param {Object} attempt
- * @param {"password"|"card"} attempt.method For the line `auth.signin` of a
- *   refused attempt
- * @param {string} [attempt.address] The address entered, for the same line
  * @param {Object[]} attempt.perAccount The limits of the account or the card
  * @param {Object} attempt.perIp The limit of the client IP
- * @param {(countIt: () => void) => Promise<T>} check
+ * @param {(limit: "account"|"ip") => void} [attempt.onLimited] Called past a
+ *   limit, with the one passed
+ * @param {(keepCounted: () => void) => Promise<T>} check
  * @returns {Promise<T>} What `check` answers
  * @throws {TooManyRequestsError} Past a limit, with `retryAfterSeconds`
  */
-async function countSigninAttempt(
-  { method, address, perAccount, perIp },
+async function countCredentialsAttempt(
+  { perAccount, perIp, onLimited = () => {} },
   check,
 ) {
   const attempt = await RateLimiter.consumeAll([...perAccount, perIp]);
   if (!attempt.allowed) {
-    logSignin({
-      method,
-      result: SIGNIN_RESULT.REJECTED,
-      reason: "rate_limited",
-      limit: attempt.deniedBy === perIp.name ? "ip" : "account",
-      address,
-    });
+    onLimited(attempt.deniedBy === perIp.name ? "ip" : "account");
     throw new TooManyRequestsError("too_many_requests", {
       retryAfterSeconds: attempt.retryAfterSeconds,
     });
@@ -66,4 +58,28 @@ async function countSigninAttempt(
   }
 }
 
-module.exports = { countSigninAttempt };
+/**
+ * `countCredentialsAttempt` for a sign-in: one past a limit writes its line
+ * `auth.signin`.
+ *
+ * @template T
+ * @param {Object} attempt As of `countCredentialsAttempt`, and for the line:
+ * @param {"password"|"card"} attempt.method
+ * @param {string} [attempt.address] The address entered
+ * @param {(keepCounted: () => void) => Promise<T>} check
+ * @returns {Promise<T>} What `check` answers
+ * @throws {TooManyRequestsError} Past a limit, with `retryAfterSeconds`
+ */
+function countSigninAttempt({ method, address, ...attempt }, check) {
+  const onLimited = (limit) =>
+    logSignin({
+      method,
+      result: SIGNIN_RESULT.REJECTED,
+      reason: "rate_limited",
+      limit,
+      address,
+    });
+  return countCredentialsAttempt({ ...attempt, onLimited }, check);
+}
+
+module.exports = { countCredentialsAttempt, countSigninAttempt };
