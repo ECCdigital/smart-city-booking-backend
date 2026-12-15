@@ -102,6 +102,8 @@ describe("auth: log lines of sign-in, tokens and rate limits (ECCdigital/tickets
   });
 
   beforeEach(function () {
+    // Both sign-ins count their attempts.
+    installInMemoryRateLimitEvents();
     installUserCollection([
       storedAccount(OWNER, PASSWORD),
       storedAccount(UNVERIFIED, PASSWORD, { isVerified: false }),
@@ -569,7 +571,6 @@ describe("auth: log lines of sign-in, tokens and rate limits (ECCdigital/tickets
     let limitBefore;
 
     beforeEach(function () {
-      installInMemoryRateLimitEvents();
       limitBefore = process.env.RATE_LIMIT_FORGOT_PASSWORD_PER_IP;
       process.env.RATE_LIMIT_FORGOT_PASSWORD_PER_IP = "1";
     });
