@@ -442,11 +442,15 @@ const MailType = Object.freeze({
     includeQRCode: false,
     sendBCC: false,
     addRejectionLink: false,
-    // Paid where the booking is `confirmed`, read off the booking as the
-    // cancellation document does: no caller can leave it out. The dates of
-    // a series requested together share their state, the hook and one link;
-    // their `refundPreview` is the sum of their amounts alone.
-    templateData: ({ reason, hookId, refundPreview = null }, loaded) => ({
+    // `alreadyPaid` is as of the moment of `refundPreview`: a payment in
+    // between would make the amounts say something else. A caller without it
+    // gets it read off the booking. The dates of a series requested together
+    // share their state, the hook and one link; their `refundPreview` is the
+    // sum of their amounts alone.
+    templateData: (
+      { reason, hookId, refundPreview = null, alreadyPaid = null },
+      loaded,
+    ) => ({
       cancelReason: reason,
       verifyRejectionUrl: cancellationConfirmationUrl(
         loaded.bookings[0],
@@ -454,7 +458,8 @@ const MailType = Object.freeze({
         hookId,
       ),
       ...CancellationRefundService.toMailTemplateData(refundPreview),
-      alreadyPaid: loaded.bookings[0].status === STATUS.CONFIRMED,
+      alreadyPaid:
+        alreadyPaid ?? loaded.bookings[0].status === STATUS.CONFIRMED,
     }),
   },
 

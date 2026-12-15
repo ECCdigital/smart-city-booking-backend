@@ -24,6 +24,7 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+const { setDate } = require("./helpers/frozen-date");
 const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const MailerService = require("../src/commons/mail-service/mail-service");
@@ -34,6 +35,7 @@ describe("group booking lifecycle today: what each state change does at the seam
   let h;
 
   beforeEach(async function () {
+    setDate();
     h = await installHarness();
   });
 
@@ -1243,6 +1245,21 @@ describe("group booking lifecycle today: what each state change does at the seam
         expect(requestsOf(ids[1])[0].payload.reason).to.equal("Anders");
       });
 
+      it("mails the amounts as of the request, also where a date is paid before the mail goes out", async function () {
+        const ids = await series(2, "payment_due");
+        const write = BookingManager.storeBookingIfStatus;
+        BookingManager.storeBookingIfStatus = async (...args) => {
+          const previous = await write(...args);
+          if (args[0].id === ids[1]) h.stored(ids[0]).status = "confirmed";
+          return previous;
+        };
+
+        expect((await requestCancellation(ids[0])).status).to.equal(201);
+
+        // As for dates not paid: the sum is of both, one of them due then.
+        expect(lastMail().html).to.not.include("Erstattungsbetrag");
+      });
+
       it("a write that fails at the last date leaves every date as it was, an older request too, and no mail", async function () {
         const ids = await series(3);
         await requestCancellation(ids[0], { scope: "booking" });
@@ -1736,6 +1753,49 @@ describe("group booking lifecycle today: what each state change does at the seam
           expect(res.body.bookings[2].blockedReason).to.equal("cancelled");
         });
 
+        /** Runs `change` while the first state is written. */
+        function whileTheFirstIsWritten(change) {
+          const write = BookingManager.storeBookingIfStatus;
+          BookingManager.storeBookingIfStatus = async (...args) => {
+            BookingManager.storeBookingIfStatus = write;
+            await change();
+            return write(...args);
+          };
+        }
+
+        it("leaves out a date that is over by the time its state comes up", async function () {
+          const { ids, link } = await requestedThenPaid();
+          whileTheFirstIsWritten(() =>
+            Object.assign(h.stored(ids[2]), { timeBegin: 1, timeEnd: 2 }),
+          );
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(outcomesOf(res, ids)).to.deep.equal([
+            "cancelled",
+            "cancelled",
+            "left_out",
+          ]);
+          expect(res.body.bookings[2].blockedReason).to.equal("ended");
+          expect(h.stored(ids[2]).status).to.equal("payment_due");
+        });
+
+        it("does not name a date deleted by the time its state comes up", async function () {
+          const { ids, link } = await requestedThenPaid();
+          whileTheFirstIsWritten(() => h.store.delete(ids[2]));
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(
+            res.body.bookings.map(({ id, outcome }) => [id, outcome]),
+          ).to.deep.equal([
+            [ids[0], "cancelled"],
+            [ids[1], "cancelled"],
+          ]);
+        });
+
         it("is an error where no state could be cancelled, and the same link confirms again", async function () {
           const { ids, link } = await requestedThenPaid();
           const before = storedOf(ids);
@@ -1751,6 +1811,29 @@ describe("group booking lifecycle today: what each state change does at the seam
           expect((await release(link)).status).to.equal(200);
           expect(statesOf(ids)).to.deep.equal(Array(3).fill("cancelled"));
         });
+      });
+
+      it("does not name a date deleted between the choice of the dates and their cancellation", async function () {
+        const ids = await series(3);
+        const link = await requestSeries(ids);
+        const read = GroupBookingManager.getGroupBooking;
+        GroupBookingManager.getGroupBooking = async (...args) => {
+          GroupBookingManager.getGroupBooking = read;
+          const group = await read(...args);
+          h.store.delete(ids[2]);
+          group.bookingIds = ids.slice(0, 2);
+          return group;
+        };
+
+        const res = await release(link);
+
+        expect(res.status).to.equal(200);
+        expect(
+          res.body.bookings.map(({ id, outcome }) => [id, outcome]),
+        ).to.deep.equal([
+          [ids[0], "cancelled"],
+          [ids[1], "cancelled"],
+        ]);
       });
 
       it("cancels a series still requested without a document, with the mail of a cancellation", async function () {

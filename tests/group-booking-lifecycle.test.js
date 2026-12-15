@@ -1401,7 +1401,10 @@ describe("group booking lifecycle: a series with a withdrawn date", function () 
           status: "withdrawn",
           cancellationRefund: { cancelledFrom: "payment_due" },
         }),
-        member("B-2", { status }),
+        member("B-2", {
+          status,
+          cancellationPolicy: { userCancellable: true },
+        }),
       ],
       groups: [group(["B-1", "B-2"])],
     });
@@ -1434,6 +1437,31 @@ describe("group booking lifecycle: a series with a withdrawn date", function () 
     expect(states(adapters)).to.deep.equal(["withdrawn", "cancelled"]);
     const [issue] = adapters.documents.calls;
     expect(issue.args[0].bookingIds).to.deep.equal(["B-2"]);
+  });
+
+  it("takes no cancellation request for dates one of which was withdrawn or left the series since they were chosen", async function () {
+    for (const bookingIds of [
+      ["B-1", "B-2"],
+      ["B-2", "B-9"],
+    ]) {
+      const { adapters, lifecycle } = withdrawnAnd("confirmed");
+
+      const error = await failing(
+        lifecycle.requestCancel(TENANT, GROUP, {
+          trigger: TRIGGER.CUSTOMER,
+          bookingIds,
+          reason: "Krank",
+          bankDetails: { iban: "DE89370400440532013000" },
+        }),
+      );
+
+      expect(error).to.be.instanceOf(ConflictError);
+      expect(error.code).to.equal("invalid_transition");
+      for (const { hooks } of adapters.store.rows.values()) {
+        expect(hooks).to.deep.equal([]);
+      }
+      expect(adapters.mail.calls).to.deep.equal([]);
+    }
   });
 
   it("sends the payment link again for the other dates only", async function () {

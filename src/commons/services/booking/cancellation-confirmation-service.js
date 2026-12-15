@@ -238,39 +238,42 @@ async function cancelSingle({ tenantId }, date, fields) {
  * keep the request and the others are cancelled all the same; one that lost
  * the request meanwhile is left out. A date alone in its state is cancelled
  * as a single booking. Where every one fails it is the error of the first.
+ * What the dates of a state are is read again before each further state: one
+ * may be over by then. A date deleted meanwhile is in no list, as one that
+ * was deleted before.
  */
 async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
   const leftOut = new Map();
-  const byState = new Map();
-  for (const { booking, events } of dates) {
-    const reason = leftOutReasonOf(fields.hookId, booking, events);
-    if (reason) {
-      leftOut.set(booking.id, reason);
-    } else {
-      byState.set(booking.status, [
-        ...(byState.get(booking.status) ?? []),
-        booking.id,
-      ]);
-    }
-  }
-  if (byState.size === 0) {
+  // Of these dates those confirming cancels; notes why it does not the others.
+  const cancellableOf = (current) =>
+    current.filter(({ booking, events }) => {
+      const reason = leftOutReasonOf(fields.hookId, booking, events);
+      if (reason) leftOut.set(booking.id, reason);
+      return !reason;
+    });
+  const idsOf = (some) => some.map(({ booking }) => booking.id);
+  const reread = async (ids) =>
+    await datesOf(await BookingManager.getBookings(tenantId, ids, DOMAIN));
+
+  const states = [
+    ...Map.groupBy(
+      cancellableOf(dates),
+      ({ booking }) => booking.status,
+    ).values(),
+  ].map(idsOf);
+  if (states.length === 0) {
     throw new ConflictError("no_date_cancellable", { bookingId });
   }
 
   const cancelled = new Set();
   const errors = [];
-  for (const bookingIds of byState.values()) {
+  for (const [index, ids] of states.entries()) {
     try {
-      if (bookingIds.length > 1) {
-        await groupBookingLifecycle.cancelRequested(
-          tenantId,
-          series.groupBookingId,
-          { ...fields, bookingIds },
-        );
-      } else {
-        await bookingLifecycle.cancel(tenantId, bookingIds[0], fields);
+      const current =
+        index === 0 ? ids : idsOf(cancellableOf(await reread(ids)));
+      for (const id of await cancelState(tenantId, series, current, fields)) {
+        cancelled.add(id);
       }
-      bookingIds.forEach((id) => cancelled.add(id));
     } catch (err) {
       errors.push(err);
     }
@@ -284,28 +287,44 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     );
   }
 
-  const failed = dates
-    .map(({ booking }) => booking.id)
-    .filter((id) => !leftOut.has(id) && !cancelled.has(id));
-  if (failed.length > 0) {
+  const failed = new Set(
+    idsOf(dates).filter((id) => !leftOut.has(id) && !cancelled.has(id)),
+  );
+  if (failed.size > 0) {
     // A second click may have cancelled them meanwhile: as they are by now.
-    const now = await BookingManager.getBookings(tenantId, failed, DOMAIN);
-    for (const { booking, events } of await datesOf(now)) {
-      const reason = leftOutReasonOf(fields.hookId, booking, events);
-      if (reason) leftOut.set(booking.id, reason);
-    }
+    const now = await reread([...failed]);
+    failed.clear();
+    idsOf(cancellableOf(now)).forEach((id) => failed.add(id));
   }
 
-  return dates.map((date) => {
+  return dates.flatMap((date) => {
     const { id } = date.booking;
-    if (leftOut.has(id)) {
-      return outcomeEntryOf(date, OUTCOME.LEFT_OUT, leftOut.get(id));
-    }
-    return outcomeEntryOf(
-      date,
-      cancelled.has(id) ? OUTCOME.CANCELLED : OUTCOME.FAILED,
-    );
+    if (cancelled.has(id)) return [outcomeEntryOf(date, OUTCOME.CANCELLED)];
+    if (failed.has(id)) return [outcomeEntryOf(date, OUTCOME.FAILED)];
+    return leftOut.has(id)
+      ? [outcomeEntryOf(date, OUTCOME.LEFT_OUT, leftOut.get(id))]
+      : [];
   });
+}
+
+/**
+ * Cancels dates of a series' request that share a state.
+ *
+ * @returns {Promise<string[]>} Those cancelled: a date that left the series
+ *   since it was read is not among them
+ */
+async function cancelState(tenantId, { groupBookingId }, bookingIds, fields) {
+  if (bookingIds.length === 0) return [];
+  if (bookingIds.length === 1) {
+    await bookingLifecycle.cancel(tenantId, bookingIds[0], fields);
+    return bookingIds;
+  }
+  const outcome = await groupBookingLifecycle.cancelRequested(
+    tenantId,
+    groupBookingId,
+    { ...fields, bookingIds },
+  );
+  return outcome.bookingIds;
 }
 
 module.exports = {

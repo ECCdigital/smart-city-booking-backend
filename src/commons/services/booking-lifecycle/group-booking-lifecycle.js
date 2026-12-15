@@ -176,6 +176,30 @@ function sharedStatusOf(run, bookings) {
   return status;
 }
 
+/**
+ * The guard over the dates a caller named: as `sharedStatusOf`, and none of
+ * them withdrawn since they were chosen. The group leaves such a date out;
+ * a transition of named dates would write it.
+ */
+function sharedStatusOfNamed(run, bookings) {
+  const counting = countingMembersOf(bookings);
+  if (counting.length === bookings.length) return sharedStatusOf(run, bookings);
+  const withdrawn = bookings.filter((booking) => !counting.includes(booking));
+  logInvalidTransition(
+    run,
+    bookings.map((booking) => ({
+      bookingId: booking.id,
+      stateFrom: booking.status,
+    })),
+  );
+  throw new ConflictError("invalid_transition", {
+    groupBookingId: run.groupBookingId,
+    status: withdrawn[0].status,
+    transition: run.transition,
+    bookingIds: withdrawn.map((booking) => booking.id),
+  });
+}
+
 /** Logs the refusal of the transition table for every member named. */
 function logInvalidTransition(run, members) {
   logTransition(run, members, {
@@ -800,7 +824,8 @@ function createGroupBookingLifecycle(adapters) {
    * several are cancelled state by state, each call standing for itself.
    * Each is written only while it carries that very request
    * (`ConflictError cancellation_request_changed`); where one write fails,
-   * every date of the call has back what it had, the request too.
+   * every date of the call has back what it had, the request too. A date
+   * that left the series since is not in the outcome's `bookingIds`.
    *
    * @param {string} tenantId
    * @param {string} groupBookingId
@@ -827,7 +852,7 @@ function createGroupBookingLifecycle(adapters) {
       loadMembers(tenantId, groupBookingId, bookingIds),
       loadTenant(tenantId),
     ]);
-    const from = sharedStatusOf(run, bookings);
+    const from = sharedStatusOfNamed(run, bookings);
     return cancelMembers(
       run,
       { group, bookings, from, tenant },
@@ -938,10 +963,12 @@ function createGroupBookingLifecycle(adapters) {
    * reason, one set of encrypted bank details -, so one link confirms them
    * all and a later request for one date replaces it there alone. They must
    * share one state, and each is written only while it is in it
-   * (`ConflictError invalid_transition`); where one write fails, every date
-   * that still carries the request has back the one it replaced, and what
-   * else came in meanwhile - a payment, a newer request - stays. The customer gets one mail to confirm, naming
-   * those dates and the sum of their refund.
+   * (`ConflictError invalid_transition`); one withdrawn or deleted since
+   * they were chosen refuses them all the same. Where one write fails, every
+   * date that still carries the request has back the one it replaced, and
+   * what else came in meanwhile - a payment, a newer request - stays. The
+   * customer gets one mail to confirm, naming those dates and the sum of
+   * their refund.
    *
    * @param {string} tenantId
    * @param {string} groupBookingId
@@ -967,7 +994,15 @@ function createGroupBookingLifecycle(adapters) {
       loadMembers(tenantId, groupBookingId, bookingIds),
       loadTenant(tenantId),
     ]);
-    const from = sharedStatusOf(run, bookings);
+    const gone = bookingIds.filter((id) => !group.bookingIds.includes(id));
+    if (gone.length > 0) {
+      throw new ConflictError("invalid_transition", {
+        groupBookingId,
+        transition,
+        bookingIds: gone,
+      });
+    }
+    const from = sharedStatusOfNamed(run, bookings);
     for (const booking of bookings) {
       nextStateOf(run, group, from, booking);
     }
@@ -1001,6 +1036,7 @@ function createGroupBookingLifecycle(adapters) {
         hookId: hook.id,
         reason,
         refundPreview,
+        alreadyPaid: from === STATUS.CONFIRMED,
       }),
     ]);
   }
