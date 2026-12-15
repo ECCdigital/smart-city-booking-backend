@@ -67,6 +67,68 @@ describe("the write of one hook", function () {
     assert.deepStrictEqual(change, { $pull: { hooks: { id: "h-1" } } });
   });
 
+  it("replaces every hook of the type with the new one in one write under the state, the other hooks and fields untouched", async function () {
+    const update = sinon
+      .stub(BookingModel, "findOneAndUpdate")
+      .returns(lean({ ...booking, hooks: [hook] }));
+    // A reason that reads like an expression stays a text: the literal.
+    const request = {
+      id: "r-2",
+      type: "REJECT",
+      timeCreated: 2,
+      payload: { reason: "$priceEur" },
+    };
+
+    await BookingManager.storeBookingIfStatus(
+      { ...booking, priceEur: 10 },
+      "confirmed",
+      { hook: { replace: request } },
+    );
+
+    assert.strictEqual(update.callCount, 1);
+    const [filter, change] = update.firstCall.args;
+    assert.deepStrictEqual(filter, {
+      id: "B-1",
+      tenantId: "t1",
+      status: "confirmed",
+    });
+    assert.deepStrictEqual(change, [
+      {
+        $set: {
+          hooks: {
+            $concatArrays: [
+              {
+                $filter: {
+                  input: { $ifNull: ["$hooks", []] },
+                  as: "hook",
+                  cond: { $ne: ["$$hook.type", "REJECT"] },
+                },
+              },
+              [{ $literal: request }],
+            ],
+          },
+        },
+      },
+    ]);
+  });
+
+  it("answers the guard's conflict where a replacing write finds the booking in another state", async function () {
+    sinon.stub(BookingManager, "storeBookingIfStatus").resolves(null);
+    sinon
+      .stub(BookingManager, "getBooking")
+      .resolves({ ...booking, status: "cancelled" });
+
+    await assert.rejects(
+      store.save(booking, {
+        expectStatus: "confirmed",
+        transition: "requestCancel",
+        hook: { replace: hook },
+      }),
+      (err) =>
+        err instanceof ConflictError && err.code === "invalid_transition",
+    );
+  });
+
   it("answers the hook's conflict where the booking is in its state but the hook does not fit", async function () {
     sinon.stub(BookingManager, "storeBookingIfStatus").resolves(null);
     sinon.stub(BookingManager, "getBooking").resolves({ ...booking });

@@ -1311,6 +1311,19 @@ describe("group booking lifecycle: reinstate", function () {
     ]);
   });
 
+  it("drops an open cancellation request of a member from before its cancellation", async function () {
+    const { adapters, lifecycle } = groupOf("cancelled", {
+      members: cancelledFrom("confirmed"),
+    });
+    adapters.store.rows.get("B-2").hooks = [
+      { id: "H-1", type: "REJECT", payload: { reason: "Krank" } },
+    ];
+
+    await lifecycle.reinstate(TENANT, GROUP, { trigger: TRIGGER.ADMIN });
+
+    expect(adapters.store.rows.get("B-2").hooks).to.deep.equal([]);
+  });
+
   it("reinstates only the members the caller names", async function () {
     const { adapters, lifecycle } = groupOf("cancelled", {
       members: cancelledFrom("confirmed"),

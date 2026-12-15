@@ -973,17 +973,15 @@ describe("booking lifecycle: reinstate", function () {
   });
 
   it("drops an open cancellation request: its old link no longer cancels the reinstated booking", async function () {
-    const { adapters, lifecycle } = lifecycleOver({ bookings: [booking()] });
-    await lifecycle.requestCancel(TENANT, "B-1", {
-      trigger: TRIGGER.CUSTOMER,
-      reason: "Krank",
+    // A request from before a cancellation took it along (#1706).
+    const hookId = "H-1";
+    const { adapters, lifecycle } = lifecycleOver({
+      bookings: [
+        cancelled({
+          hooks: [{ id: hookId, type: "REJECT", payload: { reason: "Krank" } }],
+        }),
+      ],
     });
-    const hookId = adapters.store.rows.get("B-1").hooks[0].id;
-    await lifecycle.cancel(TENANT, "B-1", {
-      trigger: TRIGGER.CUSTOMER,
-      reason: "Verhindert",
-    });
-    expect(adapters.store.rows.get("B-1").hooks).to.have.length(1);
 
     await lifecycle.reinstate(TENANT, "B-1", { trigger: TRIGGER.ADMIN });
 
@@ -992,7 +990,7 @@ describe("booking lifecycle: reinstate", function () {
     const error = await failing(
       lifecycle.cancel(TENANT, "B-1", { trigger: TRIGGER.CUSTOMER, hookId }),
     );
-    expect(error.message).to.equal(`Hook with ID ${hookId} not found`);
+    expect(error.code).to.equal("cancellation_request_changed");
     expect(adapters.store.rows.get("B-1").status).to.equal("confirmed");
   });
 

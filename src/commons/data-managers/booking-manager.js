@@ -103,6 +103,44 @@ function hookConditionOf(expectHook) {
 }
 
 /**
+ * The condition and the change of a write of one hook. `replace` is an
+ * update pipeline: taking the old hooks out and putting the new one in is
+ * one operation, so of two requests racing exactly one is left. The hook
+ * stands as a literal, no value of it read as an expression.
+ */
+function hookWriteOf({ push, pull, replace }) {
+  if (push) {
+    return {
+      condition: { "hooks.type": { $ne: push.type } },
+      change: { $push: { hooks: { ...push } } },
+    };
+  }
+  if (pull) {
+    return {
+      condition: { "hooks.id": pull.id },
+      change: { $pull: { hooks: { id: pull.id } } },
+    };
+  }
+  const others = {
+    $filter: {
+      input: { $ifNull: ["$hooks", []] },
+      as: "hook",
+      cond: { $ne: ["$$hook.type", replace.type] },
+    },
+  };
+  return {
+    condition: {},
+    change: [
+      {
+        $set: {
+          hooks: { $concatArrays: [others, [{ $literal: { ...replace } }]] },
+        },
+      },
+    ],
+  };
+}
+
+/**
  * Data Manager for Booking objects.
  */
 class BookingManager {
@@ -471,8 +509,10 @@ class BookingManager {
    * booking untouched: `push` adds the hook where the booking carries none
    * of its type yet, `pull` removes the hook it names by its id where the
    * booking still carries that very hook - not one that replaced it
-   * meanwhile. So a step that changes only a hook - a withdrawal request,
-   * its rejection - never writes back fields another write changed.
+   * meanwhile -, `replace` puts the hook in place of every hook of its
+   * type. So a step that changes only a hook - a withdrawal request, its
+   * rejection, a cancellation request - never writes back fields another
+   * write changed.
    *
    * With `expectHook` the whole booking is written, but only where the
    * stored one still carries the hook of that type by its id - or, with
@@ -481,10 +521,10 @@ class BookingManager {
    *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object }, expectHook?: { type: string, id: string|null } }} [options]
+   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object, replace?: Object }, expectHook?: { type: string, id: string|null } }} [options]
    *   Fields to remove from the document with the write (`reinstate` drops
-   *   the refund audit), or the one hook to add or to remove, or the hook
-   *   the stored booking must carry
+   *   the refund audit), or the one hook to add, to remove or to put in place
+   *   of those of its type, or the hook the stored booking must carry
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
@@ -526,22 +566,20 @@ class BookingManager {
 
   /**
    * The write of `storeBookingIfStatus` with `hook`: one hook added where
-   * the booking carries none of its type, or one hook removed by its id
-   * where the booking still carries it; both under the state.
+   * the booking carries none of its type, one hook put in place of every
+   * hook of its type, or one hook removed by its id where the booking still
+   * carries it; all under the state.
    */
-  static async _storeHookIfStatus(bookingEntity, expectStatus, { push, pull }) {
+  static async _storeHookIfStatus(bookingEntity, expectStatus, hook) {
+    const { condition, change } = hookWriteOf(hook);
     return await BookingModel.findOneAndUpdate(
       {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
         status: expectStatus,
-        ...(push
-          ? { "hooks.type": { $ne: push.type } }
-          : { "hooks.id": pull.id }),
+        ...condition,
       },
-      push
-        ? { $push: { hooks: { ...push } } }
-        : { $pull: { hooks: { id: pull.id } } },
+      change,
       { upsert: false, new: false },
     ).lean();
   }

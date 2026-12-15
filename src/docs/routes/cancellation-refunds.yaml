@@ -161,6 +161,12 @@
       hook is released (`GET /bookings/{bookingId}/hooks/{hookId}/release`).
       Only where the booking's cancellation policy is user-cancellable.
 
+      At most one request is open per booking: a new one takes the place of
+      every older one with its bank details, whose link then answers `404`.
+      Cancellation, rejection and the acceptance of a withdrawal drop an
+      open one too. A release whose request is replaced while it runs
+      answers `409 cancellation_request_changed` and cancels nothing.
+
       The optional `bankDetails` are stored in the hook only encrypted with
       `CRYPTO_SECRET` (AES-256-CBC), each field on its own; the release
       decrypts them for the cancellation document. Every booking response

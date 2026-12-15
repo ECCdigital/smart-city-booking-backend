@@ -197,7 +197,7 @@ describe("BookingController.cancelBooking", function () {
       expect(options.bankDetails).to.equal(undefined);
     });
 
-    it("leaves an open cancellation request on the booking", async function () {
+    it("takes an open cancellation request off the booking", async function () {
       seed(
         booking({
           hooks: [
@@ -209,7 +209,7 @@ describe("BookingController.cancelBooking", function () {
       await cancel({ reason: "Direkt" });
 
       expect(stored().status).to.equal("cancelled");
-      expect(stored().hooks.map((hook) => hook.id)).to.deep.equal(["hook-1"]);
+      expect(stored().hooks).to.deep.equal([]);
     });
   });
 

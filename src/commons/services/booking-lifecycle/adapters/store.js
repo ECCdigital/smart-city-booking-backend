@@ -68,14 +68,15 @@ const store = {
 
   /**
    * @param {Object} booking The booking to store
-   * @param {{ expectStatus: string, transition: string, unset?: string[], hook?: { push?: Object, pull?: Object, conflict: string }, expectHook?: { type: string, id: string|null, conflict: string } }} options
+   * @param {{ expectStatus: string, transition: string, unset?: string[], hook?: { push?: Object, pull?: Object, replace?: Object, conflict?: string }, expectHook?: { type: string, id: string|null, conflict: string } }} options
    *   The state the stored booking must be in, the transition for the guard
    *   error, and fields the write removes from the document; or, with
    *   `hook`, the one hook written instead of the booking
    *   (`BookingManager.storeBookingIfStatus`) and the code of the conflict
-   *   where the booking is in its state but the hook does not fit; or, with
-   *   `expectHook`, the hook the stored booking must carry for the write
-   *   and the code of the conflict where it carries another
+   *   where the booking is in its state but the hook does not fit - a
+   *   `replace` always fits and names none; or, with `expectHook`, the
+   *   hook the stored booking must carry for the write and the code of the
+   *   conflict where it carries another
    * @returns {Promise<Object>} The document as it was before the write
    * @throws {ConflictError} `invalid_transition` where the booking is in
    *   another state, `hook.conflict` or `expectHook.conflict` where the
@@ -109,7 +110,7 @@ const store = {
       throw new NotFoundError("booking_not_found", { bookingId: booking.id });
     }
     const fit = hook || expectHook;
-    if (fit && current.status === expectStatus) {
+    if (fit?.conflict && current.status === expectStatus) {
       throw new ConflictError(fit.conflict, { bookingId: booking.id });
     }
     throw new ConflictError("invalid_transition", {

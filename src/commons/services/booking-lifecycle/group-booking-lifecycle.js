@@ -62,6 +62,9 @@ const {
   seenWithdrawalRequestCondition,
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
+const {
+  withoutCancellationRequest,
+} = require("../booking/cancellation-request");
 const { withdrawableOf } = require("../booking/booking-withdrawal");
 const { isPrivateBooking } = require("../checkout/business-booking");
 const {
@@ -645,8 +648,10 @@ function createGroupBookingLifecycle(adapters) {
     const refunds = bookings.map((booking) => {
       booking.status = nextStateOf(run, group, from, booking);
       booking.rejectionReason = reason;
-      // A cancellation ends an open withdrawal request, its bank details too.
-      booking.hooks = withoutWithdrawalRequest(booking.hooks);
+      // A cancellation ends every open request, its bank details too.
+      booking.hooks = withoutCancellationRequest(
+        withoutWithdrawalRequest(booking.hooks),
+      );
       const refund = CancellationRefundService.calculate({
         tenant,
         booking,
@@ -768,9 +773,7 @@ function createGroupBookingLifecycle(adapters) {
       delete booking.cancellationRefund;
       // An open cancellation request from before the cancellation goes: its
       // old link must not cancel the reinstated booking again.
-      booking.hooks = (booking.hooks || []).filter(
-        (hook) => hook.type !== BOOKING_HOOK_TYPES.REJECT,
-      );
+      booking.hooks = withoutCancellationRequest(booking.hooks);
     }
     const confirmed = memberIn(STATUS.CONFIRMED);
     const unpaid = memberIn(STATUS.REQUESTED, STATUS.PAYMENT_DUE);

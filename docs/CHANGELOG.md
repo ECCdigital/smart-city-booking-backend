@@ -7,6 +7,15 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+### Changed
+
+- At most one cancellation request is open per booking ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a new one replaces every older one with its bank details, and the link of a replaced one answers `404`. Confirming a request replaced at the same moment answers `409 cancellation_request_changed`
+
+### Fixed
+
+- Bank details of a cancellation request left behind ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a direct cancellation, a cancellation or rejection by the administration and the acceptance of a withdrawal now drop an open request, on a single booking and on every member of a group
+- A cancellation request no longer writes back the booking as it was read: a change made at the same moment stays ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706))
+
 ## [4.6.0] — 2026-12-14
 
 Upgrading from 4.5: read the [upgrade notes](migrations/v4.6-upgrade.md) first. Roll out backend, Admin UI 4.6.0 and Storefront 1.5.0 together, the backend first.

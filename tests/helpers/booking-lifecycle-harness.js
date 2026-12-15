@@ -109,6 +109,7 @@ const {
 const {
   reached,
 } = require("../../src/commons/services/supervision/public-projection");
+const { carriesHook, hooksAfter } = require("./hook-write");
 const { installBlacklistCollection } = require("./blacklist-collection");
 const { installReportCollection } = require("./report-collection");
 const {
@@ -617,21 +618,20 @@ async function installHarness({
         return null;
       }
       // The hook the stored booking must carry (`expectHook`).
-      const expected = options.expectHook;
-      if (expected) {
-        const hooks = (previous.hooks || []).filter(
-          (hook) => hook.type === expected.type,
-        );
-        const fits =
-          expected.id === null
-            ? hooks.length === 0
-            : hooks.some((hook) => hook.id === expected.id);
-        if (!fits) return null;
+      if (options.expectHook && !carriesHook(previous, options.expectHook)) {
+        return null;
+      }
+      // A hook alone is written without the rest of the booking.
+      const hooks = options.hook ? hooksAfter(previous, options.hook) : null;
+      if (options.hook && !hooks) {
+        return null;
       }
       if (shouldFail("store.save", label(entity.id))) {
         record("store.save", label(entity.id));
       }
-      const merged = { ...previous, ...toDocument(entity) };
+      const merged = hooks
+        ? clone({ ...previous, hooks })
+        : { ...previous, ...toDocument(entity) };
       for (const field of unset) {
         delete merged[field];
       }
