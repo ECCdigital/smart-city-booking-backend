@@ -6,7 +6,9 @@
     description: |
       What the page behind the link of the second mail shows before the
       booker confirms (ECCdigital/tickets#1710): the bookings of the request
-      with their state, and the tenant-policy refund of now. Public, for
+      with their state, and the tenant-policy refund of now. For a series
+      that is every date the request was for, also those the confirmation
+      leaves out (ECCdigital/tickets#1713). Public, for
       whoever holds the id of the open request. A booking that can no longer
       be cancelled is a 200 that says why.
     security: []
@@ -42,6 +44,14 @@
 
       Checked in this order: the request (404), the end of the event, else
       of the booking (409), the cancellation policy (403), the state (409).
+
+      The request of a series (ECCdigital/tickets#1713) cancels every date
+      that still carries it and can still be cancelled, also where the date
+      of the link is not one of them: one document and one mail, or one of
+      each per booking state where the dates are in several. Each of these
+      cancellations stands for itself: where one fails, its dates answer
+      `failed` and the same call confirms them again. Where every one fails
+      the answer is the error of the first.
     security: []
     parameters:
       - $ref: "#/components/parameters/CancellationTenantParam"
@@ -49,7 +59,7 @@
       - $ref: "#/components/parameters/CancellationHookIdParam"
     responses:
       "200":
-        description: Cancelled
+        description: Cancelled; of a series at least one date, see `outcome`
         content:
           application/json:
             schema:
@@ -65,7 +75,9 @@
           `booking_ended` - the booking or its event is over;
           `invalid_transition` - the booking is cancelled, rejected or
           withdrawn already; `cancellation_request_changed` - the request was
-          replaced while it was confirmed. Nothing is cancelled
+          replaced while it was confirmed; `no_date_cancellable` - no date of
+          the series is left to cancel, in place of `booking_ended` and the
+          403. Nothing is cancelled
       "500":
         description: The plain text `Could not reject booking`
 
@@ -624,7 +636,9 @@ components:
       description: |
         The fields of `CustomerCancellationRefundPreview` at the top level,
         for what the confirmation would cancel now; all of them but
-        `bookingId` are null where `cancellable` is false.
+        `bookingId` are null where `cancellable` is false. Over several dates
+        the amounts are sums and percentage, tier and time are null; where
+        paid and unpaid dates are among them, the sums are of the paid ones.
       required:
         - bookingId
         - originalAmountEur
@@ -635,6 +649,7 @@ components:
         - hoursBeforeStart
         - appliedTierHours
         - timeBeforeStart
+        - unpaidRefundPreview
         - tenantName
         - paid
         - cancellable
@@ -675,17 +690,35 @@ components:
               type: integer
             hours:
               type: integer
+        unpaidRefundPreview:
+          type: object
+          nullable: true
+          description: >-
+            The sums of the dates still to be paid, where others are paid;
+            null otherwise. `cancellationFeeEur` stays due for them.
+          properties:
+            originalAmountEur:
+              type: number
+              format: double
+            refundAmountEur:
+              type: number
+              format: double
+            cancellationFeeEur:
+              type: number
+              format: double
         tenantName:
           type: string
         paid:
           type: boolean
-          description: Confirmed with a price above zero.
+          description: Confirmed with a price above zero; of a series one of the dates left.
         cancellable:
           type: boolean
           description: Whether the confirmation would cancel anything.
         bookings:
           type: array
-          description: The bookings of the request; one entry for a single booking.
+          description: >-
+            The bookings the request was for, in the order of the series; one
+            entry for a single booking. A deleted one is left out.
           items:
             allOf:
               - $ref: "#/components/schemas/CancellationBooking"
@@ -713,7 +746,19 @@ components:
                   blockedReason:
                     type: string
                     nullable: true
-                    enum: [cancelled, rejected, withdrawn, ended, policy, null]
+                    enum:
+                      - cancelled
+                      - rejected
+                      - withdrawn
+                      - ended
+                      - policy
+                      - replaced
+                      - dropped
+                      - null
+                    description: >-
+                      Of a series also `replaced`, a newer request for this
+                      date alone has its own link, and `dropped`, the date was
+                      cancelled and reinstated since the request.
                   refundPreview:
                     allOf:
                       - $ref: "#/components/schemas/CustomerCancellationRefundPreview"
@@ -727,17 +772,26 @@ components:
       properties:
         bookings:
           type: array
-          description: The bookings confirmed; one entry for a single booking.
+          description: The bookings of the request, as in the preview.
           items:
             allOf:
               - $ref: "#/components/schemas/CancellationBooking"
               - type: object
                 required:
                   - outcome
+                  - blockedReason
                 properties:
                   outcome:
                     type: string
-                    enum: [cancelled]
+                    enum: [cancelled, failed, left_out]
+                    description: >-
+                      `failed` was not cancelled, the same link confirms it
+                      again; `left_out` could not be cancelled any more. Both
+                      of a series only.
+                  blockedReason:
+                    type: string
+                    nullable: true
+                    description: Why it was left out, as in the preview; null otherwise.
 
     MaskedBankDetails:
       type: object
