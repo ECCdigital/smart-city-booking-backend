@@ -458,6 +458,21 @@ const MailType = Object.freeze({
     }),
   },
 
+  // The cancellation link once more, asked for on the cancellation page with
+  // the booking number (ECCdigital/tickets#1711); a fixed text the tenant
+  // cannot override. Only for a booking its booker can cancel: the caller
+  // checks it.
+  CANCELLATION_LINK: {
+    family: "booking",
+    templateName: "cancellation-link",
+    audience: "booker",
+    subject: (ctx) =>
+      `Ihr neuer Link zum Stornieren Ihrer Buchung im ${ctx.tenant.name}`,
+    includeQRCode: false,
+    sendBCC: false,
+    addRejectionLink: true,
+  },
+
   // A customer upload rejected, or „Erneut anfordern“ of a checked upload
   // field: the reason and the way to hand in
   // anew, never the file nor its name. Accepting sends nothing.

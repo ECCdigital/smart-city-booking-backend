@@ -369,6 +369,13 @@ router.post(
   tokenAuthorized(),
   BookingController.requestRejectBooking,
 );
+// A new link for whoever has none that holds. Public, and the same answer for
+// every booking number.
+router.post(
+  "/bookings/:id/cancellation-link",
+  publicRoute(),
+  BookingController.requestCancellationLink,
+);
 router.get(
   "/bookings/:id/hooks/:hookId/cancellation-refund-preview",
   tokenAuthorized(),

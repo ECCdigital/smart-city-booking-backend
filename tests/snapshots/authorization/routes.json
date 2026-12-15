@@ -1735,6 +1735,14 @@
     "instanceOwner": 404,
     "expiredToken": 404
   },
+  "POST /api/:tenant/bookings/:id/cancellation-link": {
+    "anonymous": 202,
+    "signedIn": 202,
+    "roleHolder": 202,
+    "tenantOwner": 202,
+    "instanceOwner": 202,
+    "expiredToken": 401
+  },
   "GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview": {
     "anonymous": 404,
     "signedIn": 404,

@@ -302,6 +302,10 @@ The view of the cancellation page: the booking, whether and why not it can be ca
 
 Sends the cancellation request: `{ token, scope?, reason, bankDetails? }`, with the same token. `scope: "series"` sends it for every date of the series that can still be cancelled, with one mail to confirm. Answers `201`; the second mail carries the link that confirms it. `400 reason_required`, `iban_invalid`, `bic_invalid`; `403 booking_user_cancellation_disabled`; `409 booking_ended` after the end of the event, else of the booking; `400 scope_invalid` and, where the whole series is not offered, `409 series_not_cancellable`.
 
+### POST /api/:tenant/bookings/:id/cancellation-link
+
+Asks for a new cancellation link, for whoever has an old or broken one. No body. **Public.** Always `202 Accepted`, whether there is such a booking or not; the booking is read and the mail sent after the answer. The mail goes to the address of the booking, only where the booker can still cancel it, at most once a minute and five times an hour. Past 30 requests per IP and hour `429 too_many_requests` with `Retry-After`.
+
 ### GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview
 
 What the confirmation of an open cancellation request would cancel now: the customer-safe refund preview with `tenantName`, `paid`, `cancellable` and the `bookings` of the request, each with its state and why it can no longer be cancelled. For a series that is every date the request was for, the amounts summed over those left; `unpaidRefundPreview` has the sums of the unpaid ones where others are paid. **No JWT**, the id of the request from the second mail is the secret. `404 booking_hook_not_found` for a request replaced, confirmed or gone.

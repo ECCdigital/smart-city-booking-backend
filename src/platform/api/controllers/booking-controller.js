@@ -69,6 +69,9 @@ const {
   cancellationRequestOf,
 } = require("../../../commons/services/booking/cancellation-request-service");
 const {
+  requestCancellationLink,
+} = require("../../../commons/services/booking/cancellation-link-request");
+const {
   CancellationRefundService,
   refundBankDetails,
 } = require("../../../commons/services/payment/cancellation-refund-service");
@@ -918,6 +921,26 @@ class BookingController {
         fallback: "Could not reject booking",
         body: codeAndMessage,
       });
+    }
+  }
+
+  /**
+   * `POST /api/:tenant/bookings/:id/cancellation-link`: asks for a new
+   * cancellation link, sent to the address of the booking. No body. Always
+   * 202, whether there is such a booking or not and without waiting for the
+   * mail; only the limit per IP answers 429 with `Retry-After`.
+   */
+  static async requestCancellationLink(request, response, next) {
+    try {
+      const { tenant, id } = request.params;
+      await requestCancellationLink({
+        tenantId: tenant,
+        bookingId: id,
+        ip: request.ip,
+      });
+      response.sendStatus(202);
+    } catch (err) {
+      next(err);
     }
   }
 
