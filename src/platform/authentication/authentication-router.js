@@ -8,6 +8,8 @@ const {
   authorize,
   public: publicRoute,
 } = require("../../commons/services/authorization");
+const ApiResponse = require("../../commons/utilities/api-response");
+const { TooManyRequestsError } = require("../../errors/BaseError");
 
 /**
  * The front door of the instance: every endpoint here is reachable without a
@@ -132,6 +134,9 @@ router.post("/signin", publicRoute("auth", "all"), (req, res, next) => {
     "local-signin",
     { session: false },
     (err, user, info) => {
+      if (err instanceof TooManyRequestsError) {
+        return ApiResponse.fail(res, err);
+      }
       if (err) {
         return res.status(err.status || 500).json({ message: err.message });
       }

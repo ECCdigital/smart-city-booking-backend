@@ -2,7 +2,10 @@ const passport = require("passport");
 const { failRequestWith } = require("../../middleware/logger");
 const passwordHash = require("password-hash");
 const UserManager = require("../../commons/data-managers/user-manager");
+const limits = require("../../commons/services/rate-limit/limits");
+const { TooManyRequestsError } = require("../../errors/BaseError");
 const LocalStrategy = require("passport-local").Strategy;
+const { countSigninAttempt } = require("./signin-attempt");
 const { SIGNIN_RESULT, logSignin } = require("./signin-log");
 
 /**
@@ -51,6 +54,36 @@ function refuseSignin(reason, user, id) {
   });
 }
 
+/**
+ * Checks the password of an account. Only a password that does not match
+ * counts against the limits of the sign-in.
+ *
+ * @param {string} id The address entered
+ * @param {string} password
+ * @param {() => void} countIt Counts the attempt (`countSigninAttempt`)
+ * @returns {Promise<{ user?: Object, refusal?: { message: string, status: number } }>}
+ *   The account signed in, or the answer that refuses it
+ */
+async function checkPassword(id, password, countIt) {
+  const user = await UserManager.getUser(id, true);
+  if (!passwordMatches(user, password)) {
+    countIt();
+    refuseSignin(credentialsRefusal(user), user, id);
+    return { refusal: INVALID_CREDENTIALS };
+  }
+
+  // Only who knows the password learns the state of the account.
+  if (!user.isVerified) {
+    refuseSignin("not_verified", user);
+    return { refusal: { message: "User is not verified", status: 403 } };
+  }
+  if (user.isSuspended) {
+    refuseSignin("suspended", user);
+    return { refusal: { message: "User is suspended", status: 403 } };
+  }
+  return { user };
+}
+
 passport.use(
   "local-signin",
   new LocalStrategy(
@@ -66,24 +99,20 @@ passport.use(
       }
 
       try {
-        const user = await UserManager.getUser(id, true);
-        if (!passwordMatches(user, password)) {
-          refuseSignin(credentialsRefusal(user), user, id);
-          return done(INVALID_CREDENTIALS, false);
-        }
-
-        // Only who knows the password learns the state of the account.
-        if (!user.isVerified) {
-          refuseSignin("not_verified", user);
-          return done({ message: "User is not verified", status: 403 }, false);
-        }
-        if (user.isSuspended) {
-          refuseSignin("suspended", user);
-          return done({ message: "User is suspended", status: 403 }, false);
-        }
+        const { user, refusal } = await countSigninAttempt(
+          {
+            method: "password",
+            address: id,
+            perAccount: limits.signinPerAccount(id),
+            perIp: limits.signinPerIp(request.ip),
+          },
+          (countIt) => checkPassword(id, password, countIt),
+        );
+        if (refusal) return done(refusal, false);
 
         done(null, user);
       } catch (error) {
+        if (error instanceof TooManyRequestsError) return done(error, false);
         failRequestWith(request.res, error);
         done({ message: "Authentication failed", status: 500 }, false);
       }

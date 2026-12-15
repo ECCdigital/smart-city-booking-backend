@@ -31,6 +31,8 @@ Sign in a user and receive JWT tokens.
 
 The account is found by its exact address, trimmed and without regard to case, never as a pattern. An unknown account, a wrong password and an account that signs in with SSO answer alike: `401` `{ "message": "Invalid email or password" }`. Only with the right password does an unverified account answer `403` `{ "message": "User is not verified" }` and a suspended one `403` `{ "message": "User is suspended" }`.
 
+Wrong credentials count per address entered and per client IP (see [Rate limits](#rate-limits)), those three alike; a right password never counts, whatever the state of the account. Past a limit the answer is `429` `too_many_requests` with `Retry-After` and the password is not checked, so the right one gets `429` too. `POST /auth/card/signin` does the same per card (`appId` and `publicId`) and per client IP: a card the card app does not know (`not_found`) and a wrong secret (`secret_mismatch`) count, an expired card, an error of the card app and everything else do not, and past a limit the card app is not asked.
+
 ### POST /auth/refresh
 
 Exchange a refresh token for new `accessToken` and `refreshToken`.
@@ -275,9 +277,15 @@ Sliding windows counted in MongoDB (`rateLimitEvents`, rows expire after 7 days)
 | `RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_SHORT`   | 1/min     | reset mails per account                                      |
 | `RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG`    | 5/h       | reset mails per account                                      |
 | `RATE_LIMIT_FORGOT_PASSWORD_PER_IP`              | 30/h      | `POST /auth/forgot-password`, per IP                         |
+| `RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT`            | 10/15min  | wrong passwords per address entered                          |
+| `RATE_LIMIT_SIGNIN_PER_ACCOUNT_LONG`             | 50/24h    | wrong passwords per address entered                          |
+| `RATE_LIMIT_SIGNIN_PER_IP`                       | 100/15min | wrong passwords at `POST /auth/signin`, per IP               |
+| `RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT`          | 10/15min  | wrong secrets per card                                       |
+| `RATE_LIMIT_CARD_SIGNIN_PER_CARD_LONG`           | 50/24h    | wrong secrets per card                                       |
+| `RATE_LIMIT_CARD_SIGNIN_PER_IP`                  | 100/15min | wrong secrets at `POST /auth/card/signin`, per IP            |
 | `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER`       | 3/24h     | tenant self-creation per user                                |
 | `RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP`             | 2000/5min | bookables of `POST /api/:tenant/bookables/occupancy`, per IP |
 
-The per-IP limits and `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER` answer `429`; `RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP` counts each distinct bookable id of a request, not the request; the per-account limits of the verification and reset mails end silently with the usual answer, so they do not tell whether the address has an account.
+The per-IP limits, all limits of the sign-in and `RATE_LIMIT_TENANT_SELF_CREATION_PER_USER` answer `429`; `RATE_LIMIT_PERIOD_OCCUPANCY_PER_IP` counts each distinct bookable id of a request, not the request; the per-account limits of the verification and reset mails end silently with the usual answer, so they do not tell whether the address has an account.
 
 The client IP is `req.ip`. The server takes `X-Forwarded-For` only from the proxies `TRUSTED_PROXIES` names (addresses or CIDR networks); without the variable it counts the direct address of the connection. See [docs/migrations/v4.3.1-upgrade.md](../migrations/v4.3.1-upgrade.md).

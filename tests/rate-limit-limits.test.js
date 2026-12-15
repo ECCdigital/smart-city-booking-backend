@@ -17,6 +17,18 @@ const ENV_KEYS = [
   "RATE_LIMIT_FORGOT_PASSWORD_PER_ACCOUNT_LONG_WINDOW_SECONDS",
   "RATE_LIMIT_FORGOT_PASSWORD_PER_IP",
   "RATE_LIMIT_FORGOT_PASSWORD_PER_IP_WINDOW_SECONDS",
+  "RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT",
+  "RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT_WINDOW_SECONDS",
+  "RATE_LIMIT_SIGNIN_PER_ACCOUNT_LONG",
+  "RATE_LIMIT_SIGNIN_PER_ACCOUNT_LONG_WINDOW_SECONDS",
+  "RATE_LIMIT_SIGNIN_PER_IP",
+  "RATE_LIMIT_SIGNIN_PER_IP_WINDOW_SECONDS",
+  "RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT",
+  "RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT_WINDOW_SECONDS",
+  "RATE_LIMIT_CARD_SIGNIN_PER_CARD_LONG",
+  "RATE_LIMIT_CARD_SIGNIN_PER_CARD_LONG_WINDOW_SECONDS",
+  "RATE_LIMIT_CARD_SIGNIN_PER_IP",
+  "RATE_LIMIT_CARD_SIGNIN_PER_IP_WINDOW_SECONDS",
   "RATE_LIMIT_TENANT_SELF_CREATION_PER_USER",
   "RATE_LIMIT_TENANT_SELF_CREATION_PER_USER_WINDOW_SECONDS",
   "RATE_LIMIT_GEO_PER_USER",
@@ -132,6 +144,75 @@ describe("rate-limit limits", function () {
 
     assert.strictEqual(limits.forgotPasswordPerAccount("a@b.c")[1].limit, 7);
     assert.strictEqual(limits.forgotPasswordPerIp("1.1.1.1").windowMs, 120_000);
+  });
+
+  /** Name, count and window of the limits of both sign-ins. */
+  const signinLimits = () =>
+    [
+      ...limits.signinPerAccount("max@example.test"),
+      limits.signinPerIp("203.0.113.7"),
+      ...limits.cardSigninPerCard("city-card", "4711"),
+      limits.cardSigninPerIp("203.0.113.7"),
+    ].map(({ name, limit, windowMs }) => [name, limit, windowMs]);
+
+  const SIGNIN_DEFAULTS = [
+    ["signin_per_account_short", 10, 900_000],
+    ["signin_per_account_long", 50, 86_400_000],
+    ["signin_per_ip", 100, 900_000],
+    ["card_signin_per_card_short", 10, 900_000],
+    ["card_signin_per_card_long", 50, 86_400_000],
+    ["card_signin_per_ip", 100, 900_000],
+  ];
+
+  it("carries the sign-in defaults, the card's on variables of their own", function () {
+    assert.deepStrictEqual(signinLimits(), SIGNIN_DEFAULTS);
+  });
+
+  it("reads each sign-in limit and its window from the environment, and the default for an invalid value", function () {
+    const variables = SIGNIN_DEFAULTS.map(
+      ([name]) => `RATE_LIMIT_${name.toUpperCase()}`,
+    );
+    variables.forEach((variable, i) => {
+      process.env[variable] = String(i + 1);
+      process.env[`${variable}_WINDOW_SECONDS`] = String(60 * (i + 1));
+    });
+    assert.deepStrictEqual(
+      signinLimits(),
+      SIGNIN_DEFAULTS.map(([name], i) => [name, i + 1, 60_000 * (i + 1)]),
+    );
+
+    for (const invalid of ["0", "-5", "2.5", "viele", ""]) {
+      for (const variable of variables) {
+        process.env[variable] = invalid;
+        process.env[`${variable}_WINDOW_SECONDS`] = invalid;
+      }
+      assert.deepStrictEqual(signinLimits(), SIGNIN_DEFAULTS, invalid);
+    }
+  });
+
+  it("gives every sign-in limit its own key, and every card", function () {
+    const keys = [
+      ...limits.signinPerAccount("1"),
+      limits.signinPerIp("1"),
+      ...limits.cardSigninPerCard("a", "b:c"),
+      ...limits.cardSigninPerCard("a:b", "c"),
+      ...limits.cardSigninPerCard('a","b', "c"),
+      ...limits.cardSigninPerCard("a", 'b","c'),
+      limits.cardSigninPerIp("1"),
+    ].map(({ key }) => key);
+    assert.strictEqual(new Set(keys).size, keys.length);
+  });
+
+  it("takes the spellings of one address or card number as one", function () {
+    const keyOf = ([short]) => short.key;
+    assert.strictEqual(
+      keyOf(limits.signinPerAccount(" Max@Example.TEST ")),
+      keyOf(limits.signinPerAccount("max@example.test")),
+    );
+    assert.strictEqual(
+      keyOf(limits.cardSigninPerCard("a", " AB-12 ")),
+      keyOf(limits.cardSigninPerCard("a", "ab-12")),
+    );
   });
 
   it("reads the geo limits from the environment", function () {

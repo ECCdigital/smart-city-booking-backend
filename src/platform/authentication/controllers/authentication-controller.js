@@ -7,7 +7,9 @@ const {
 } = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
 const { logTokenRefusal } = require("../../../middleware/auth-middleware");
+const { countSigninAttempt } = require("../signin-attempt");
 const { SIGNIN_RESULT, logSignin } = require("../signin-log");
+const limits = require("../../../commons/services/rate-limit/limits");
 const SsoService = require("../../../commons/services/sso/sso-service");
 const UserService = require("../../../commons/services/user-service");
 const RegistrationService = require("../../../commons/services/user/registration-service");
@@ -131,6 +133,12 @@ function ssoRefusal(error) {
   if (/suspended/.test(error.message)) return "suspended";
   return "invalid_token";
 }
+
+/**
+ * The reasons of the card app that say the credentials are wrong: only these
+ * count against the limits of the sign-in with a card.
+ */
+const WRONG_CARD_CREDENTIALS = ["not_found", "secret_mismatch"];
 
 /** Why a card did not sign in, for the log. */
 function cardRefusal(error) {
@@ -709,6 +717,11 @@ class AuthenticationController {
     }
   }
 
+  /**
+   * Sign-in with a card. Wrong credentials count per card and per IP; past a
+   * limit it answers 429 with `Retry-After` and does not call the card app
+   * (ECCdigital/tickets#1510).
+   */
   static async cardSignin(request, response) {
     try {
       const { appId, publicId, secret } = request.body;
@@ -718,11 +731,31 @@ class AuthenticationController {
           message: "appId, publicId, and secret are required",
         });
       }
+      // Both name the card in its limit, so both have one spelling only.
+      if (typeof appId !== "string" || typeof publicId !== "string") {
+        return response.status(400).json({
+          message: "appId and publicId must be strings",
+        });
+      }
 
-      const result = await CardAuthService.verifyCardAndResolveUser(
-        appId,
-        publicId,
-        secret,
+      const result = await countSigninAttempt(
+        {
+          method: "card",
+          perAccount: limits.cardSigninPerCard(appId, publicId),
+          perIp: limits.cardSigninPerIp(request.ip),
+        },
+        async (countIt) => {
+          try {
+            return await CardAuthService.verifyCardAndResolveUser(
+              appId,
+              publicId,
+              secret,
+            );
+          } catch (error) {
+            if (WRONG_CARD_CREDENTIALS.includes(error.reason)) countIt();
+            throw error;
+          }
+        },
       );
 
       if (result.status === "registration_required") {
@@ -754,6 +787,9 @@ class AuthenticationController {
         cardAppId: appId,
       });
     } catch (error) {
+      if (error instanceof TooManyRequestsError) {
+        return ApiResponse.fail(response, error);
+      }
       logSigninFailure("card", error, cardRefusal, response);
       failRequestWith(response, error);
       response.status(error.status || 500).json({

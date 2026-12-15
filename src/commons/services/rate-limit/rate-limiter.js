@@ -25,9 +25,9 @@ class RateLimiter {
    * @param {number} params.windowMs Length of the sliding window (> 0)
    * @param {number} [params.cost=1] How many attempts this one counts as (≥ 1)
    * @param {Date} [params.now] The clock, for tests
-   * @returns {Promise<{ allowed: boolean, retryAfterSeconds: number, release: () => Promise<void> }>}
+   * @returns {Promise<{ allowed: boolean, retryAfterSeconds: number, deniedBy?: string, release: () => Promise<void> }>}
    *   `retryAfterSeconds` is 0 when allowed, otherwise the seconds until a
-   *   slot frees (at least 1).
+   *   slot frees (at least 1); `deniedBy` the `name` of the limit passed.
    */
   static async consume({
     key,
@@ -84,6 +84,7 @@ class RateLimiter {
     return {
       allowed: false,
       retryAfterSeconds: Math.max(1, Math.ceil(waitMs / 1000)),
+      deniedBy: name,
       release: async () => {},
     };
   }
@@ -125,10 +126,10 @@ class RateLimiter {
    * every limit allows it; a denial takes the reservations of the limits
    * before it back, so a denied attempt spends nothing.
    *
-   * @param {Array<{ key: string, limit: number, windowMs: number }>} limits
+   * @param {Array<{ key: string, name?: string, limit: number, windowMs: number }>} limits
    * @param {Object} [options]
    * @param {Date} [options.now]
-   * @returns {Promise<{ allowed: boolean, retryAfterSeconds: number, release: () => Promise<void> }>}
+   * @returns {Promise<{ allowed: boolean, retryAfterSeconds: number, deniedBy?: string, release: () => Promise<void> }>}
    */
   static async consumeAll(limits, { now = new Date() } = {}) {
     const taken = [];
