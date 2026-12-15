@@ -35,6 +35,12 @@ Upgrading from 4.4: read the [upgrade notes](migrations/v4.5-upgrade.md) first. 
 - Rejecting a request is free of charge ([ECCdigital/tickets#753](https://github.com/ECCdigital/tickets/issues/753)): a request the administration or the system rejects, single or series, refunds in full - no cancellation fee on the cancellation document, outside the tiers, a `refundPercentage` is ignored. The admin previews of a request answer the same; calculation and refund audit carry `rejection: true`. Such a rejection issues no cancellation document, whatever `skipCancellation` says; the rejection mail goes out without attachment. A customer withdrawing a request still pays the tiers and gets the document. OpenAPI updated
 - A customer cancelling their own request sees the tiers in the preview ([ECCdigital/tickets#1360](https://github.com/ECCdigital/tickets/issues/1360)): `GET /api/:tenant/bookings/:id/cancellation-refund-preview` read every request as its rejection by the administration since ECCdigital/tickets#753, so the storefront promised a free cancellation while `POST …/cancel` kept the fee of the tiers. Under the reach `own` the route now answers the customer's preview - the tiers, in the customer-safe form without `origin`, `rejection` and `cancelledByUserId` - and `403 booking_user_cancellation_disabled` where the customer may not cancel; under `any` it stays the administration's. OpenAPI updated
 
+## [4.4.5] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
+
 ## [4.4.4] — 2026-12-07
 
 ### Fixed
@@ -153,6 +159,12 @@ Upgrading from 4.4: read the [upgrade notes](migrations/v4.5-upgrade.md) first. 
 - A simulated group checkout (`?simulate=true`, the price preview of a group or series) no longer stores a group booking ([ECCdigital/tickets#488](https://github.com/ECCdigital/tickets/issues/488)): before, it left a group in the database whose members were never stored. It now answers the group it would book with the computed members in `bookings`, which were empty before
 - An admin edit of a booking (`PUT /api/:tenant/bookings`) keeps the owner `assignedUserId` the booking was created with ([ECCdigital/tickets#484](https://github.com/ECCdigital/tickets/issues/484)): before, the first mail of the form became the owner, so a guest booking fell silently to the account of that mail and a booking of an account left the customer's list when the mail changed. The first mail as owner applies only when a manual booking is created
 - A manual booking follows its corrected mail ([ECCdigital/tickets#563](https://github.com/ECCdigital/tickets/issues/563)): when an admin edit changes the first address of a manual booking's mail (`bookedVia: admin`), the owner `assignedUserId` moves to the new address, so the account of a mistyped address no longer sees the booking. Bookings of an account, guest bookings and bookings without a Buchungsweg keep their owner. See the [upgrade notes](migrations/v4.4-upgrade.md#owner-of-a-booking-after-an-admin-edit)
+
+## [4.3.6] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
 
 ## [4.3.5] — 2026-12-07
 
