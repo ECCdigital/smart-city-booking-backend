@@ -81,6 +81,7 @@ async function requiredAddons(cartIds, tenantId) {
         bookables[i],
       )) {
         if (!required.has(bookableId)) required.set(bookableId, new Set());
+        // One that requires itself keeps its own amount.
         if (freeAmount !== true && bookableId !== id) {
           required.get(bookableId).add(id);
         }
@@ -122,22 +123,28 @@ async function resolveCheckoutItems(bookableItems, tenantId) {
         .map((item) => item.amount),
     );
 
-  /** Every id the amount of `id` follows, directly or through another. */
-  const followedBy = (id, found = new Set()) => {
+  /**
+   * Every id the amount of `id` follows, directly or through another; `id`
+   * too where it and another require each other.
+   */
+  const leadersOf = (id, found = new Set()) => {
     for (const leader of required.get(id) ?? []) {
       if (!found.has(leader)) {
         found.add(leader);
-        followedBy(leader, found);
+        leadersOf(leader, found);
       }
     }
     return found;
   };
-  // An amount is chosen where it follows none, or only those following it.
-  const isChosen = (id) =>
-    [...followedBy(id)].every((leader) => followedBy(leader).has(id));
+  // The amount sent for an addon that only follows does not count.
+  const isOwnAmount = (id) => {
+    const leaders = leadersOf(id);
+    return leaders.size === 0 || leaders.has(id);
+  };
   const amountOf = (id) =>
-    largestAmount([id, ...followedBy(id)].filter(isChosen).map(chosenAmount)) ??
-    1;
+    largestAmount(
+      [id, ...leadersOf(id)].filter(isOwnAmount).map(chosenAmount),
+    ) ?? 1;
 
   const items = [];
   const settled = new Set();

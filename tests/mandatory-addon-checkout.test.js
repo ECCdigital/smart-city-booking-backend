@@ -505,6 +505,41 @@ describe("resolveCheckoutItems — the amount of a mandatory addon", function ()
       }
     });
 
+    it("stays the larger one of the two where another position requires one", async function () {
+      const addons = {
+        room: [SYNCHRONOUS("drinks")],
+        drinks: [SYNCHRONOUS("room")],
+        video: [SYNCHRONOUS("room")],
+      };
+
+      for (const cart of ordersOf([
+        ["room", 1],
+        ["drinks", 10],
+        ["video", 1],
+      ])) {
+        assert.deepStrictEqual(await resolve(addons, cart), {
+          room: 10,
+          drinks: 10,
+          video: 1,
+        });
+      }
+      assert.deepStrictEqual(
+        await resolve(addons, [
+          ["room", 1],
+          ["drinks", 2],
+          ["video", 5],
+        ]),
+        { room: 5, drinks: 5, video: 5 },
+      );
+    });
+
+    it("is the chosen one of an offer that requires itself", async function () {
+      assert.deepStrictEqual(
+        await resolve({ room: [SYNCHRONOUS("room")] }, [["room", 3]]),
+        { room: 3 },
+      );
+    });
+
     it("is one position where the cart sent several", async function () {
       assert.deepStrictEqual(
         await resolve({ room: [SYNCHRONOUS("cleaning")] }, [
