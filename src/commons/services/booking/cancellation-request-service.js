@@ -308,6 +308,7 @@ module.exports = {
   blockedReasonOf,
   assertNotBlocked,
   bookingViewOf,
+  datesOf,
   cancellationFormOf,
   cancellationRequestOf,
 };

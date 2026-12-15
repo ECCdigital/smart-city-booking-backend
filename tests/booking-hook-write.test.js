@@ -10,6 +10,7 @@ const sinon = require("sinon");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const BookingModel = require("../src/commons/data-managers/models/bookingModel");
 const store = require("../src/commons/services/booking-lifecycle/adapters/store");
+const { DOMAIN } = require("../src/commons/services/authorization/reach");
 const { ConflictError } = require("../src/errors/BaseError");
 
 const booking = {
@@ -230,5 +231,26 @@ describe("the write of one hook", function () {
           err.code === "withdrawal_request_changed",
       );
     });
+  });
+});
+
+describe("a booking by one of its hooks", function () {
+  afterEach(function () {
+    sinon.restore();
+  });
+
+  it("is looked for in the tenant alone, by an index", async function () {
+    const find = sinon.stub(BookingModel, "findOne").resolves(null);
+
+    assert.strictEqual(
+      await BookingManager.getBookingByHookId("t1", "h-1", DOMAIN),
+      null,
+    );
+
+    assert.deepStrictEqual(find.firstCall.args, [
+      { tenantId: "t1", "hooks.id": "h-1" },
+    ]);
+    const indexes = BookingModel.schema.indexes().map(([keys]) => keys);
+    assert.ok(indexes.some((keys) => Object.keys(keys)[0] === "hooks.id"));
   });
 });

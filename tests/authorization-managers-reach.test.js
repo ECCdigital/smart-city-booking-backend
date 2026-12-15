@@ -78,6 +78,10 @@ const READS = [
   ],
   ["BookingManager.getBooking", () => BookingManager.getBooking("b1", "t1")],
   [
+    "BookingManager.getBookingByHookId",
+    () => BookingManager.getBookingByHookId("t1", "h1"),
+  ],
+  [
     "BookingManager.getEventBookings",
     () => BookingManager.getEventBookings("t1", "e1"),
   ],
