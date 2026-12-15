@@ -1150,6 +1150,25 @@ describe("group booking lifecycle today: what each state change does at the seam
         expect(links[0].searchParams.get("hookId")).to.equal(requestId);
       });
 
+      it("leads the mail to confirm to the storefront where there is one, at the first of the dates", async function () {
+        const before = process.env.STORE_FRONT_URL;
+        process.env.STORE_FRONT_URL = "https://store.example.test";
+        try {
+          const ids = await seriesWithTwoLeft();
+
+          const res = await requestCancellation(ids[4]);
+
+          expect(res.status).to.equal(201);
+          const [requestId] = requestIdsOf([ids[3]]);
+          expect(linksOf(lastMail().html).map(({ href }) => href)).to.include(
+            `https://store.example.test/cancellation/${TENANT}/${ids[3]}/confirm?hookId=${requestId}`,
+          );
+        } finally {
+          if (before === undefined) delete process.env.STORE_FRONT_URL;
+          else process.env.STORE_FRONT_URL = before;
+        }
+      });
+
       it("leaves out a date deleted before that its series still names", async function () {
         const ids = await series(3);
         h.store.delete(ids[2]);
