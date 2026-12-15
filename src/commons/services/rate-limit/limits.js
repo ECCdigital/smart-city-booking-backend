@@ -125,6 +125,76 @@ function cancellationLinkPerIp(ip) {
   };
 }
 
+/**
+ * The address entered at the sign-in as one key. Each character is folded by
+ * itself over its upper case: the lookup of the account folds case as Unicode
+ * does and finds `user@…` for `uſer@…` (U+017F) too, which lower case alone
+ * would count apart. A character whose upper case is several stays: `ß` is
+ * not `ss` to the lookup, so both addresses can have an account.
+ */
+const signinSubject = (id) =>
+  normalizeSubject(
+    Array.from(String(id), (character) => {
+      const upper = character.toUpperCase();
+      return Array.from(upper).length === 1 ? upper : character;
+    }).join(""),
+  );
+
+/**
+ * Wrong passwords per address entered, with an account or without: 10 in 15
+ * minutes and 50 in 24 hours, both at once. The long window comes first: a
+ * refusal names the wait of the first limit passed, and once both are spent
+ * the short wait would end in a second refusal.
+ */
+function signinPerAccount(id) {
+  return [
+    {
+      key: `signin:account:long:${signinSubject(id)}`,
+      ...limitFrom("RATE_LIMIT_SIGNIN_PER_ACCOUNT_LONG", 50, 86400),
+    },
+    {
+      key: `signin:account:short:${signinSubject(id)}`,
+      ...limitFrom("RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT", 10, 900),
+    },
+  ];
+}
+
+/** Wrong passwords per IP: 100 in 15 minutes, on top of the account limits. */
+function signinPerIp(ip) {
+  return {
+    key: `signin:ip:${ip}`,
+    ...limitFrom("RATE_LIMIT_SIGNIN_PER_IP", 100, 900),
+  };
+}
+
+/**
+ * Wrong secrets per card, at the sign-in and the registration: 10 in 15
+ * minutes and 50 in 24 hours, both at once, the long window first as above.
+ * App and number are one JSON list in the key, so no two pairs read alike;
+ * the number is normalized, as the card app may take it in any spelling.
+ */
+function cardSigninPerCard(appId, publicId) {
+  const card = JSON.stringify([appId, normalizeSubject(publicId)]);
+  return [
+    {
+      key: `card-signin:card:long:${card}`,
+      ...limitFrom("RATE_LIMIT_CARD_SIGNIN_PER_CARD_LONG", 50, 86400),
+    },
+    {
+      key: `card-signin:card:short:${card}`,
+      ...limitFrom("RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT", 10, 900),
+    },
+  ];
+}
+
+/** Wrong secrets per IP: 100 in 15 minutes, on top of the card limits. */
+function cardSigninPerIp(ip) {
+  return {
+    key: `card-signin:ip:${ip}`,
+    ...limitFrom("RATE_LIMIT_CARD_SIGNIN_PER_IP", 100, 900),
+  };
+}
+
 /** Successful tenant self-creations per user: 3 per rolling 24 hours. */
 function tenantSelfCreationPerUser(userId) {
   return {
@@ -212,6 +282,10 @@ module.exports = {
   forgotPasswordPerIp,
   cancellationLinkPerBooking,
   cancellationLinkPerIp,
+  signinPerAccount,
+  signinPerIp,
+  cardSigninPerCard,
+  cardSigninPerIp,
   tenantSelfCreationPerUser,
   geoPerUser,
   geoOutbound,
