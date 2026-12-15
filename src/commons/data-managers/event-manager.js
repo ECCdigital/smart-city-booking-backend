@@ -253,9 +253,16 @@ class EventManager {
    *
    * @param {string} tenantId Identifier of the tenant
    * @param {string} mediaId Identifier of the medium
+   * @param {Object} [options]
+   * @param {boolean} [options.wantingPublication] Only events with a
+   *   publication wish (`wantsPublicationQuery`)
    * @returns {Promise<Array<{id: string, title: string}>>} Usage sites
    */
-  static async getMediaUsage(tenantId, mediaId) {
+  static async getMediaUsage(
+    tenantId,
+    mediaId,
+    { wantingPublication = false } = {},
+  ) {
     if (!mediaId) {
       return [];
     }
@@ -270,6 +277,8 @@ class EventManager {
           { "images.mediaId": mediaId },
           { "attachments.reference.mediaId": mediaId },
         ],
+        // Under `$and`: the wish is an `$or` of its own.
+        ...(wantingPublication && { $and: [wantsPublicationQuery()] }),
       },
       { id: 1, "information.name": 1 },
     ).lean();

@@ -178,9 +178,11 @@
       its booking instead, and a `visibility` sent for one is ignored — access
       to a booking document follows the booking alone.
 
-      `visibility: "intern"` is refused while the medium is shown to anonymous
-      visitors — the instance branding, an image Block of the Hero Layout or
-      the Hero Background.
+      `visibility: "intern"` is refused while something that takes public
+      media only holds the medium — a bookable or an event with a publication
+      wish (`isPublic` or `isListedInCatalog`, whatever the review of the offer
+      decided), a legal document of the tenant, the instance branding, an image
+      Block of the Hero Layout or the Hero Background.
     security:
       - bearerAuth: []
     parameters:
@@ -213,8 +215,9 @@
         description: No such medium in this tenant
       "409":
         description: |
-          `visibility: "intern"` on a medium anonymous visitors are shown. The
-          body is the usage proof of those sites alone — branding and `hero` —
+          `visibility: "intern"` on a medium held where only public media are
+          taken. The body is the usage proof of those sites alone — `bookable`
+          and `event` with a publication wish, `tenant`, branding and `hero` —
           in the shape of `GET /media/{id}/usage`.
         content:
           application/json:

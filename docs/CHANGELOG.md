@@ -19,6 +19,7 @@ Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. 
 
 ### Changed
 
+- A medium in public use stays public ([ECCdigital/tickets#181](https://github.com/ECCdigital/tickets/issues/181)): `PATCH /api/v2/:tenant/media/:id` with `visibility: "intern"` answers `409 media_in_use` with the usage proof also while a bookable or an event with a publication wish (`isPublic` or `isListedInCatalog`) or a legal document of the tenant holds the medium, as before for the branding and the Hero. Before, visitors without a sign-in could no longer load it there, and nothing warned of it. An offer without the wish, a booking and the legal documents of the instance do not block
 - Confirming a cancellation request ([ECCdigital/tickets#1710](https://github.com/ECCdigital/tickets/issues/1710)): with `STORE_FRONT_URL` the link of the second mail leads to the storefront; links sent before still cancel. It is refused after the end and where the policy now forbids it
 - **Breaking**: a cancellation request takes the signed token of the cancellation link ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)), else `404`; `reason` is mandatory, an IBAN or BIC given is checked. With `STORE_FRONT_URL` the link leads to the storefront; links sent before no longer take a request
 - At most one cancellation request is open per booking ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a new one replaces every older one with its bank details, and the link of a replaced one answers `404`
