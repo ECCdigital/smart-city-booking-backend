@@ -12,6 +12,7 @@ const sinon = require("sinon");
 
 const {
   installHarness,
+  adminForm,
   checkoutBody,
   TENANT,
   ADMIN,
@@ -176,6 +177,75 @@ describe("the open cancellation request", function () {
       second,
     ]);
     expect(h.takeEffects()).to.deep.equal([]);
+  });
+
+  describe("that replaced another one while the booking was written stays:", function () {
+    const unpaidBooking = async () => {
+      const id = await booking("auto-room");
+      h.clearEffects();
+      return id;
+    };
+    const writes = [
+      [
+        "the payment",
+        unpaidBooking,
+        (id) => send(ADMIN, `bookings/${id}/pay`),
+        "confirmed",
+      ],
+      [
+        "the confirmation of a requested booking",
+        () => booking("room"),
+        (id) =>
+          api().get(`/api/${TENANT}/bookings/${id}/commit`).set(h.as(ADMIN)),
+        "payment_due",
+      ],
+      [
+        "a change by the administration",
+        paidBooking,
+        (id) =>
+          api()
+            .put(`/api/${TENANT}/bookings`)
+            .set(h.as(ADMIN))
+            .send(adminForm(h.stored(id), { comment: "geändert" })),
+        "confirmed",
+      ],
+    ];
+
+    for (const [name, make, write, status] of writes) {
+      it(name, async function () {
+        const id = await make();
+        const first = await requestCancel(id);
+        let second;
+        beforeTheWrite(async () => {
+          second = await requestCancel(id, SECOND_IBAN);
+        });
+
+        expect((await write(id)).status).to.be.within(200, 201);
+
+        expect(h.stored(id).status).to.equal(status);
+        expect(hooksOf(id, "REJECT").map((hook) => hook.id)).to.deep.equal([
+          second,
+        ]);
+        expect((await release(id, first)).status).to.equal(404);
+      });
+    }
+
+    it("the payment of a series", async function () {
+      const { groupId, ids } = await series("auto-room");
+      await requestCancel(ids[0]);
+      let second;
+      beforeTheWrite(async () => {
+        second = await requestCancel(ids[0], SECOND_IBAN);
+      });
+
+      const res = await send(ADMIN, `group-bookings/${groupId}/pay`);
+
+      expect(res.status).to.equal(200);
+      expect(h.stored(ids[0]).status).to.equal("confirmed");
+      expect(hooksOf(ids[0], "REJECT").map((hook) => hook.id)).to.deep.equal([
+        second,
+      ]);
+    });
   });
 
   describe("goes with its bank details whatever ends the booking:", function () {

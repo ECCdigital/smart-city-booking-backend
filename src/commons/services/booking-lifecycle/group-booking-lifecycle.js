@@ -278,10 +278,10 @@ function createGroupBookingLifecycle(adapters) {
   }
 
   /**
-   * The persist write of every member, from the state it is in and, with
-   * `expectHook`, only while it carries that hook.
+   * The persist write of every member, from the state it is in; `options`
+   * as those of `store.save`.
    */
-  function saveEach(bookings, from, transition, expectHook = null) {
+  function saveEach(bookings, from, transition, options = {}) {
     return bookings.map((booking) =>
       step(
         PHASE.PERSIST,
@@ -291,7 +291,7 @@ function createGroupBookingLifecycle(adapters) {
           store.save(booking, {
             expectStatus: from,
             transition,
-            ...(expectHook && { expectHook }),
+            ...options,
           }),
         { bookingId: booking.id },
       ),
@@ -690,7 +690,10 @@ function createGroupBookingLifecycle(adapters) {
     const pastRequest = () => from !== STATUS.REQUESTED || `state_${from}`;
 
     return runPipeline(ctxOf(run, group, bookings, from), [
-      ...saveEach(bookings, from, transition, expectHook),
+      ...saveEach(bookings, from, transition, {
+        writeHooks: true,
+        ...(expectHook && { expectHook }),
+      }),
       ...accessEach(bookings, "revoke"),
       step(
         PHASE.DOCUMENT,
@@ -916,6 +919,7 @@ function createGroupBookingLifecycle(adapters) {
               expectStatus: from.get(booking.id),
               transition,
               unset: ["cancellationRefund"],
+              writeHooks: true,
             }),
           { bookingId: booking.id },
         ),
@@ -1188,6 +1192,7 @@ function createGroupBookingLifecycle(adapters) {
             store.save(booking, {
               expectStatus: from,
               transition,
+              writeHooks: true,
               expectHook: seenWithdrawalRequestCondition(
                 requests.get(booking.id),
               ),

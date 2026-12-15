@@ -131,7 +131,14 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
     },
     async save(
       booking,
-      { expectStatus, transition, unset = [], hook, expectHook } = {},
+      {
+        expectStatus,
+        transition,
+        unset = [],
+        hook,
+        expectHook,
+        writeHooks = false,
+      } = {},
     ) {
       store.calls.push({
         op: "save",
@@ -161,6 +168,7 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
       const previous = clone(row);
       // A hook alone is written without the rest of the booking.
       const next = hook ? clone({ ...row, hooks }) : toDocument(booking);
+      if (!hook && !writeHooks) next.hooks = clone(row.hooks || []);
       for (const field of unset) {
         delete next[field];
       }

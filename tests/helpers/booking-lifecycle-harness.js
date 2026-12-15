@@ -600,7 +600,13 @@ async function installHarness({
       }
       // `updateOne(filter, document)` is a `$set` of the document's fields:
       // what the document does not carry stays as it was.
-      const merged = { ...(store.get(entity.id) || {}), ...toDocument(entity) };
+      // The hooks are the lifecycle's: only a new booking brings its own.
+      const current = store.get(entity.id);
+      const merged = {
+        ...(current || {}),
+        ...toDocument(entity),
+        ...(current && { hooks: current.hooks }),
+      };
       for (const field of unset) {
         delete merged[field];
       }
@@ -649,7 +655,11 @@ async function installHarness({
       }
       const merged = hooks
         ? clone({ ...previous, hooks })
-        : { ...previous, ...toDocument(entity) };
+        : {
+            ...previous,
+            ...toDocument(entity),
+            ...(!options.writeHooks && { hooks: previous.hooks }),
+          };
       for (const field of unset) {
         delete merged[field];
       }

@@ -68,9 +68,10 @@ const store = {
 
   /**
    * @param {Object} booking The booking to store
-   * @param {{ expectStatus: string, transition: string, unset?: string[], hook?: { push?: Object, pull?: Object, replace?: Object, conflict?: string }, expectHook?: { type: string, id: string|null, conflict: string } }} options
+   * @param {{ expectStatus: string, transition: string, unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object, conflict?: string }, expectHook?: { type: string, id: string|null, conflict: string } }} options
    *   The state the stored booking must be in, the transition for the guard
-   *   error, and fields the write removes from the document; or, with
+   *   error, fields the write removes from the document and whether it
+   *   writes the hooks, which else stay as stored; or, with
    *   `hook`, the one hook written instead of the booking
    *   (`BookingManager.storeBookingIfStatus`) and the code of the conflict
    *   where the booking is in its state but the hook does not fit - a
@@ -85,7 +86,14 @@ const store = {
    */
   async save(
     booking,
-    { expectStatus, transition, unset = [], hook, expectHook } = {},
+    {
+      expectStatus,
+      transition,
+      unset = [],
+      writeHooks = false,
+      hook,
+      expectHook,
+    } = {},
   ) {
     if (!expectStatus) {
       throw new Error(
@@ -95,7 +103,13 @@ const store = {
     const previous = await BookingManager.storeBookingIfStatus(
       booking,
       expectStatus,
-      hook ? { hook } : { unset, ...(expectHook && { expectHook }) },
+      hook
+        ? { hook }
+        : {
+            unset,
+            ...(writeHooks && { writeHooks }),
+            ...(expectHook && { expectHook }),
+          },
     );
     if (previous) {
       return previous;

@@ -156,7 +156,7 @@ describe("booking lifecycle adapters", function () {
       ).to.equal(true);
     });
 
-    it("save passes the fields to remove on to the conditional write", async function () {
+    it("save passes the fields to remove and that it writes the hooks on to the conditional write", async function () {
       const storeBookingIfStatus = sinon
         .stub(BookingManager, "storeBookingIfStatus")
         .resolves({ id: "B-1" });
@@ -165,10 +165,12 @@ describe("booking lifecycle adapters", function () {
         expectStatus: "cancelled",
         transition: "reinstate",
         unset: ["cancellationRefund"],
+        writeHooks: true,
       });
 
       expect(storeBookingIfStatus.firstCall.args[2]).to.deep.equal({
         unset: ["cancellationRefund"],
+        writeHooks: true,
       });
     });
 

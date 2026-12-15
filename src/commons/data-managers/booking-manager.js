@@ -64,18 +64,26 @@ const WRITTEN_APART = Object.freeze([
 ]);
 
 /**
- * A booking split for a write: `rest` to set, `onInsert` the fields of
- * customer uploads and notices it carries, for a new booking alone.
- * Leaves the entity as it is.
+ * The hooks, the open requests of a booking: a write of the whole booking
+ * leaves them alone unless it means to change them, so a request that came
+ * in since the booking was read is not undone. A restore puts them back.
+ */
+const HOOKS_FIELD = "hooks";
+
+/**
+ * A booking split for a write: `rest` to set, `onInsert` the fields written
+ * apart it carries, for a new booking alone. Leaves the entity as it is.
  *
  * @param {Booking} bookingEntity
+ * @param {{ withHooks?: boolean }} [options] Whether the hooks are set too
  * @returns {{rest: Object, onInsert: Object}}
  */
-function splitForWrite(bookingEntity) {
+function splitForWrite(bookingEntity, { withHooks = false } = {}) {
+  const apart = withHooks ? WRITTEN_APART : [...WRITTEN_APART, HOOKS_FIELD];
   const rest = {};
   const onInsert = {};
   for (const [field, value] of Object.entries(bookingEntity)) {
-    if (!WRITTEN_APART.includes(field)) {
+    if (!apart.includes(field)) {
       rest[field] = value;
     } else if (value !== undefined) {
       onInsert[field] = value;
@@ -486,7 +494,7 @@ class BookingManager {
   }
 
   /**
-   * Store a booking (create or update)
+   * Store a booking (create or update). An existing one keeps its hooks.
    * @param {Booking|Object} booking Booking to store
    * @param {boolean} upsert Whether to create if not exists
    * @param {{ unset?: string[] }} [options] Optional fields to remove via $unset
@@ -504,8 +512,8 @@ class BookingManager {
     for (const field of unsetFields) {
       delete bookingEntity[field];
     }
-    // The fields of customer uploads only for a new booking: an existing
-    // one keeps what their atomic writes stored.
+    // The fields of customer uploads and the hooks only for a new booking:
+    // an existing one keeps what their own writes stored.
     const { rest, onInsert } = splitForWrite(bookingEntity);
     const update = { $set: rest, ...unsetOf(unsetFields) };
     if (upsert && Object.keys(onInsert).length > 0) {
@@ -538,9 +546,12 @@ class BookingManager {
    * the id `null`, none of that type: the acceptance of a withdrawal takes
    * over the request the staff saw, not one that replaced it.
    *
+   * The hooks of the stored booking stay as they are, unless `writeHooks`
+   * says that the transition changes them - one that ends the open requests.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[], hook?: { push?: Object, pull?: Object, replace?: Object }, expectHook?: { type: string, id: string|null } }} [options]
+   * @param {{ unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object }, expectHook?: { type: string, id: string|null } }} [options]
    *   Fields to remove from the document with the write (`reinstate` drops
    *   the refund audit), or the one hook to add, to remove or to put in place
    *   of those of its type, or the hook the stored booking must carry
@@ -568,7 +579,9 @@ class BookingManager {
     }
     // Never the fields of customer uploads and notices: the booking
     // exists, and they are their atomic writes'.
-    const { rest } = splitForWrite(bookingEntity);
+    const { rest } = splitForWrite(bookingEntity, {
+      withHooks: options.writeHooks === true,
+    });
     const update = { $set: rest, ...unsetOf(unsetFields) };
 
     return await BookingModel.findOneAndUpdate(
@@ -734,7 +747,7 @@ class BookingManager {
    * @returns {Promise<void>}
    */
   static async replaceBooking(document) {
-    const { rest: fields } = splitForWrite(document);
+    const { rest: fields } = splitForWrite(document, { withHooks: true });
     delete fields._id;
     delete fields.__v;
     // An update pipeline on the driver: the snapshot as a literal (no value

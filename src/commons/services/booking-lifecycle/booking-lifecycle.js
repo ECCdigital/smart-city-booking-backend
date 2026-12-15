@@ -933,6 +933,7 @@ function createBookingLifecycle(adapters) {
         store.save(booking, {
           expectStatus: from,
           transition,
+          writeHooks: true,
           ...(hookId && {
             expectHook: confirmedCancellationRequestCondition(hookId),
           }),
@@ -1102,6 +1103,7 @@ function createBookingLifecycle(adapters) {
           expectStatus: from,
           transition,
           unset: ["cancellationRefund"],
+          writeHooks: true,
         }),
       ),
       step(
@@ -1307,6 +1309,7 @@ function createBookingLifecycle(adapters) {
         store.save(booking, {
           expectStatus: from,
           transition,
+          writeHooks: true,
           expectHook: seenWithdrawalRequestCondition(seen),
         }),
       ),
