@@ -9,7 +9,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ### Changed
 
-- A medium in public use stays public ([ECCdigital/tickets#181](https://github.com/ECCdigital/tickets/issues/181)): `PATCH /api/v2/:tenant/media/:id` with `visibility: "intern"` answers `409 media_in_use` with the usage proof also while a bookable or an event with a publication wish (`isPublic` or `isListedInCatalog`) or a legal document of the tenant holds the medium, as before for the branding and the Hero. Before, the image or document vanished from the storefront and the mails without a warning. An offer without the wish, a booking and the legal documents of the instance do not block
+- A medium in public use stays public ([ECCdigital/tickets#181](https://github.com/ECCdigital/tickets/issues/181)): `PATCH /api/v2/:tenant/media/:id` with `visibility: "intern"` answers `409 media_in_use` with the usage proof also while a bookable or an event with a publication wish (`isPublic` or `isListedInCatalog`) or a legal document of the tenant holds the medium, as before for the branding and the Hero. Before, visitors without a sign-in could no longer load it there, and nothing warned of it. An offer without the wish, a booking and the legal documents of the instance do not block
 
 ### Security
 

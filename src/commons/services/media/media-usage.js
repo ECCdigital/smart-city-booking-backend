@@ -125,7 +125,7 @@ class MediaUsageService {
    * @param {string|null} params.tenantId - Tenant of the medium.
    * @param {string} params.mediaId - Id of the medium.
    * @returns {Promise<Array<{type: string, id: string|null, title: string}>>}
-   *   One entry per usage site, empty when nothing public holds the medium.
+   *   One entry per usage site, empty when none of these holds the medium.
    */
   static async findPublicUsage({ tenantId, mediaId }) {
     if (!mediaId) {

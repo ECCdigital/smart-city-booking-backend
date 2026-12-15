@@ -53,11 +53,12 @@ function valuesAt(value, [key, ...rest]) {
   return valuesAt(value[key], rest);
 }
 
-/** Whether a stored record meets a filter of equalities, `$and` and `$or`. */
+/** Whether a stored record meets a filter of equalities, `$and` and `$or`; others throw. */
 function matches(record, filter) {
   return Object.entries(filter).every(([key, wanted]) => {
     if (key === "$and") return wanted.every((part) => matches(record, part));
     if (key === "$or") return wanted.some((part) => matches(record, part));
+    assert.notStrictEqual(typeof wanted, "object", `operator at ${key}`);
     return valuesAt(record, key.split(".")).includes(wanted);
   });
 }
@@ -398,7 +399,7 @@ describe("media usage proof", function () {
       ]);
     });
 
-    describe("the sites an anonymous visitor sees", function () {
+    describe("the sites that keep a medium public", function () {
       it("are the branding and the Hero, not the legal documents of the instance", async function () {
         stubUnused();
         InstanceManager.getBrandingMediaUsage.resolves([
