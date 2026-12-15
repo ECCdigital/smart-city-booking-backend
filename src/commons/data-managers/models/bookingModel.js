@@ -46,6 +46,15 @@ BookingSchema.index(
     },
   },
 );
+// The link of a series' cancellation request names one date, which may be
+// gone or no longer carry it: the others are found by the hook.
+BookingSchema.index(
+  { "hooks.id": 1 },
+  {
+    name: "hooks_id_1",
+    partialFilterExpression: { "hooks.id": { $exists: true } },
+  },
+);
 
 BookingSchema.pre(
   "deleteOne",

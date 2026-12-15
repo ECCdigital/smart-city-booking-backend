@@ -1,26 +1,57 @@
 /**
- * What the routes of the confirmation read (glossary "Stornoanfrage"): the
- * request the link of the second mail names by its id, what confirming it
- * would cancel and refund now, and whether it still may. The controller
- * answers; the lifecycle cancels.
+ * The confirmation of a cancellation request (glossary "Stornoanfrage"):
+ * the request the link of the second mail names by its id, what confirming
+ * it would cancel and refund now, and the confirmation itself over the
+ * lifecycle. The controller answers.
  *
- * Both answers name bookings as a list, one entry for a single booking.
+ * Both answers name the dates the request was for as a list, one entry for
+ * a single booking. Of a series' request confirming cancels the dates that
+ * still carry it and can still be cancelled, state by state where they are
+ * in several, and leaves out the others.
  */
 
+const createComponentLogger = require("../../../middleware/logger");
 const BookingManager = require("../../data-managers/booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { decryptBankDetails } = require("../../utilities/bank-details");
 const { DOMAIN } = require("../authorization/reach");
+const {
+  TRIGGER,
+  bookingLifecycle,
+  groupBookingLifecycle,
+} = require("../booking-lifecycle");
 const { isPaidBooking } = require("../booking-lifecycle/booking-lifecycle");
 const BookingService = require("../checkout/booking-service");
-const { eventsOf } = require("./booking-end");
+const {
+  CancellationRefundService,
+} = require("../payment/cancellation-refund-service");
 const {
   assertNotBlocked,
   blockedReasonOf,
   bookingViewOf,
+  datesOf,
 } = require("./cancellation-request-service");
-const { NotFoundError } = require("../../../errors/BaseError");
+const { ConflictError, NotFoundError } = require("../../../errors/BaseError");
+
+const logger = createComponentLogger("cancellation-confirmation-service");
+
+/** What the confirmation did with a booking of the request. */
+const OUTCOME = Object.freeze({
+  CANCELLED: "cancelled",
+  /** Not cancelled: the same link may confirm it again. */
+  FAILED: "failed",
+  /** Not cancelled: there was nothing to confirm, `blockedReason` says why. */
+  LEFT_OUT: "left_out",
+});
+
+/** Why a date still live is none of its series' request any more. */
+const REQUEST_GONE = Object.freeze({
+  /** A newer request for this date alone waits for its own confirmation. */
+  REPLACED: "replaced",
+  /** The request went with a cancellation that was taken back. */
+  DROPPED: "dropped",
+});
 
 /** The fields of a refund preview where nothing can be cancelled. */
 const NO_REFUND = Object.freeze({
@@ -34,29 +65,61 @@ const NO_REFUND = Object.freeze({
   timeBeforeStart: null,
 });
 
-/**
- * The open request of the link with its booking and the events of that, or
- * `NotFoundError booking_hook_not_found`: the same for a request replaced,
- * confirmed or gone and for a booking that is not there, so no booking
- * number can be probed.
- *
- * @param {{ tenantId: string, bookingId: string, hookId: string }} link
- * @returns {Promise<{ request: Object, booking: Object, events: Object[] }>}
- */
-async function requestOfLink({ tenantId, bookingId, hookId }) {
-  const booking = await BookingManager.getBooking(bookingId, tenantId, DOMAIN);
-  const request = booking?.hooks?.find(
+/** The open cancellation request of a booking with the id, if it has it. */
+function requestAt(booking, hookId) {
+  return booking?.hooks?.find(
     ({ id, type }) => id === hookId && type === BOOKING_HOOK_TYPES.REJECT,
   );
-  if (!request) {
+}
+
+/**
+ * The open request of the link with the bookings it was for and their
+ * events, or `NotFoundError booking_hook_not_found`: the same for a request
+ * replaced, confirmed or gone and for a booking that is not there, so no
+ * booking number can be probed. The booking the link names may have lost
+ * the request of a series, or be deleted, while other dates carry it.
+ *
+ * @param {{ tenantId: string, bookingId: string, hookId: string }} link
+ * @returns {Promise<{ request: Object, series: { groupBookingId: string, bookingIds: string[] }|null, dates: { booking: Object, events: Object[] }[] }>}
+ *   `series` of the request of a series alone; its dates in the order of
+ *   the series, a deleted one left out
+ */
+async function requestOfLink({ tenantId, bookingId, hookId }) {
+  const named = await BookingManager.getBooking(bookingId, tenantId, DOMAIN);
+  const carrier = requestAt(named, hookId)
+    ? named
+    : await BookingManager.getBookingByHookId(tenantId, hookId, DOMAIN);
+  const request = requestAt(carrier, hookId);
+  const series = request?.payload?.series ?? null;
+  const bookingIds = series?.bookingIds ?? [carrier?.id];
+  if (!request || !bookingIds.includes(bookingId)) {
     throw new NotFoundError("booking_hook_not_found", { bookingId, hookId });
   }
-  return { request, booking, events: await eventsOf(booking) };
+  if (!series) {
+    return { request, series, dates: await datesOf([carrier]) };
+  }
+  const found = await BookingManager.getBookings(tenantId, bookingIds, DOMAIN);
+  const bookings = bookingIds
+    .map((id) => found.find((booking) => booking.id === id))
+    .filter(Boolean);
+  return { request, series, dates: await datesOf(bookings) };
+}
+
+/**
+ * Why confirming the request does not cancel the booking, `null` where it
+ * does: what became of the booking first, then of the request at it.
+ */
+function leftOutReasonOf(hookId, booking, events) {
+  const blockedReason = blockedReasonOf(booking, events);
+  if (blockedReason || requestAt(booking, hookId)) return blockedReason;
+  return booking.getHooksByType(BOOKING_HOOK_TYPES.REJECT).length > 0
+    ? REQUEST_GONE.REPLACED
+    : REQUEST_GONE.DROPPED;
 }
 
 /** A booking of the request: its state and what cancelling it now refunds. */
-function confirmationEntryOf(tenant, booking, events) {
-  const blockedReason = blockedReasonOf(booking, events);
+function confirmationEntryOf(tenant, hookId, { booking, events }) {
+  const blockedReason = leftOutReasonOf(hookId, booking, events);
   const cancellable = blockedReason === null;
   return {
     ...bookingViewOf(booking, events),
@@ -71,53 +134,167 @@ function confirmationEntryOf(tenant, booking, events) {
 }
 
 /**
+ * The refund of now over the dates confirming cancels. Their sum, for one
+ * date its whole preview: percentage, tier and time differ per date. What
+ * comes back for a paid date and what stays due for an unpaid one do not
+ * add up: where there are both, the sums are of the paid ones and
+ * `unpaidRefundPreview` has those of the others.
+ */
+function refundOf(cancellable) {
+  const sumOf = (entries) =>
+    CancellationRefundService.sumOf(
+      entries.map(({ refundPreview }) => refundPreview),
+    );
+  const paid = cancellable.filter((entry) => entry.paid);
+  const unpaid = cancellable.filter(
+    (entry) => !entry.paid && entry.refundPreview.originalAmountEur > 0,
+  );
+  return {
+    ...NO_REFUND,
+    ...(cancellable.length === 1 && cancellable[0].refundPreview),
+    ...(cancellable.length > 1 && sumOf(paid.length > 0 ? paid : cancellable)),
+    unpaidRefundPreview:
+      paid.length > 0 && unpaid.length > 0 ? sumOf(unpaid) : null,
+  };
+}
+
+/**
  * The preview of the confirmation. It names no more of the booker than the
  * page needs, nor the reason and the bank details of the request.
  *
  * @param {{ tenantId: string, bookingId: string, hookId: string }} link
  * @returns {Promise<Object>} The refund of now - its fields `null` where
  *   nothing can be cancelled - with `tenantName`, `paid`, `cancellable` and
- *   the `bookings`
+ *   the `bookings`, those left out too
  * @throws {NotFoundError} `booking_hook_not_found`
  */
 async function cancellationConfirmationOf(link) {
-  const { booking, events } = await requestOfLink(link);
+  const { dates } = await requestOfLink(link);
   const tenant = await TenantManager.getTenant(link.tenantId, DOMAIN);
-  const entry = confirmationEntryOf(tenant, booking, events);
+  const bookings = dates.map((date) =>
+    confirmationEntryOf(tenant, link.hookId, date),
+  );
+  const cancellable = bookings.filter((entry) => entry.cancellable);
   return {
-    bookingId: booking.id,
-    ...(entry.refundPreview ?? NO_REFUND),
+    ...refundOf(cancellable),
+    bookingId: link.bookingId,
     tenantName: tenant?.name ?? "",
-    paid: entry.paid,
-    cancellable: entry.cancellable,
-    bookings: [entry],
+    paid: (cancellable.length > 0 ? cancellable : bookings).some(
+      ({ paid }) => paid,
+    ),
+    cancellable: cancellable.length > 0,
+    bookings,
   };
 }
 
 /**
- * The request the link confirms, where its booking can still be cancelled:
- * its reason and bank details for the lifecycle, and its booking as the
- * answer names it. A booking no longer live is the lifecycle's to refuse
- * (409 `invalid_transition`).
+ * Confirms the request of the link: cancels what it asks for as the
+ * customer, at the refund of now.
  *
  * @param {{ tenantId: string, bookingId: string, hookId: string }} link
- * @returns {Promise<{ reason?: string, bankDetails: Object|null, booking: Object }>}
+ * @returns {Promise<Object[]>} The bookings of the request, each with its
+ *   `outcome` and, where it was left out, the `blockedReason`
  * @throws {NotFoundError} `booking_hook_not_found`
- * @throws {ConflictError} `booking_ended`
- * @throws {ForbiddenError} `booking_user_cancellation_disabled`
+ * @throws {ConflictError} `booking_ended` for a single booking,
+ *   `no_date_cancellable` for a series, and the lifecycle's
+ *   `invalid_transition` and `cancellation_request_changed`
+ * @throws {ForbiddenError} `booking_user_cancellation_disabled` for a
+ *   single booking
  */
-async function confirmableCancellationRequestOf(link) {
-  const { request, booking, events } = await requestOfLink(link);
-  assertNotBlocked(booking, events);
+async function confirmCancellationRequest(link) {
+  const { request, series, dates } = await requestOfLink(link);
   const { reason, bankDetails } = request.payload || {};
-  return {
+  const fields = {
+    trigger: TRIGGER.CUSTOMER,
+    hookId: link.hookId,
     reason,
     bankDetails: decryptBankDetails(bankDetails),
-    booking: bookingViewOf(booking, events),
   };
+  return series
+    ? await cancelDates(link, series, dates, fields)
+    : await cancelSingle(link, dates[0], fields);
+}
+
+/** A booking of the request as the answer of the confirmation names it. */
+function outcomeEntryOf({ booking, events }, outcome, blockedReason = null) {
+  return { ...bookingViewOf(booking, events), outcome, blockedReason };
+}
+
+/**
+ * Cancels the one booking of a request. One no longer live is the
+ * lifecycle's to refuse (409 `invalid_transition`).
+ */
+async function cancelSingle({ tenantId }, date, fields) {
+  assertNotBlocked(date.booking, date.events);
+  await bookingLifecycle.cancel(tenantId, date.booking.id, fields);
+  return [outcomeEntryOf(date, OUTCOME.CANCELLED)];
+}
+
+/**
+ * Cancels the dates of a series' request that are left, one cancellation
+ * per booking state, each standing for itself: where one fails, its dates
+ * keep the request and the others are cancelled all the same. A date alone
+ * in its state is cancelled as a single booking. Where every one fails it
+ * is the error of the first.
+ */
+async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
+  const leftOut = new Map();
+  const byState = new Map();
+  for (const { booking, events } of dates) {
+    const reason = leftOutReasonOf(fields.hookId, booking, events);
+    if (reason) {
+      leftOut.set(booking.id, reason);
+    } else {
+      byState.set(booking.status, [
+        ...(byState.get(booking.status) ?? []),
+        booking.id,
+      ]);
+    }
+  }
+  if (byState.size === 0) {
+    throw new ConflictError("no_date_cancellable", { bookingId });
+  }
+
+  const cancelled = new Set();
+  const errors = [];
+  for (const bookingIds of byState.values()) {
+    try {
+      if (bookingIds.length > 1) {
+        await groupBookingLifecycle.cancelRequested(
+          tenantId,
+          series.groupBookingId,
+          { ...fields, bookingIds },
+        );
+      } else {
+        await bookingLifecycle.cancel(tenantId, bookingIds[0], fields);
+      }
+      bookingIds.forEach((id) => cancelled.add(id));
+    } catch (err) {
+      errors.push(err);
+    }
+  }
+  if (cancelled.size === 0) throw errors[0];
+  for (const err of errors) {
+    // The answer is a success, so no request line names the error.
+    logger[err instanceof ConflictError ? "info" : "error"](
+      { err, tenantId, groupId: series.groupBookingId },
+      "Some dates of a confirmed cancellation request were not cancelled",
+    );
+  }
+
+  return dates.map((date) => {
+    const { id } = date.booking;
+    if (leftOut.has(id)) {
+      return outcomeEntryOf(date, OUTCOME.LEFT_OUT, leftOut.get(id));
+    }
+    return outcomeEntryOf(
+      date,
+      cancelled.has(id) ? OUTCOME.CANCELLED : OUTCOME.FAILED,
+    );
+  });
 }
 
 module.exports = {
   cancellationConfirmationOf,
-  confirmableCancellationRequestOf,
+  confirmCancellationRequest,
 };

@@ -355,6 +355,28 @@ class BookingManager {
   }
 
   /**
+   * A booking that carries a hook, where only the hook is known; any of
+   * them where several carry the same one, as the dates of a series'
+   * cancellation request do.
+   * @param {string} tenantId Identifier of the tenant
+   * @param {string} hookId
+   * @param {{reach: string, userId?: string|null}} scope The reach the
+   *   caller reads under (ADR 0002): `own` narrows to the user's own,
+   *   the domain says `DOMAIN`; none is a programming error
+   * @returns {Promise<Booking|null>} Booking or null
+   */
+  static async getBookingByHookId(tenantId, hookId, scope) {
+    const rawBooking = await BookingModel.findOne({
+      tenantId: tenantId,
+      "hooks.id": hookId,
+      ...condition(scope),
+    });
+    if (!rawBooking) return null;
+    const [booking] = await BookingManager._toEntities([rawBooking], scope);
+    return booking;
+  }
+
+  /**
    * Get all bookings related to a bookable object
    * @param {string} tenantId Identifier of the tenant
    * @param {string} bookableId Bookable ID

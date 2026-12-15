@@ -200,6 +200,7 @@ describe("the confirmation of a cancellation request", function () {
               timeBegin: TIME_BEGIN,
               timeEnd: TIME_END,
               outcome: "cancelled",
+              blockedReason: null,
             },
           ],
         });
@@ -224,7 +225,15 @@ describe("the confirmation of a cancellation request", function () {
       const res = await preview(id, hookId);
 
       expect(res.status).to.equal(200);
-      const { bookings, tenantName, paid, cancellable, ...refund } = res.body;
+      const {
+        bookings,
+        tenantName,
+        paid,
+        cancellable,
+        unpaidRefundPreview,
+        ...refund
+      } = res.body;
+      expect(unpaidRefundPreview).to.equal(null);
       const { hoursBeforeStart, timeBeforeStart, ...amounts } = refund;
       expect(hoursBeforeStart).to.be.a("number");
       expect(timeBeforeStart).to.have.all.keys("days", "hours");
@@ -360,6 +369,7 @@ describe("the confirmation of a cancellation request", function () {
       expect(res.body).to.deep.equal({
         bookingId: id,
         ...NO_REFUND,
+        unpaidRefundPreview: null,
         tenantName: "Stadt Musterhausen",
         paid: true,
         cancellable: false,

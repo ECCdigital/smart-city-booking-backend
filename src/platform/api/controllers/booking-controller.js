@@ -62,7 +62,7 @@ const {
 } = require("../../../commons/services/booking/withdrawal-request");
 const {
   cancellationConfirmationOf,
-  confirmableCancellationRequestOf,
+  confirmCancellationRequest,
 } = require("../../../commons/services/booking/cancellation-confirmation-service");
 const {
   cancellationFormOf,
@@ -985,29 +985,21 @@ class BookingController {
    * `booking_hook_not_found`), the end of the booking (409 `booking_ended`)
    * and its policy (403 `booking_user_cancellation_disabled`), its state
    * (the lifecycle's 409 `invalid_transition`), the request again at the
-   * write (409 `cancellation_request_changed`). Answers the bookings
-   * confirmed, each with its `outcome`.
+   * write (409 `cancellation_request_changed`). The request of a series
+   * cancels its dates that are left, also where the booking of the link is
+   * not one of them; none left is the 409 `no_date_cancellable` in place of
+   * end and policy. Answers the bookings of the request, each with its
+   * `outcome`: of a series some may have failed.
    */
   static async releaseBookingHook(request, response) {
     try {
       const { tenant, id, hookId } = request.params;
-      const { reason, bankDetails, booking } =
-        await confirmableCancellationRequestOf({
-          tenantId: tenant,
-          bookingId: id,
-          hookId,
-        });
-
-      await bookingLifecycle.cancel(tenant, id, {
-        trigger: TRIGGER.CUSTOMER,
-        reason,
+      const bookings = await confirmCancellationRequest({
+        tenantId: tenant,
+        bookingId: id,
         hookId,
-        bankDetails,
       });
-
-      return response
-        .status(200)
-        .send({ bookings: [{ ...booking, outcome: "cancelled" }] });
+      return response.status(200).send({ bookings });
     } catch (err) {
       answerTransitionError(err, response, {
         code: "booking_rejection_failed",

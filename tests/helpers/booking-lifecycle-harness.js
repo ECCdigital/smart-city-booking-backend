@@ -570,6 +570,17 @@ async function installHarness({
         .map((doc) => new Booking(clone(doc))),
     );
   sinon
+    .stub(BookingManager, "getBookingByHookId")
+    .callsFake(async (tenantId, hookId, scope) => {
+      const doc = [...store.values()].find(
+        (stored) =>
+          ofTenant(stored, tenantId) &&
+          withinReach(stored, scope) &&
+          (stored.hooks || []).some(({ id }) => id === hookId),
+      );
+      return doc ? entityFor(doc, scope) : null;
+    });
+  sinon
     .stub(BookingManager, "storeBooking")
     .callsFake(async (booking, upsert, options = {}) => {
       const entity =

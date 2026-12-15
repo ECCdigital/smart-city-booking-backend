@@ -64,6 +64,7 @@ const {
   withoutWithdrawalRequest,
 } = require("../booking/withdrawal-request");
 const {
+  confirmedCancellationRequestCondition,
   withoutCancellationRequest,
 } = require("../booking/cancellation-request");
 const { withdrawableOf } = require("../booking/booking-withdrawal");
@@ -276,14 +277,22 @@ function createGroupBookingLifecycle(adapters) {
     return tenant;
   }
 
-  /** The persist write of every member, from the state it is in. */
-  function saveEach(bookings, from, transition) {
+  /**
+   * The persist write of every member, from the state it is in and, with
+   * `expectHook`, only while it carries that hook.
+   */
+  function saveEach(bookings, from, transition, expectHook = null) {
     return bookings.map((booking) =>
       step(
         PHASE.PERSIST,
         "store",
         "save",
-        () => store.save(booking, { expectStatus: from, transition }),
+        () =>
+          store.save(booking, {
+            expectStatus: from,
+            transition,
+            ...(expectHook && { expectHook }),
+          }),
         { bookingId: booking.id },
       ),
     );
@@ -620,6 +629,102 @@ function createGroupBookingLifecycle(adapters) {
   }
 
   /**
+   * What every cancellation of members in one shared state does: each
+   * written with its own refund audit and without its open requests, then
+   * revoked, one document for them all, the workflow told per member, one
+   * mail. `rejection` says whether it turns down requests; `expectHook` is
+   * the request each member has to carry at the write.
+   */
+  function cancelMembers(
+    run,
+    { group, bookings, from, tenant },
+    {
+      reason,
+      bankDetails,
+      refundPercentage,
+      cancelledByUserId = null,
+      cancelledAt,
+      withDocument = true,
+      rejection = false,
+      expectHook = null,
+    },
+  ) {
+    const { transition, tenantId, trigger } = run;
+    const at = cancelledAt ?? clock();
+    const refunds = bookings.map((booking) => {
+      booking.status = nextStateOf(run, group, from, booking);
+      booking.rejectionReason = reason;
+      // A cancellation ends every open request, its bank details too.
+      booking.hooks = withoutCancellationRequest(
+        withoutWithdrawalRequest(booking.hooks),
+      );
+      const refund = CancellationRefundService.calculate({
+        tenant,
+        booking,
+        cancelledAt: at,
+        origin: REFUND_ORIGIN[trigger],
+        refundPercentage,
+        cancelledByUserId,
+        rejection,
+      });
+      booking.cancellationRefund = CancellationRefundService.toBookingAudit(
+        refund,
+        { status: booking.status, cancelledFrom: from },
+      );
+      return { bookingId: booking.id, ...refund };
+    });
+    const files = [];
+
+    const notice = noticeOf(tenantId, group);
+    const isRejection = () => rejection || SKIP_REASON.CANCELLATION;
+    const isCancellation = () => !rejection || SKIP_REASON.REJECTION;
+    const wanted = () => withDocument || SKIP_REASON.WITHOUT_DOCUMENT;
+    // A series of requests has no receipt to cancel, whoever ends it.
+    const pastRequest = () => from !== STATUS.REQUESTED || `state_${from}`;
+
+    return runPipeline(ctxOf(run, group, bookings, from), [
+      ...saveEach(bookings, from, transition, expectHook),
+      ...accessEach(bookings, "revoke"),
+      step(
+        PHASE.DOCUMENT,
+        "documents",
+        "issue",
+        async () => {
+          const issued = await documents.issue({
+            tenantId,
+            bookingIds: group.bookingIds,
+            type: "cancellation",
+            groupBookingId: group.id,
+            bookings,
+            options: {
+              alreadyPaid: from === STATUS.CONFIRMED,
+              bankDetails: refundBankDetails(bankDetails, from) || undefined,
+              cancellationReason: reason,
+              refundCalculations: refunds,
+            },
+          });
+          files.push(issued.file);
+          return issued;
+        },
+        {
+          when: all(wanted, isCancellation, pastRequest, pricedGroup(bookings)),
+        },
+      ),
+      ...emitEach(bookings, WORKFLOW_EVENT.REJECT, trigger),
+      notice(
+        "BOOKING_REJECTION",
+        { attachments: files, reason },
+        { when: isRejection },
+      ),
+      notice(
+        "BOOKING_CANCEL",
+        { attachments: files, reason },
+        { when: isCancellation },
+      ),
+    ]);
+  }
+
+  /**
    * The cancellation of a group (spec part 2, sections 8 and 9): every
    * member `requested → rejected`, `payment_due | confirmed → cancelled`,
    * each with the reason and its own refund audit with the state cancelled
@@ -658,75 +763,70 @@ function createGroupBookingLifecycle(adapters) {
       load(run),
       loadTenant(tenantId),
     ]);
-    const at = cancelledAt ?? clock();
-    const rejection = from === STATUS.REQUESTED;
-    const refunds = bookings.map((booking) => {
-      booking.status = nextStateOf(run, group, from, booking);
-      booking.rejectionReason = reason;
-      // A cancellation ends every open request, its bank details too.
-      booking.hooks = withoutCancellationRequest(
-        withoutWithdrawalRequest(booking.hooks),
-      );
-      const refund = CancellationRefundService.calculate({
-        tenant,
-        booking,
-        cancelledAt: at,
-        origin: REFUND_ORIGIN[trigger],
+    return cancelMembers(
+      run,
+      { group, bookings, from, tenant },
+      {
+        reason,
+        bankDetails,
         refundPercentage,
         cancelledByUserId,
-        rejection,
-      });
-      booking.cancellationRefund = CancellationRefundService.toBookingAudit(
-        refund,
-        { status: booking.status, cancelledFrom: from },
-      );
-      return { bookingId: booking.id, ...refund };
-    });
-    const files = [];
+        cancelledAt,
+        withDocument,
+        rejection: from === STATUS.REQUESTED,
+      },
+    );
+  }
 
-    const notice = noticeOf(tenantId, group);
-    const isRejection = () => rejection || SKIP_REASON.CANCELLATION;
-    const isCancellation = () => !rejection || SKIP_REASON.REJECTION;
-    const wanted = () => withDocument || SKIP_REASON.WITHOUT_DOCUMENT;
+  /**
+   * The cancellation of some dates of a series by their booker, who
+   * confirmed the cancellation request `hookId` they share (glossary
+   * "Stornoanfrage"): those `bookingIds` names, the other dates untouched -
+   * which ones can still be cancelled decides
+   * `cancellation-confirmation-service.js`. As `cancel`, with one document
+   * and one mail over those dates alone, but a date still requested is
+   * cancelled, not rejected: refunded by the tiers and mailed as a
+   * cancellation, without a document. They must share one state; dates in
+   * several are cancelled state by state, each call standing for itself.
+   * Each is written only while it carries that very request
+   * (`ConflictError cancellation_request_changed`); where one write fails,
+   * every date of the call has back what it had, the request too.
+   *
+   * @param {string} tenantId
+   * @param {string} groupBookingId
+   * @param {{ trigger: string, hookId: string, bookingIds: string[], reason?: string, bankDetails?: Object|null }} options
+   * @returns {Promise<Object>} The outcome
+   */
+  async function cancelRequested(
+    tenantId,
+    groupBookingId,
+    {
+      trigger,
+      actorId = null,
+      hookId,
+      bookingIds,
+      reason = "",
+      bankDetails = null,
+    } = {},
+  ) {
+    const transition = TRANSITION.CANCEL;
+    assertTrigger(transition, trigger);
+    const run = runOf(transition, tenantId, groupBookingId, trigger, actorId);
 
-    return runPipeline(ctxOf(run, group, bookings, from), [
-      ...saveEach(bookings, from, transition),
-      ...accessEach(bookings, "revoke"),
-      step(
-        PHASE.DOCUMENT,
-        "documents",
-        "issue",
-        async () => {
-          const issued = await documents.issue({
-            tenantId,
-            bookingIds: group.bookingIds,
-            type: "cancellation",
-            groupBookingId: group.id,
-            bookings,
-            options: {
-              alreadyPaid: from === STATUS.CONFIRMED,
-              bankDetails: refundBankDetails(bankDetails, from) || undefined,
-              cancellationReason: reason,
-              refundCalculations: refunds,
-            },
-          });
-          files.push(issued.file);
-          return issued;
-        },
-        { when: all(wanted, isCancellation, pricedGroup(bookings)) },
-      ),
-      ...emitEach(bookings, WORKFLOW_EVENT.REJECT, trigger),
-      notice(
-        "BOOKING_REJECTION",
-        { attachments: files, reason },
-        { when: isRejection },
-      ),
-      notice(
-        "BOOKING_CANCEL",
-        { attachments: files, reason },
-        { when: isCancellation },
-      ),
+    const [{ group, bookings }, tenant] = await Promise.all([
+      loadMembers(tenantId, groupBookingId, bookingIds),
+      loadTenant(tenantId),
     ]);
+    const from = sharedStatusOf(run, bookings);
+    return cancelMembers(
+      run,
+      { group, bookings, from, tenant },
+      {
+        reason,
+        bankDetails,
+        expectHook: confirmedCancellationRequestCondition(hookId),
+      },
+    );
   }
 
   /**
@@ -862,7 +962,11 @@ function createGroupBookingLifecycle(adapters) {
 
     const hook = BookingHook.create({
       type: BOOKING_HOOK_TYPES.REJECT,
-      payload: cancellationRequestPayloadOf({ reason, bankDetails }, from),
+      payload: {
+        ...cancellationRequestPayloadOf({ reason, bankDetails }, from),
+        // Which dates the request was for, also once one no longer has it.
+        series: { groupBookingId, bookingIds: group.bookingIds },
+      },
     });
     // As the booker's cancellation would refund each of them now.
     const cancelledAt = clock();
@@ -1207,6 +1311,7 @@ function createGroupBookingLifecycle(adapters) {
     confirm,
     pay,
     cancel,
+    cancelRequested,
     reinstate,
     sendPaymentLink,
     requestCancel,
