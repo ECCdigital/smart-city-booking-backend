@@ -126,6 +126,12 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 - An admin edit of a booking (`PUT /api/:tenant/bookings`) keeps the owner `assignedUserId` the booking was created with ([ECCdigital/tickets#484](https://github.com/ECCdigital/tickets/issues/484)): before, the first mail of the form became the owner, so a guest booking fell silently to the account of that mail and a booking of an account left the customer's list when the mail changed. The first mail as owner applies only when a manual booking is created
 - A manual booking follows its corrected mail ([ECCdigital/tickets#563](https://github.com/ECCdigital/tickets/issues/563)): when an admin edit changes the first address of a manual booking's mail (`bookedVia: admin`), the owner `assignedUserId` moves to the new address, so the account of a mistyped address no longer sees the booking. Bookings of an account, guest bookings and bookings without a Buchungsweg keep their owner. See the [upgrade notes](migrations/v4.4-upgrade.md#owner-of-a-booking-after-an-admin-edit)
 
+## [4.3.6] — 2026-12-15
+
+### Fixed
+
+- The Admin UI saves title, alt text, tags and visibility of a medium also when it calls the API directly on another origin, without the BFF ([ECCdigital/tickets#1720](https://github.com/ECCdigital/tickets/issues/1720)): `Access-Control-Allow-Methods` names `PATCH`. Before, the browser blocked `PATCH /api/v2/:tenant/media/:id` and the same route of the instance before they reached the backend
+
 ## [4.3.5] — 2026-12-07
 
 ### Fixed
