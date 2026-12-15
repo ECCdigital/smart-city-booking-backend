@@ -1,14 +1,19 @@
 /**
  * What the routes of the cancellation request read (glossary
  * "Stornoanfrage"): the booking the signed link names, why its booker can
- * no longer cancel it, and the view of the cancellation page. The controller
- * answers; the lifecycle writes the request.
+ * no longer cancel it, the view of the cancellation page, and the request
+ * itself over the lifecycle. The controller answers.
  */
 
 const TenantManager = require("../../data-managers/tenant-manager");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { checkedBic, checkedIban } = require("../../utilities/iban-bic");
 const { DOMAIN } = require("../authorization/reach");
+const {
+  TRIGGER,
+  bookingLifecycle,
+  groupBookingLifecycle,
+} = require("../booking-lifecycle");
 const { isPaidBooking } = require("../booking-lifecycle/booking-lifecycle");
 const { STATUS } = require("../booking-lifecycle/booking-state");
 const BookingService = require("../checkout/booking-service");
@@ -74,6 +79,19 @@ function blockedReasonOf(booking, events) {
   return booking.cancellationPolicy?.userCancellable === true
     ? null
     : BLOCKED_REASON.POLICY;
+}
+
+/**
+ * The tenant's hint whom to ask instead, where the cancellation policy is
+ * why the booker cannot cancel and there is one.
+ *
+ * @param {Object} booking
+ * @param {string|null} blockedReason
+ * @returns {string|null}
+ */
+function contactHintOf(booking, blockedReason) {
+  if (blockedReason !== BLOCKED_REASON.POLICY) return null;
+  return booking.cancellationPolicy?.contactHint?.trim() || null;
 }
 
 /**
@@ -215,10 +233,7 @@ async function cancellationFormOf(caller) {
     paid: isPaidBooking(booking),
     cancellable,
     blockedReason,
-    contactHint:
-      (blockedReason === BLOCKED_REASON.POLICY &&
-        booking.cancellationPolicy?.contactHint?.trim()) ||
-      null,
+    contactHint: contactHintOf(booking, blockedReason),
     refundPreview: cancellable
       ? BookingService.userCancellationRefundPreviewOf(tenant, booking)
       : null,
@@ -278,6 +293,29 @@ async function cancellationRequestOf(caller, { scope, ...input }) {
   }
 }
 
+/**
+ * Sends a cancellation request with the link, as `cancellationRequestOf`
+ * checks it: for its booking, or for the dates of its series at once.
+ *
+ * @param {{ tenantId: string, bookingId: string, token: * }} caller
+ * @param {{ scope?: string, reason?: string, bankDetails?: Object }} input
+ * @throws What `cancellationRequestOf` throws, and the lifecycle's
+ *   `ConflictError invalid_transition`
+ */
+async function requestCancellation(caller, input) {
+  const { tenantId, bookingId } = caller;
+  const { fields, series } = await cancellationRequestOf(caller, input);
+  const options = { trigger: TRIGGER.CUSTOMER, ...fields };
+  if (series) {
+    await groupBookingLifecycle.requestCancel(tenantId, series.groupBookingId, {
+      ...options,
+      bookingIds: series.bookingIds,
+    });
+  } else {
+    await bookingLifecycle.requestCancel(tenantId, bookingId, options);
+  }
+}
+
 /** The fields of a request for the whole series, and its dates. */
 async function seriesRequestOf({ booking, group, bookings }, input) {
   const dates = cancellableSeriesOf(await datesOf(bookings));
@@ -306,9 +344,10 @@ function bookingRequestOf({ booking, events }, input) {
 
 module.exports = {
   blockedReasonOf,
+  contactHintOf,
   assertNotBlocked,
   bookingViewOf,
   datesOf,
   cancellationFormOf,
-  cancellationRequestOf,
+  requestCancellation,
 };

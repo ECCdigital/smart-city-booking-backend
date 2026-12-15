@@ -263,6 +263,7 @@ describe("the confirmation of a cancellation request", function () {
           paid: true,
           cancellable: true,
           blockedReason: null,
+          contactHint: null,
           refundPreview: refund,
         },
       ]);
@@ -385,6 +386,7 @@ describe("the confirmation of a cancellation request", function () {
             paid: true,
             cancellable: false,
             blockedReason: "ended",
+            contactHint: null,
             refundPreview: null,
           },
         ],
@@ -433,12 +435,30 @@ describe("the confirmation of a cancellation request", function () {
       expect(res.status).to.equal(200);
       expect(res.body.cancellable).to.equal(false);
       expect(res.body.bookings[0].blockedReason).to.equal("policy");
+      expect(res.body.bookings[0].contactHint).to.equal(null);
       await expectRefused(
         id,
         hookId,
         403,
         "booking_user_cancellation_disabled",
       );
+    });
+
+    it("names the tenant's hint beside the policy alone", async function () {
+      const id = await paidBooking();
+      const hookId = await requestCancel(id);
+      const hint = "Bitte rufen Sie uns an: 0123 456789";
+      const hintNow = async () =>
+        (await preview(id, hookId)).body.bookings[0].contactHint;
+
+      h.stored(id).cancellationPolicy = {
+        userCancellable: true,
+        contactHint: hint,
+      };
+      expect(await hintNow()).to.equal(null);
+
+      h.stored(id).cancellationPolicy.userCancellable = false;
+      expect(await hintNow()).to.equal(hint);
     });
 
     it("cancelled before 4.7, its request left behind", async function () {

@@ -766,6 +766,7 @@ components:
                   - paid
                   - cancellable
                   - blockedReason
+                  - contactHint
                   - refundPreview
                 properties:
                   status:
@@ -797,6 +798,10 @@ components:
                       Of a series also `replaced`, a newer request for this
                       date alone has its own link, and `dropped`, the date was
                       cancelled and reinstated since the request.
+                  contactHint:
+                    type: string
+                    nullable: true
+                    description: The tenant's hint, only beside `policy` and only where there is one.
                   refundPreview:
                     allOf:
                       - $ref: "#/components/schemas/CustomerCancellationRefundPreview"

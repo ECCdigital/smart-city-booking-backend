@@ -22,7 +22,6 @@ const BookingService = require("../../../commons/services/checkout/booking-servi
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
   bookingLifecycle,
-  groupBookingLifecycle,
   bookingDeletion,
   assertDeletionConfirmed,
   STATUS,
@@ -66,7 +65,7 @@ const {
 } = require("../../../commons/services/booking/cancellation-confirmation-service");
 const {
   cancellationFormOf,
-  cancellationRequestOf,
+  requestCancellation,
 } = require("../../../commons/services/booking/cancellation-request-service");
 const {
   requestCancellationLink,
@@ -892,28 +891,10 @@ class BookingController {
     try {
       const { tenant, id } = request.params;
       const { token, scope, reason, bankDetails } = request.body || {};
-      const { fields, series } = await cancellationRequestOf(
+      await requestCancellation(
         { tenantId: tenant, bookingId: id, token },
         { scope, reason, bankDetails },
       );
-
-      if (series) {
-        await groupBookingLifecycle.requestCancel(
-          tenant,
-          series.groupBookingId,
-          {
-            trigger: TRIGGER.CUSTOMER,
-            bookingIds: series.bookingIds,
-            ...fields,
-          },
-        );
-      } else {
-        await bookingLifecycle.requestCancel(tenant, id, {
-          trigger: TRIGGER.CUSTOMER,
-          ...fields,
-        });
-      }
-
       response.sendStatus(201);
     } catch (err) {
       answerTransitionError(err, response, {

@@ -30,6 +30,7 @@ const {
   assertNotBlocked,
   blockedReasonOf,
   bookingViewOf,
+  contactHintOf,
   datesOf,
 } = require("./cancellation-request-service");
 const { ConflictError, NotFoundError } = require("../../../errors/BaseError");
@@ -127,6 +128,7 @@ function confirmationEntryOf(tenant, hookId, { booking, events }) {
     paid: isPaidBooking(booking),
     cancellable,
     blockedReason,
+    contactHint: contactHintOf(booking, blockedReason),
     refundPreview: cancellable
       ? BookingService.userCancellationRefundPreviewOf(tenant, booking)
       : null,
