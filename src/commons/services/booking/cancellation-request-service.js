@@ -65,6 +65,26 @@ function blockedReasonOf(booking, events) {
 }
 
 /**
+ * Refuses what the booker cannot cancel because it is over or its policy
+ * forbids it. A booking no longer live is the lifecycle's to refuse (409
+ * `invalid_transition`).
+ *
+ * @param {Object} booking
+ * @param {Object[]} events Its events
+ * @throws {ConflictError} `booking_ended`
+ * @throws {ForbiddenError} `booking_user_cancellation_disabled`
+ */
+function assertNotBlocked(booking, events) {
+  const params = { bookingId: booking.id };
+  switch (blockedReasonOf(booking, events)) {
+    case BLOCKED_REASON.ENDED:
+      throw new ConflictError("booking_ended", params);
+    case BLOCKED_REASON.POLICY:
+      throw new ForbiddenError("booking_user_cancellation_disabled", params);
+  }
+}
+
+/**
  * The booking of the link with its events, or `NotFoundError
  * booking_not_found`: the same for a token missing, wrong or signed for
  * something else and for a booking that is not there, so no booking number
@@ -84,11 +104,16 @@ async function bookingOfLink({ tenantId, bookingId, token }) {
 }
 
 /**
- * The period of a booking as the page shows it: a ticket without times of
- * its own shows those of its event.
+ * A booking as the pages of the cancellation show it: a ticket without
+ * times of its own shows those of its event.
+ *
+ * @param {Object} booking
+ * @param {Object[]} events Its events
+ * @returns {Object}
  */
-function periodOf(booking, [event]) {
+function bookingViewOf(booking, [event]) {
   return {
+    ...bookingSummaryOf(booking),
     timeBegin: booking.timeBegin ?? eventBeginOf(event),
     timeEnd: booking.timeEnd ?? eventEndOf(event),
   };
@@ -108,7 +133,7 @@ async function cancellationFormOf(caller) {
   const blockedReason = blockedReasonOf(booking, events);
   const cancellable = blockedReason === null;
   return {
-    booking: { ...bookingSummaryOf(booking), ...periodOf(booking, events) },
+    booking: bookingViewOf(booking, events),
     tenantName: tenant?.name ?? "",
     paid: isPaidBooking(booking),
     cancellable,
@@ -163,16 +188,14 @@ function checkCancellationRequest({ reason, bankDetails }, { paid }) {
  */
 async function cancellationRequestOf(caller, input) {
   const { booking, events } = await bookingOfLink(caller);
-  const { bookingId } = caller;
-  switch (blockedReasonOf(booking, events)) {
-    case BLOCKED_REASON.ENDED:
-      throw new ConflictError("booking_ended", { bookingId });
-    case BLOCKED_REASON.POLICY:
-      throw new ForbiddenError("booking_user_cancellation_disabled", {
-        bookingId,
-      });
-  }
+  assertNotBlocked(booking, events);
   return checkCancellationRequest(input, { paid: isPaidBooking(booking) });
 }
 
-module.exports = { cancellationFormOf, cancellationRequestOf };
+module.exports = {
+  blockedReasonOf,
+  assertNotBlocked,
+  bookingViewOf,
+  cancellationFormOf,
+  cancellationRequestOf,
+};

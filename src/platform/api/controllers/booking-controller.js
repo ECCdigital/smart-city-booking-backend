@@ -2,10 +2,7 @@ const {
   BookableManager,
 } = require("../../../commons/data-managers/bookable-manager");
 const BookingManager = require("../../../commons/data-managers/booking-manager");
-const {
-  Booking,
-  BOOKING_HOOK_TYPES,
-} = require("../../../commons/entities/booking/booking");
+const { Booking } = require("../../../commons/entities/booking/booking");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 const ReceiptService = require("../../../commons/services/payment/receipt-service");
@@ -21,9 +18,6 @@ const {
   NotFoundError,
 } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
-const {
-  decryptBankDetails,
-} = require("../../../commons/utilities/bank-details");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
@@ -65,6 +59,10 @@ const TenantManager = require("../../../commons/data-managers/tenant-manager");
 const {
   withdrawalRequestBankDetailsOf,
 } = require("../../../commons/services/booking/withdrawal-request");
+const {
+  cancellationConfirmationOf,
+  confirmableCancellationRequestOf,
+} = require("../../../commons/services/booking/cancellation-confirmation-service");
 const {
   cancellationFormOf,
   cancellationRequestOf,
@@ -780,27 +778,27 @@ class BookingController {
     }
   }
 
+  /**
+   * `GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview`:
+   * what the page „Stornierung bestätigen“ shows before the booker confirms
+   * the cancellation request of the link. 404 `booking_hook_not_found` for
+   * a request that is replaced, confirmed or gone; a booking that can no
+   * longer be cancelled is a 200 that says why.
+   */
   static async getHookCancellationRefundPreview(request, response) {
     try {
-      const tenantId = request.params.tenant;
-      const bookingId = request.params.id;
-      const hookId = request.params.hookId;
-
-      if (!tenantId || !bookingId || !hookId) {
-        return response.status(400).send("Missing required parameters.");
-      }
-
-      const preview = await BookingService.getHookCancellationRefundPreview(
-        tenantId,
-        bookingId,
+      const { tenant, id, hookId } = request.params;
+      const preview = await cancellationConfirmationOf({
+        tenantId: tenant,
+        bookingId: id,
         hookId,
-      );
+      });
       return response.status(200).send(preview);
     } catch (err) {
-      failRequestWith(response, err);
-      return response
-        .status(err.statusCode || 500)
-        .send(err.message || "Could not calculate cancellation refund");
+      answerTransitionError(err, response, {
+        code: "cancellation_confirmation_read_failed",
+        fallback: "Could not read the cancellation request",
+      });
     }
   }
 
@@ -964,41 +962,36 @@ class BookingController {
     }
   }
 
+  /**
+   * `GET /api/:tenant/bookings/:id/hooks/:hookId/release`: the booker
+   * confirms the cancellation request of the link, which cancels the
+   * booking at the refund of now. Checked in this order: the request (404
+   * `booking_hook_not_found`), the end of the booking (409 `booking_ended`)
+   * and its policy (403 `booking_user_cancellation_disabled`), its state
+   * (the lifecycle's 409 `invalid_transition`), the request again at the
+   * write (409 `cancellation_request_changed`). Answers the bookings
+   * confirmed, each with its `outcome`.
+   */
   static async releaseBookingHook(request, response) {
     try {
-      const tenant = request.params.tenant;
-      const id = request.params.id;
-      const hookId = request.params.hookId;
-      if (!id || !hookId) {
-        return response.sendStatus(400);
-      }
+      const { tenant, id, hookId } = request.params;
+      const { reason, bankDetails, booking } =
+        await confirmableCancellationRequestOf({
+          tenantId: tenant,
+          bookingId: id,
+          hookId,
+        });
 
-      // A hook route is authorized by the hook (`tokenAuthorized`): the
-      // domain reads the booking for it.
-      const booking = await BookingService.getBookingOfHook(tenant, id);
+      await bookingLifecycle.cancel(tenant, id, {
+        trigger: TRIGGER.CUSTOMER,
+        reason,
+        hookId,
+        bankDetails,
+      });
 
-      if (!booking || !booking.hooks || booking.hooks.length === 0) {
-        return response.sendStatus(404);
-      }
-
-      const hook = booking.hooks.find((h) => h.id === hookId);
-      if (hook) {
-        if (hook.type === BOOKING_HOOK_TYPES.REJECT) {
-          const { reason, bankDetails } = hook.payload || {};
-          await bookingLifecycle.cancel(tenant, id, {
-            trigger: TRIGGER.CUSTOMER,
-            reason,
-            hookId,
-            bankDetails: decryptBankDetails(bankDetails),
-          });
-        } else {
-          return response.sendStatus(400);
-        }
-      } else {
-        return response.sendStatus(404);
-      }
-
-      response.sendStatus(200);
+      return response
+        .status(200)
+        .send({ bookings: [{ ...booking, outcome: "cancelled" }] });
     } catch (err) {
       answerTransitionError(err, response, {
         code: "booking_rejection_failed",
