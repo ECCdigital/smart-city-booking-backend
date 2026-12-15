@@ -3,8 +3,8 @@
 # The sign-in answers, as far as the tenant supervision reaches into them:
 # `permissions.tenants[]` names per tenant of the user its supervision level,
 # when it last changed and the reason of that change, so the Admin UI marks a
-# declined or waiting tenant before its first request; and the refusals of
-# the SSO routes with their fixed `code`. The full routes are described in
+# declined or waiting tenant before its first request; the refusals of the
+# SSO routes with their fixed `code`; and the rate limits. The full routes are described in
 # `docs/api/authentication.md`.
 
 /auth/signin:
@@ -12,6 +12,10 @@
     tags:
       - Authentication
     summary: Sign in with id and password
+    description: |
+      Only wrong credentials count against the rate limits, for an address
+      without an account as for one with. Past a limit the password is not
+      checked, so the right one answers `429` as well.
     requestBody:
       required: true
       content:
@@ -40,8 +44,150 @@
                   type: string
                 refreshToken:
                   type: string
+      "400":
+        description: The id is no string
       "401":
         description: Wrong id or password
+      "403":
+        description: |
+          The account is not verified or suspended (only with the right
+          password), or id or password is missing
+      "429":
+        description: |
+          `too_many_requests`: the wrong sign-ins of the address (10 in 15
+          minutes, 50 in 24 hours; `RATE_LIMIT_SIGNIN_PER_ACCOUNT_SHORT`,
+          `_LONG`) or of the client IP (100 in 15 minutes,
+          `RATE_LIMIT_SIGNIN_PER_IP`) are spent; `Retry-After` (seconds) and
+          `params.retryAfterSeconds` say when the next one is possible.
+
+/auth/card/signin:
+  post:
+    tags:
+      - Authentication
+    summary: Sign in with a card
+    description: |
+      The card app checks the card. Only a card it does not know and a wrong
+      secret count against the rate limits. Past a limit the card app is not
+      asked, so the right secret answers `429` as well.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [appId, publicId, secret]
+            properties:
+              appId:
+                type: string
+                description: The id of the card app (`GET /auth/card-methods`)
+              publicId:
+                type: string
+                description: The number of the card
+              secret:
+                type: string
+    responses:
+      "200":
+        description: |
+          The user, the permissions and the tokens; or, for a card without an
+          account, `requiresRegistration: true` with `prefill` and `cardInfo`.
+      "400":
+        description: A field is missing, or `appId` or `publicId` is no string
+      "401":
+        description: |
+          The card app refuses the card: `reason` is `not_found`,
+          `secret_mismatch` or `expired`.
+      "403":
+        description: |
+          The account is suspended or not verified (`reason:
+          email_not_verified`), or the card app is switched off
+      "404":
+        description: No card app with this `appId`
+      "429":
+        description: |
+          `too_many_requests`: the wrong sign-ins of the card (10 in 15
+          minutes, 50 in 24 hours; `RATE_LIMIT_CARD_SIGNIN_PER_CARD_SHORT`,
+          `_LONG`) or of the client IP (100 in 15 minutes,
+          `RATE_LIMIT_CARD_SIGNIN_PER_IP`) are spent; `Retry-After` (seconds)
+          and `params.retryAfterSeconds` say when the next one is possible.
+      "502":
+        description: The card app answered with an error
+      "503":
+        description: The card app could not be reached
+
+/auth/card/signup:
+  post:
+    tags:
+      - Authentication
+    summary: Register with a card
+    description: |
+      The card app checks the card as at `POST /auth/card/signin`, and wrong
+      credentials count against the same limits.
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required: [appId, publicId, secret, email]
+            properties:
+              appId:
+                type: string
+                description: The id of the card app (`GET /auth/card-methods`)
+              publicId:
+                type: string
+                description: The number of the card
+              secret:
+                type: string
+              email:
+                type: string
+              firstName:
+                type: string
+              lastName:
+                type: string
+              company:
+                type: string
+              vatId:
+                type: string
+              nextUrl:
+                type: string
+              verifyUrl:
+                type: string
+              linkUrl:
+                type: string
+              legalAcceptance:
+                type: object
+    responses:
+      "201":
+        description: The account is created and waits for its verification
+      "202":
+        description: |
+          The address has an account: a mail asks it to confirm the link with
+          the card.
+      "400":
+        description: A field is missing, or `appId` or `publicId` is no string
+      "401":
+        description: |
+          The card app refuses the card: `reason` is `not_found`,
+          `secret_mismatch` or `expired`.
+      "403":
+        description: |
+          The account is suspended, or the card app is switched off
+      "404":
+        description: No card app with this `appId`
+      "409":
+        description: |
+          The card (`card_already_linked`) or the account
+          (`account_already_has_card`) is linked already, or the address is on
+          the blacklist (`error` and `params` with the `mailAddress` of the
+          instance)
+      "429":
+        description: |
+          `too_many_requests`, with the limits and the answer of
+          `POST /auth/card/signin`.
+      "502":
+        description: The card app answered with an error
+      "503":
+        description: The card app could not be reached
 
 /auth/sso/signin:
   post:

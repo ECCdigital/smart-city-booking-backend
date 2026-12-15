@@ -16,6 +16,9 @@ const MembershipManager = require("../src/commons/data-managers/membership-manag
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const JwtHelper = require("../src/commons/utilities/jwt-helper");
 const { installHarness } = require("./helpers/booking-lifecycle-harness");
+const {
+  installInMemoryRateLimitEvents,
+} = require("./helpers/in-memory-rate-limit-events");
 
 describe("UserManager.getUserPermissions: the instance owner in any case", function () {
   /** Stubs the instance with the given lists; the user is a member nowhere. */
@@ -136,6 +139,8 @@ describe("POST /auth/signin and GET /auth/me: the instance owner in any case", f
     describe(name, function () {
       beforeEach(async function () {
         h = await installHarness({ instance: { ownerUserIds: [ownerEntry] } });
+        // The sign-in counts its attempts.
+        installInMemoryRateLimitEvents();
       });
 
       it("answers instanceOwner to POST /auth/signin with the address in any case", async function () {
