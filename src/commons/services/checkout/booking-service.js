@@ -14,7 +14,6 @@ const EventManager = require("../../data-managers/event-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
 const { Bookable } = require("../../entities/bookable/bookable");
-const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const {
   BookingConsistencyService,
   checkSameContactDetails,
@@ -128,7 +127,8 @@ class BookingService {
 
   /**
    * What the booker gets back, or still owes, if they cancel the booking
-   * now: the preview of the cancellation dialog and the cancellation page.
+   * now: the preview of the cancellation dialog, the cancellation page and the
+   * confirmation.
    *
    * @param {Object} tenant
    * @param {Object} booking
@@ -148,25 +148,6 @@ class BookingService {
       timeBeforeStart:
         CancellationRefundService.timeBeforeStartParts(calculation),
     };
-  }
-
-  static async getHookCancellationRefundPreview(tenantId, bookingId, hookId) {
-    const booking = await BookingManager.getBooking(
-      bookingId,
-      tenantId,
-      DOMAIN,
-    );
-
-    if (!booking || !booking.id) {
-      throw new NotFoundError("booking_not_found", { bookingId });
-    }
-
-    const hook = booking.getHook ? booking.getHook(hookId) : null;
-    if (!hook || hook.type !== BOOKING_HOOK_TYPES.REJECT) {
-      throw new NotFoundError("booking_hook_not_found", { bookingId, hookId });
-    }
-
-    return this.getUserCancellationRefundPreview(tenantId, bookingId);
   }
 
   static async getGroupCancellationRefundPreview(tenantId, groupBookingId) {
@@ -621,18 +602,6 @@ class BookingService {
       return existing;
     }
     throw new ConflictError(conflict, { bookingId });
-  }
-
-  /**
-   * The booking a hook names, for the hook routes (`tokenAuthorized`: the
-   * hook's secret is the authorization, the domain reads for it).
-   *
-   * @param {string} tenantId
-   * @param {string} bookingId
-   * @returns {Promise<Booking|null>}
-   */
-  static async getBookingOfHook(tenantId, bookingId) {
-    return await BookingManager.getBooking(bookingId, tenantId, DOMAIN);
   }
 }
 
