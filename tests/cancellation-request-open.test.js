@@ -88,7 +88,11 @@ describe("the open cancellation request", function () {
   async function requestCancel(id, iban = FIRST_IBAN) {
     const res = await api()
       .post(`/api/${TENANT}/bookings/${id}/request-reject`)
-      .send({ reason: "Krank", bankDetails: bankDetails(iban) });
+      .send({
+        token: h.cancellationToken(id),
+        reason: "Krank",
+        bankDetails: bankDetails(iban),
+      });
     expect(res.status).to.equal(201);
     return hooksOf(id, "REJECT").at(-1).id;
   }
