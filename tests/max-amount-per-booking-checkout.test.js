@@ -302,9 +302,9 @@ describe("BookingCheckout.createBooking — maximum per booking", function () {
     sinon.assert.calledOnce(storeBooking);
   });
 
-  for (const [kind, entry] of [
-    ["synchronous", { mandatory: true }],
-    ["freely set", { mandatory: true, freeAmount: true }],
+  for (const [kind, entry, roomAmount] of [
+    ["synchronous", { mandatory: true }, null],
+    ["freely set", { mandatory: true, freeAmount: true }, 1],
   ]) {
     it(`counts a ${kind} mandatory addon against its maximum`, async function () {
       const addon = plainBookable({ id: "addon-a", maxAmountPerBooking: 2 });
@@ -317,7 +317,7 @@ describe("BookingCheckout.createBooking — maximum per booking", function () {
         [addon.id]: addon,
       });
       const cart = (amount) => [
-        { bookableId: room.id, amount },
+        { bookableId: room.id, amount: roomAmount ?? amount },
         { bookableId: addon.id, amount },
       ];
 
@@ -329,7 +329,7 @@ describe("BookingCheckout.createBooking — maximum per booking", function () {
       assert.deepStrictEqual(
         stored.bookableItems.map((item) => [item.bookableId, item.amount]),
         [
-          [room.id, 2],
+          [room.id, roomAmount ?? 2],
           [addon.id, 2],
         ],
       );
