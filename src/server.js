@@ -16,6 +16,7 @@ const {
 const seed = require("../seeder/seeder");
 const RuleEngine = require("./rule-engine/ruleEngine");
 const { requestLogger } = require("./middleware/logger.js");
+const { cors } = require("./middleware/cors");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
 const GrantCleanupService = require("./commons/services/access/grant-cleanup-service");
@@ -76,20 +77,7 @@ app.use(
 
 app.use(helmet({ crossOriginResourcePolicy: false }));
 
-app.use(function (req, res, next) {
-  res.header("Access-Control-Allow-Credentials", true);
-  res.header("Access-Control-Allow-Origin", req.headers.origin);
-  res.header("Access-Control-Allow-Methods", "GET,PUT,POST,DELETE,OPTIONS");
-  res.header(
-    "Access-Control-Allow-Headers",
-    "X-Requested-With, X-HTTP-Method-Override, Content-Type, Accept, Authorization",
-  );
-  if ("OPTIONS" === req.method) {
-    res.sendStatus(200);
-  } else {
-    next();
-  }
-});
+app.use(cors);
 
 app.use(requestLogger);
 app.use(cookieParser());
