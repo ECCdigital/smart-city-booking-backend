@@ -588,6 +588,19 @@ describe("resolveCheckoutItems — the amount of a mandatory addon", function ()
       }
     });
 
+    it("passes its 1 on to what follows it, below 1 elsewhere too", async function () {
+      assert.deepStrictEqual(
+        await resolve(
+          {
+            room: [FREE("drinks"), SYNCHRONOUS("cleaning")],
+            drinks: [SYNCHRONOUS("cleaning")],
+          },
+          [["room", 0.5]],
+        ),
+        { room: 0.5, drinks: 1, cleaning: 1 },
+      );
+    });
+
     it("drops a position without a unit beside a chosen one", async function () {
       for (const amount of [0, -2, null]) {
         assert.deepStrictEqual(

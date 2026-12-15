@@ -141,10 +141,12 @@ async function resolveCheckoutItems(bookableItems, tenantId) {
     const leaders = leadersOf(id);
     return leaders.size === 0 || leaders.has(id);
   };
+  // One that follows none has 1 without a choice, for its followers too.
+  const ownAmount = (id) =>
+    chosenAmount(id) ?? (leadersOf(id).size === 0 ? 1 : null);
   const amountOf = (id) =>
-    largestAmount(
-      [id, ...leadersOf(id)].filter(isOwnAmount).map(chosenAmount),
-    ) ?? 1;
+    largestAmount([id, ...leadersOf(id)].filter(isOwnAmount).map(ownAmount)) ??
+    1;
 
   const items = [];
   const settled = new Set();
