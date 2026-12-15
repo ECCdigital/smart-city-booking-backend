@@ -79,7 +79,9 @@ describe("booking lifecycle today: what each state change does at the seam", fun
       .set(h.as(ADMIN))
       .send(body);
   const requestReject = (id, body = {}) =>
-    api().post(`/api/${TENANT}/bookings/${id}/request-reject`).send(body);
+    api()
+      .post(`/api/${TENANT}/bookings/${id}/request-reject`)
+      .send({ token: h.cancellationToken(id), ...body });
   const releaseHook = (id, hookId) =>
     api()
       .get(`/api/${TENANT}/bookings/${id}/hooks/${hookId}/release`)
@@ -1003,11 +1005,11 @@ describe("booking lifecycle today: what each state change does at the seam", fun
       const id = await bookingIn("confirmed");
 
       await requestReject(id, {
-        reason: "",
+        reason: "Krank",
         bankDetails: {
           accountHolder: " Erika Muster ",
-          iban: "de12 3456",
-          bic: "abc",
+          iban: "de89 3704 0044 0532 0130 00",
+          bic: "cobadeffxxx",
           bankName: "",
         },
       });
@@ -1017,8 +1019,8 @@ describe("booking lifecycle today: what each state change does at the seam", fun
       ).to.deep.equal({
         accountHolder: "Erika Muster",
         bankName: "",
-        iban: "DE123456",
-        bic: "ABC",
+        iban: "DE89370400440532013000",
+        bic: "COBADEFFXXX",
       });
     });
 
@@ -1032,7 +1034,7 @@ describe("booking lifecycle today: what each state change does at the seam", fun
       const { booking } = (await checkout("fixed-room")).data;
       h.clearEffects();
 
-      const res = await requestReject(booking.id, { reason: "" });
+      const res = await requestReject(booking.id, { reason: "Krank" });
 
       expect(res.status).to.equal(403);
       expect(res.body).to.deep.equal({
@@ -1046,7 +1048,7 @@ describe("booking lifecycle today: what each state change does at the seam", fun
       const id = await bookingIn("confirmed");
       h.failing.add("mail.VERIFY_BOOKING_REJECTION");
 
-      const res = await requestReject(id, { reason: "" });
+      const res = await requestReject(id, { reason: "Krank" });
 
       expect(res.status).to.equal(201);
       expect(h.stored(id).hooks).to.have.length(1);
@@ -1061,7 +1063,7 @@ describe("booking lifecycle today: what each state change does at the seam", fun
       await reject(id, { reason: "" });
       h.clearEffects();
 
-      const res = await requestReject(id, { reason: "" });
+      const res = await requestReject(id, { reason: "Krank" });
 
       expect(res.status).to.equal(409);
       expect(res.body).to.include({ code: "invalid_transition" });
@@ -1095,7 +1097,7 @@ describe("booking lifecycle today: what each state change does at the seam", fun
 
     it("releasing the hook of a request sends the cancel mail, not the rejection: a hook counts as cancellation", async function () {
       const id = await bookingIn("requested");
-      await requestReject(id, { reason: "" });
+      await requestReject(id, { reason: "Krank" });
       const [hook] = h.stored(id).hooks;
       h.clearEffects();
 
@@ -1115,7 +1117,7 @@ describe("booking lifecycle today: what each state change does at the seam", fun
 
     it("an unknown hook is a 404 without effect", async function () {
       const id = await bookingIn("confirmed");
-      await requestReject(id, { reason: "" });
+      await requestReject(id, { reason: "Krank" });
       h.clearEffects();
 
       const res = await releaseHook(id, "no-such-hook");
@@ -1165,7 +1167,7 @@ describe("booking lifecycle today: what each state change does at the seam", fun
 
     it("keeps an open cancellation request: the form does not carry the hooks, the content write carries the stored ones (the request was lost before)", async function () {
       const id = await bookingIn("confirmed");
-      await requestReject(id, { reason: "" });
+      await requestReject(id, { reason: "Krank" });
       const [hook] = h.stored(id).hooks;
 
       await update(id, { comment: "geändert" });

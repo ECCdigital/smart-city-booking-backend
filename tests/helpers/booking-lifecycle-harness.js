@@ -105,6 +105,9 @@ const {
 const {
   GroupBooking,
 } = require("../../src/commons/entities/groupBooking/groupBooking");
+const {
+  signCancellationToken,
+} = require("../../src/commons/services/booking/cancellation-link");
 
 const {
   reached,
@@ -1225,6 +1228,12 @@ async function installHarness({
     as,
     manualBooking,
     webhook,
+    /**
+     * The token of a booking's cancellation link, for a test that is not
+     * about the link and has no mail to take it from.
+     */
+    cancellationToken: (bookingId) =>
+      signCancellationToken({ tenantId: TENANT, bookingId }),
     /** The stored document of a booking. */
     stored: (id) => store.get(id),
     /** The stored documents of a group's members, in group order. */

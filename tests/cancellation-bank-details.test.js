@@ -78,7 +78,11 @@ describe("bank details of a cancellation", function () {
   async function requestAndRelease(id) {
     const requested = await api()
       .post(`/api/${TENANT}/bookings/${id}/request-reject`)
-      .send({ reason: "Krank", bankDetails: BANK_DETAILS });
+      .send({
+        token: h.cancellationToken(id),
+        reason: "Krank",
+        bankDetails: BANK_DETAILS,
+      });
     expect(requested.status).to.equal(201);
     const [hook] = h.stored(id).hooks;
     const payload = hook.payload;

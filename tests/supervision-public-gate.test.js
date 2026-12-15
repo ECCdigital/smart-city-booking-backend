@@ -23,6 +23,9 @@ const {
 const { installRouteWorld, FIXTURE_ID } = require("./helpers/route-world");
 const { PUBLIC } = require("../src/commons/services/authorization/reach");
 const {
+  signCancellationToken,
+} = require("../src/commons/services/booking/cancellation-link");
+const {
   isTenantPubliclyVisible,
 } = require("../src/commons/services/supervision/offer-gate");
 const InstanceManager = require("../src/commons/data-managers/instance-manager");
@@ -73,7 +76,9 @@ const UNGATED = [
   `/api/${TENANT}/bookings/${FIXTURE_ID}/status/public`,
   `/api/${TENANT}/bookings/${FIXTURE_ID}/status`,
   `/api/v2/${TENANT}/bookings/${FIXTURE_ID}/status`,
-  `/api/${TENANT}/bookings/${FIXTURE_ID}/cancellation-refund-preview/public`,
+  `/api/${TENANT}/bookings/${FIXTURE_ID}/request-reject?token=${signCancellationToken(
+    { tenantId: TENANT, bookingId: FIXTURE_ID },
+  )}`,
   `/api/instances/public`,
   `/api/holidays`,
 ];
