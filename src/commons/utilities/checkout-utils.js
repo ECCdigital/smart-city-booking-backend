@@ -150,11 +150,12 @@ async function resolveCheckoutItems(bookableItems, tenantId) {
   const settled = new Set();
   for (const item of bookableItems) {
     const id = item.bookableId;
-    const keepsAmount =
-      !required.has(id) ||
-      (required.get(id).size === 0 && chosenAmount(id) !== null);
-    if (keepsAmount) {
+    const isChosen = required.get(id)?.size === 0 && chosenAmount(id) !== null;
+    if (!required.has(id)) {
       items.push({ ...item });
+    } else if (isChosen) {
+      // One without a unit beside it would lower its amount and price.
+      if (Number(item.amount) > 0) items.push({ ...item });
     } else if (!settled.has(id)) {
       items.push({ ...item, amount: amountOf(id) });
     }

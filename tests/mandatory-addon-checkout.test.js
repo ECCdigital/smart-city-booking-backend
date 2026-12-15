@@ -587,5 +587,18 @@ describe("resolveCheckoutItems — the amount of a mandatory addon", function ()
         );
       }
     });
+
+    it("drops a position without a unit beside a chosen one", async function () {
+      for (const amount of [0, -2, null]) {
+        assert.deepStrictEqual(
+          await resolve({ drinks: [FREE("room")] }, [
+            ["drinks", 10],
+            ["room", amount],
+            ["room", 2],
+          ]),
+          { drinks: 10, room: 2 },
+        );
+      }
+    });
   });
 });
