@@ -5,6 +5,9 @@
  * HMAC-SHA256 under a key derived from `CRYPTO_SECRET` for its purpose
  * alone, so a token of one purpose is none of another. It carries no expiry
  * of its own; its reader decides on the record it names.
+ *
+ * The withdrawal link keeps the token of its own in `withdrawal-request.js`:
+ * the links in mails already sent have to stay good.
  */
 
 const crypto = require("crypto");

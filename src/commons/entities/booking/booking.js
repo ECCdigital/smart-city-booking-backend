@@ -186,15 +186,6 @@ class Booking {
   }
 
   /**
-   * Get a hook by ID
-   * @param {string} hookId Hook ID
-   * @returns {BookingHook|null} The hook or null if not found
-   */
-  getHook(hookId) {
-    return this.hooks.find((hook) => hook.id === hookId) || null;
-  }
-
-  /**
    * Get hooks by type
    * @param {string} type Hook type
    * @returns {BookingHook[]} Array of hooks

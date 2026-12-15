@@ -16,6 +16,10 @@ const {
   ADMIN,
   CUSTOMER,
 } = require("./helpers/booking-lifecycle-harness");
+const {
+  TRIGGER,
+  bookingLifecycle,
+} = require("../src/commons/services/booking-lifecycle");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const CancellationService = require("../src/commons/services/payment/cancellation-service");
 const { Booking } = require("../src/commons/entities/booking/booking");
@@ -170,21 +174,26 @@ describe("bank details of a cancellation request", function () {
     });
   });
 
-  it("writes nothing and answers an error when CRYPTO_SECRET is missing", async function () {
+  // Without the secret the route stops at the token of the link already, so
+  // the encryption is seen at the transition behind it.
+  it("writes nothing and fails when CRYPTO_SECRET is missing", async function () {
     const id = await confirmedBooking();
-    const token = h.cancellationToken(id);
+    const request = (bankDetails) =>
+      bookingLifecycle.requestCancel(TENANT, id, {
+        trigger: TRIGGER.CUSTOMER,
+        reason: "Krank",
+        bankDetails,
+      });
     delete process.env.CRYPTO_SECRET;
 
-    const res = await api()
-      .post(`/api/${TENANT}/bookings/${id}/request-reject`)
-      .send({
-        token,
-        reason: "Krank",
-        bankDetails: BANK_DETAILS,
-      });
+    const error = await request(BANK_DETAILS).then(
+      () => null,
+      (err) => err,
+    );
 
-    expect(res.status).to.equal(500);
+    expect(error?.message).to.contain("CRYPTO_SECRET is missing");
     expect(h.stored(id).hooks).to.deep.equal([]);
+    expect(h.takeEffects()).to.deep.equal([]);
   });
 
   it("writes nothing and answers an error when CRYPTO_SECRET has the wrong length", async function () {
