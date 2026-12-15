@@ -5,7 +5,6 @@
  * answers; the lifecycle writes the request.
  */
 
-const BookingManager = require("../../data-managers/booking-manager");
 const TenantManager = require("../../data-managers/tenant-manager");
 const { BOOKING_HOOK_TYPES } = require("../../entities/booking/bookingHook");
 const { checkedBic, checkedIban } = require("../../utilities/iban-bic");
@@ -14,17 +13,30 @@ const { isPaidBooking } = require("../booking-lifecycle/booking-lifecycle");
 const { STATUS } = require("../booking-lifecycle/booking-state");
 const BookingService = require("../checkout/booking-service");
 const {
+  CancellationRefundService,
   CANCELLATION_ORIGINS,
 } = require("../payment/cancellation-refund-service");
 const { eventBeginOf, eventEndOf, eventsOf, isOver } = require("./booking-end");
 const { isCancellationTokenOf } = require("./cancellation-link");
 const { requiredReasonOf } = require("./withdrawal-request");
-const { bookingSummaryOf } = require("./withdrawal-request-service");
 const {
+  bookingSummaryOf,
+  loadSubject,
+} = require("./withdrawal-request-service");
+const {
+  BadRequestError,
   ConflictError,
   ForbiddenError,
   NotFoundError,
 } = require("../../../errors/BaseError");
+
+/** What a cancellation request is for, as it names it. */
+const SCOPE = Object.freeze({
+  /** The booking of the link alone; also where none is named. */
+  BOOKING: "booking",
+  /** Every date of its series the booker can still cancel. */
+  SERIES: "series",
+});
 
 /** Why the booker cannot cancel a booking, as the view names it. */
 const BLOCKED_REASON = Object.freeze({
@@ -65,22 +77,48 @@ function blockedReasonOf(booking, events) {
 }
 
 /**
- * The booking of the link with its events, or `NotFoundError
+ * The dates a request for the whole series takes: those their booker can
+ * cancel. None where the series is not offered: fewer than two are left, or
+ * they are in different states.
+ *
+ * @param {{ booking: Object, events: Object[] }[]} dates The series
+ * @returns {{ booking: Object, events: Object[] }[]}
+ */
+function cancellableSeriesOf(dates) {
+  const cancellable = dates.filter(
+    ({ booking, events }) => blockedReasonOf(booking, events) === null,
+  );
+  const states = new Set(cancellable.map(({ booking }) => booking.status));
+  return cancellable.length > 1 && states.size === 1 ? cancellable : [];
+}
+
+/** Bookings with their events, as the rules read them. */
+async function datesOf(bookings) {
+  return await Promise.all(
+    bookings.map(async (booking) => ({
+      booking,
+      events: await eventsOf(booking),
+    })),
+  );
+}
+
+/**
+ * The booking of the link with its events and its series, or `NotFoundError
  * booking_not_found`: the same for a token missing, wrong or signed for
  * something else and for a booking that is not there, so no booking number
  * can be probed.
  *
  * @param {{ tenantId: string, bookingId: string, token: * }} caller
- * @returns {Promise<{ booking: Object, events: Object[] }>}
+ * @returns {Promise<{ booking: Object, events: Object[], group: Object|null, bookings: Object[] }>}
  */
 async function bookingOfLink({ tenantId, bookingId, token }) {
-  const booking = isCancellationTokenOf(token, { tenantId, bookingId })
-    ? await BookingManager.getBooking(bookingId, tenantId, DOMAIN)
+  const subject = isCancellationTokenOf(token, { tenantId, bookingId })
+    ? await loadSubject(tenantId, bookingId)
     : null;
-  if (!booking) {
+  if (!subject) {
     throw new NotFoundError("booking_not_found", { bookingId });
   }
-  return { booking, events: await eventsOf(booking) };
+  return { ...subject, events: await eventsOf(subject.booking) };
 }
 
 /**
@@ -94,6 +132,42 @@ function periodOf(booking, [event]) {
   };
 }
 
+/** Whether a cancellation request of the booking waits for its confirmation. */
+function hasOpenRequest(booking) {
+  return booking.getHooksByType(BOOKING_HOOK_TYPES.REJECT).length > 0;
+}
+
+/**
+ * The series of the link's booking as the page offers it: the dates a
+ * request for the whole series takes, by object and period, and what they
+ * bring back together. No id of them, of the group or of a request.
+ *
+ * @param {Object} tenant
+ * @param {Object[]} bookings The bookings of the group
+ * @returns {Promise<Object>}
+ */
+async function seriesView(tenant, bookings) {
+  const dates = cancellableSeriesOf(await datesOf(bookings));
+  const members = dates.map(({ booking }) => booking);
+  const offered = dates.length > 0;
+  return {
+    offered,
+    bookings: dates.map(({ booking, events }) => {
+      const { title, bookableTitles } = bookingSummaryOf(booking);
+      return { title, bookableTitles, ...periodOf(booking, events) };
+    }),
+    paid: members.some(isPaidBooking),
+    refundPreview: offered
+      ? CancellationRefundService.sumOf(
+          members.map((booking) =>
+            BookingService.userCancellationRefundPreviewOf(tenant, booking),
+          ),
+        )
+      : null,
+    openRequest: members.some(hasOpenRequest),
+  };
+}
+
 /**
  * The view of the cancellation page. It names no more of the booker than
  * the page needs, and of an open request only that there is one: its id
@@ -103,7 +177,7 @@ function periodOf(booking, [event]) {
  * @returns {Promise<Object>}
  */
 async function cancellationFormOf(caller) {
-  const { booking, events } = await bookingOfLink(caller);
+  const { booking, events, group, bookings } = await bookingOfLink(caller);
   const tenant = await TenantManager.getTenant(caller.tenantId, DOMAIN);
   const blockedReason = blockedReasonOf(booking, events);
   const cancellable = blockedReason === null;
@@ -120,9 +194,8 @@ async function cancellationFormOf(caller) {
     refundPreview: cancellable
       ? BookingService.userCancellationRefundPreviewOf(tenant, booking)
       : null,
-    openRequest:
-      cancellable &&
-      booking.getHooksByType(BOOKING_HOOK_TYPES.REJECT).length > 0,
+    openRequest: cancellable && hasOpenRequest(booking),
+    series: group ? await seriesView(tenant, bookings) : null,
   };
 }
 
@@ -149,21 +222,57 @@ function checkCancellationRequest({ reason, bankDetails }, { paid }) {
 }
 
 /**
- * The fields of a cancellation request sent with the link, checked against
- * its booking. A booking no longer live is the lifecycle's to refuse (409
- * `invalid_transition`).
+ * A cancellation request sent with the link, checked against what it is
+ * for: its booking, or with the scope `series` the dates the series is
+ * offered for - the token of one date is enough for them. A booking no
+ * longer live is the lifecycle's to refuse (409 `invalid_transition`).
  *
  * @param {{ tenantId: string, bookingId: string, token: * }} caller
- * @param {{ reason?: string, bankDetails?: Object }} input
- * @returns {Promise<{ reason: string, bankDetails: Object|null }>}
+ * @param {{ scope?: string, reason?: string, bankDetails?: Object }} input
+ * @returns {Promise<{ fields: { reason: string, bankDetails: Object|null }, series: { groupBookingId: string, bookingIds: string[] }|null }>}
+ *   The checked fields and, for a series, its dates
  * @throws {NotFoundError} `booking_not_found`
- * @throws {ConflictError} `booking_ended`
+ * @throws {ConflictError} `booking_ended`, for a series
+ *   `series_not_cancellable`
  * @throws {ForbiddenError} `booking_user_cancellation_disabled`
- * @throws {BadRequestError} As `checkCancellationRequest`
+ * @throws {BadRequestError} `scope_invalid`, or as
+ *   `checkCancellationRequest`
  */
-async function cancellationRequestOf(caller, input) {
-  const { booking, events } = await bookingOfLink(caller);
-  const { bookingId } = caller;
+async function cancellationRequestOf(caller, { scope, ...input }) {
+  const link = await bookingOfLink(caller);
+  switch (scope ?? SCOPE.BOOKING) {
+    case SCOPE.BOOKING:
+      return { fields: bookingRequestOf(link, input), series: null };
+    case SCOPE.SERIES:
+      return await seriesRequestOf(link, input);
+    default:
+      throw new BadRequestError("scope_invalid");
+  }
+}
+
+/** The fields of a request for the whole series, and its dates. */
+async function seriesRequestOf({ booking, group, bookings }, input) {
+  const dates = cancellableSeriesOf(await datesOf(bookings));
+  if (dates.length === 0) {
+    throw new ConflictError("series_not_cancellable", {
+      bookingId: booking.id,
+    });
+  }
+  const members = dates.map((date) => date.booking);
+  return {
+    fields: checkCancellationRequest(input, {
+      paid: members.some(isPaidBooking),
+    }),
+    series: {
+      groupBookingId: group.id,
+      bookingIds: members.map((member) => member.id),
+    },
+  };
+}
+
+/** The fields of a request for the booking of the link alone. */
+function bookingRequestOf({ booking, events }, input) {
+  const bookingId = booking.id;
   switch (blockedReasonOf(booking, events)) {
     case BLOCKED_REASON.ENDED:
       throw new ConflictError("booking_ended", { bookingId });
