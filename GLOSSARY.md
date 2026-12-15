@@ -258,7 +258,7 @@ Der erste Lebenszyklus-Übergang: eine vom Checkout gespeicherte Buchung wird in
 _Avoid_: Create (als Übergangsname), Anlegen, Checkout (das ist der Vorgang davor)
 
 **Stornoanfrage**:
-Der vom Buchenden geäußerte Wunsch, eine Buchung zu stornieren, der erst mit seiner Bestätigung zum Storno wird. Ein offener Vorgang an einem Buchungszustand, kein eigener Zustand: die Buchung bleibt währenddessen gültig. Nur möglich, wenn die Stornierungsregel der Buchung sie zulässt.
+Der vom Buchenden geäußerte Wunsch, eine Buchung oder mehrere Termine einer Gruppenbuchung zu stornieren, der erst mit seiner Bestätigung zum Storno wird. Gestellt wird sie über den signierten Storno-Link der Buchungsmail. Ein offener Vorgang an einem Buchungszustand, kein eigener Zustand: die Buchung bleibt währenddessen gültig. Je Buchung ist höchstens eine offen. Nur möglich, wenn die Stornierungsregel der Buchung sie zulässt.
 _Avoid_: Reject-Hook (das ist die Speicherform), Kündigung, Stornierung (das ist der Übergang danach)
 
 **Wiederherstellung (einer Buchung)**:

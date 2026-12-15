@@ -292,11 +292,15 @@ Public JSON bookable responses under `/json/:tenant/bookables` and `/json/:tenan
 
 ### GET /api/:tenant/bookings/:id/cancellation-refund-preview
 
-Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the public and the hook preview answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
+Returns the refund preview of cancelling the booking. **Requires JWT and booking cancel permission.** For an administrator (reach `any`) it is the current policy proposal; a request (status `requested`) is previewed as its rejection, a full refund. For the signed-in customer cancelling their own booking (reach `own`) it is the customer-safe preview of `POST /bookings/:id/cancel`: the tenant's tiers, also for a request, as the hook preview and the cancellation page answer it; `403 booking_user_cancellation_disabled` where the booking's policy is not user-cancellable.
 
-### GET /api/:tenant/bookings/:id/cancellation-refund-preview/public?name=
+### GET /api/:tenant/bookings/:id/request-reject?token=
 
-Returns a customer-safe refund preview for self-cancellation. **Requires matching booking owner name. No JWT.**
+The view of the cancellation page: the booking, whether and why not it can be cancelled, the customer-safe refund preview, whether a cancellation request is open. **Requires the signed token of the cancellation link in the booking mails. No JWT.** Without a fitting token `404 booking_not_found`, as for an unknown booking.
+
+### POST /api/:tenant/bookings/:id/request-reject
+
+Sends the cancellation request: `{ token, reason, bankDetails? }`, with the same token. Answers `201`; the second mail carries the link that confirms it. `400 reason_required`, `iban_invalid`, `bic_invalid`; `403 booking_user_cancellation_disabled`; `409 booking_ended` after the end of the event, else of the booking.
 
 ### GET /api/:tenant/bookings/:id/hooks/:hookId/cancellation-refund-preview
 
