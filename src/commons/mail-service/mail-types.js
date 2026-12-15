@@ -68,6 +68,7 @@ const {
   adminBookingUrl,
   adminGroupBookingUrl,
   adminTenantMembersUrl,
+  cancellationConfirmationUrl,
   customerUploadUrlOf,
   customerUploadSeriesUrl,
   hasStoreFront,
@@ -445,7 +446,11 @@ const MailType = Object.freeze({
     // cancellation document does: no caller can leave it out.
     templateData: ({ reason, hookId, refundPreview = null }, loaded) => ({
       cancelReason: reason,
-      verifyRejectionUrl: `${process.env.FRONTEND_URL}/booking/verify-reject/${loaded.tenantId}?id=${loaded.bookings[0].id}&hookId=${hookId}`,
+      verifyRejectionUrl: cancellationConfirmationUrl(
+        loaded.bookings[0],
+        loaded.tenantId,
+        hookId,
+      ),
       ...CancellationRefundService.toMailTemplateData(refundPreview),
       alreadyPaid: loaded.bookings[0].status === STATUS.CONFIRMED,
     }),

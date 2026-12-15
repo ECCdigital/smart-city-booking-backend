@@ -47,6 +47,25 @@ function cancellationUrl(
 }
 
 /**
+ * The page where the customer confirms a cancellation request: the
+ * storefront's, or the Admin UI's without `STORE_FRONT_URL`. The id of the
+ * request is the secret of the link.
+ *
+ * @param {Object} booking
+ * @param {string} tenantId
+ * @param {string} hookId The id of the request
+ * @returns {string}
+ */
+function cancellationConfirmationUrl(booking, tenantId, hookId) {
+  const tenantPart = encodeURIComponent(tenantId);
+  const bookingPart = encodeURIComponent(booking.id);
+  const hookPart = encodeURIComponent(hookId);
+  return hasStoreFront()
+    ? `${storeFrontBase()}/cancellation/${tenantPart}/${bookingPart}/confirm?hookId=${hookPart}`
+    : `${process.env.FRONTEND_URL}/booking/verify-reject/${tenantPart}?id=${bookingPart}&hookId=${hookPart}`;
+}
+
+/**
  * The customer's withdrawal of a booking: a mail to the tenant's address,
  * subject and body naming the booking and signed with the name of the
  * booking, which the tenant's staff then checks. A withdrawal is not a
@@ -233,6 +252,7 @@ module.exports = {
   hasStoreFront,
   usesSignedLink,
   cancellationUrl,
+  cancellationConfirmationUrl,
   withdrawalUrl,
   adminDashboardUrl,
   adminInstanceTenantsUrl,
