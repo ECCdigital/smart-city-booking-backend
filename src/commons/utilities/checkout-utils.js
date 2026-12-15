@@ -141,9 +141,16 @@ async function resolveCheckoutItems(bookableItems, tenantId) {
     const leaders = leadersOf(id);
     return leaders.size === 0 || leaders.has(id);
   };
-  // One that follows none has 1 without a choice, for its followers too.
-  const ownAmount = (id) =>
-    chosenAmount(id) ?? (leadersOf(id).size === 0 ? 1 : null);
+  // 1 where neither it nor one it mutually requires was chosen.
+  const ownAmount = (id) => {
+    const mutual = [...leadersOf(id)].filter((other) =>
+      leadersOf(other).has(id),
+    );
+    const isUnchosen = [id, ...mutual].every(
+      (other) => chosenAmount(other) === null,
+    );
+    return isUnchosen ? 1 : chosenAmount(id);
+  };
   const amountOf = (id) =>
     largestAmount([id, ...leadersOf(id)].filter(isOwnAmount).map(ownAmount)) ??
     1;
