@@ -7,9 +7,20 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ## [Unreleased]
 
+Upgrading from 4.6: read the [upgrade notes](migrations/v4.7-upgrade.md) first. Roll out backend, storefront and Admin UI together.
+
+### Added
+
+- View of the cancellation page ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)): `GET /api/:tenant/bookings/:id/request-reject?token=` answers the holder of the signed cancellation link with the booking, whether and why not it can be cancelled, the refund preview and whether a request is open
+
 ### Changed
 
+- **Breaking**: a cancellation request takes the signed token of the cancellation link ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)). `POST /api/:tenant/bookings/:id/request-reject` without a fitting `token` answers `404 booking_not_found`, as for an unknown booking; `reason` is mandatory (`400 reason_required`), an IBAN or BIC given is checked (`400 iban_invalid`, `bic_invalid`), and after the end `409 booking_ended`. The cancellation link of the mails (also `{{cancellationUrl}}`) carries the token and, with `STORE_FRONT_URL`, leads to the storefront's `/cancellation/:tenant/:bookingId`. Links sent before no longer take a request
 - At most one cancellation request is open per booking ([ECCdigital/tickets#1706](https://github.com/ECCdigital/tickets/issues/1706)): a new one replaces every older one with its bank details, and the link of a replaced one answers `404`. Confirming a request replaced at the same moment answers `409 cancellation_request_changed`
+
+### Removed
+
+- **Breaking**: `GET /api/:tenant/bookings/:id/verify-ownership` and `GET /api/:tenant/bookings/:id/cancellation-refund-preview/public`, with the check by the booker's name ([ECCdigital/tickets#1707](https://github.com/ECCdigital/tickets/issues/1707)); use the view above
 
 ### Fixed
 

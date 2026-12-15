@@ -37,6 +37,10 @@ const {
 } = require("./helpers/mail-stack-fixtures");
 const { expectSnapshot } = require("./helpers/snapshot");
 const {
+  signCancellationToken,
+  isCancellationTokenOf,
+} = require("../src/commons/services/booking/cancellation-link");
+const {
   installHarness,
   TENANT: HARNESS_TENANT,
   OWNER,
@@ -227,9 +231,11 @@ describe("Mail-Variable: filled by the booking state over compose", function () 
     env = {
       FRONTEND_URL: process.env.FRONTEND_URL,
       BACKEND_URL: process.env.BACKEND_URL,
+      STORE_FRONT_URL: process.env.STORE_FRONT_URL,
     };
     process.env.FRONTEND_URL = FRONTEND_URL;
     process.env.BACKEND_URL = BACKEND_URL;
+    delete process.env.STORE_FRONT_URL;
     sinon.useFakeTimers({ now: NOW, toFake: ["Date"] });
   });
 
@@ -237,9 +243,16 @@ describe("Mail-Variable: filled by the booking state over compose", function () 
     sinon.restore();
     process.env.FRONTEND_URL = env.FRONTEND_URL;
     process.env.BACKEND_URL = env.BACKEND_URL;
+    if (env.STORE_FRONT_URL === undefined) {
+      delete process.env.STORE_FRONT_URL;
+    } else {
+      process.env.STORE_FRONT_URL = env.STORE_FRONT_URL;
+    }
   });
 
   const single = (id = "B-1") => ({ tenantId: TENANT, bookingIds: [id] });
+  const tokenOf = (bookingId) =>
+    signCancellationToken({ tenantId: TENANT, bookingId });
   const group = () => ({
     tenantId: TENANT,
     bookingIds: GROUP_MEMBER_IDS,
@@ -275,7 +288,7 @@ describe("Mail-Variable: filled by the booking state over compose", function () 
         "isAggregated=[no]",
         "tenantId=[stadthalle]",
         "bookingStatusUrl=[https://buchung.example.test/booking/status/stadthalle?id&#x3D;B-1&amp;name&#x3D;Erika%20Musterfrau]",
-        "cancellationUrl=[https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-1]",
+        `cancellationUrl=[https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-1&amp;token&#x3D;${tokenOf("B-1")}]`,
         "paymentUrl=[]",
       ].join("\n"),
     );
@@ -333,8 +346,23 @@ describe("Mail-Variable: filled by the booking state over compose", function () 
     );
 
     expect(mail.html).to.include(
-      "cancellationUrl=[https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-req]",
+      `cancellationUrl=[https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-req&amp;token&#x3D;${tokenOf("B-req")}]`,
     );
+  });
+
+  it("cancellationUrl leads to the storefront where the instance runs one, and stays empty in a Sammelmitteilung", async function () {
+    process.env.STORE_FRONT_URL = "https://shop.example.test/";
+    installMailStackStore({
+      tenant: tenantWithSnippet("booking-confirmation", PROBE_SNIPPET),
+    });
+
+    const [mail] = await compose("BOOKING_CONFIRMATION", single());
+    const [groupMail] = await compose("BOOKING_CONFIRMATION", group());
+
+    expect(mail.html).to.include(
+      `cancellationUrl=[https://shop.example.test/cancellation/stadthalle/B-1?token&#x3D;${tokenOf("B-1")}]`,
+    );
+    expect(groupMail.html).to.include("cancellationUrl=[]");
   });
 
   it("a Sammelmitteilung empties bookingId, bookingStatusUrl and cancellationUrl and fills groupBookingId and isAggregated", async function () {
@@ -420,7 +448,7 @@ describe("Mail-Variable: filled by the booking state over compose", function () 
         "isAggregated=[no]",
         "tenantId=[stadthalle]",
         "bookingStatusUrl=[https://buchung.example.test/booking/status/stadthalle?id&#x3D;B-1&amp;name&#x3D;Erika%20Musterfrau]",
-        "cancellationUrl=[https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-1]",
+        `cancellationUrl=[https://buchung.example.test/booking/request-reject/stadthalle?id&#x3D;B-1&amp;token&#x3D;${tokenOf("B-1")}]`,
         "paymentUrl=[]",
       ].join("\n"),
     );
@@ -718,6 +746,19 @@ describe("Variablenkatalog: templateVariableCatalog", function () {
     expect(entry.sample).to.equal("bis 14 Tage vor Beginn");
   });
 
+  it("samples the cancellation link in its form, with a token that opens nothing", function () {
+    const { sample } = catalog().find((e) => e.name === "cancellationUrl");
+
+    const { searchParams } = new URL(sample);
+    expect(searchParams.get("token")).to.be.a("string").and.not.equal("");
+    expect(
+      isCancellationTokenOf(searchParams.get("token"), {
+        tenantId: "stadthalle",
+        bookingId: "BK-987654",
+      }),
+    ).to.equal(false);
+  });
+
   it("scopes the cancellation and payment variables to their snippets", function () {
     const byName = Object.fromEntries(catalog().map((e) => [e.name, e]));
     CATALOG_ORDER.slice(5, 12).forEach((name) => {
@@ -735,10 +776,13 @@ describe("Variablenkatalog: GET /api/tenants/:tenant/mail/templates/default", fu
 
   let h;
   let frontendUrl;
+  let storeFrontUrl;
 
   before(async function () {
     frontendUrl = process.env.FRONTEND_URL;
     process.env.FRONTEND_URL = FRONTEND_URL;
+    storeFrontUrl = process.env.STORE_FRONT_URL;
+    delete process.env.STORE_FRONT_URL;
     h = await installHarness();
     installRouteWorld({
       tenantId: HARNESS_TENANT,
@@ -751,6 +795,9 @@ describe("Variablenkatalog: GET /api/tenants/:tenant/mail/templates/default", fu
   after(async function () {
     sinon.restore();
     process.env.FRONTEND_URL = frontendUrl;
+    if (storeFrontUrl !== undefined) {
+      process.env.STORE_FRONT_URL = storeFrontUrl;
+    }
     await h.close();
   });
 

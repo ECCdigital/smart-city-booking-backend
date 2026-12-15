@@ -347,11 +347,6 @@ router.get(
   authorize("booking", "cancel"),
   BookingController.getCancellationRefundPreview,
 );
-router.get(
-  "/bookings/:id/cancellation-refund-preview/public",
-  publicRoute("booking", "lookup"),
-  BookingController.getPublicCancellationRefundPreview,
-);
 router.post(
   "/bookings/:id/reject",
   authorize("booking", "reject"),
@@ -362,15 +357,17 @@ router.post(
   authorize("booking", "cancel"),
   BookingController.cancelBooking,
 );
+// The cancellation page behind the signed link of the booking mails: the
+// handlers check its token.
+router.get(
+  "/bookings/:id/request-reject",
+  tokenAuthorized(),
+  BookingController.getCancellationRequestForm,
+);
 router.post(
   "/bookings/:id/request-reject",
   tokenAuthorized(),
   BookingController.requestRejectBooking,
-);
-router.get(
-  "/bookings/:id/verify-ownership",
-  tokenAuthorized(),
-  BookingController.verifyBookingOwnership,
 );
 router.get(
   "/bookings/:id/hooks/:hookId/cancellation-refund-preview",

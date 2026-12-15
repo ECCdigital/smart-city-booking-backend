@@ -1,10 +1,9 @@
 /**
  * The queries of a booking (spec part 1, 10.4): what the API reads off a
  * booking or a group without changing it - the refund previews of a
- * cancellation, the public status view, the ownership check, the booked
- * seats of an event - and the consistency checks that stand in front of a
- * lifecycle transition or a reprint with their own answer form. The
- * checkout lives in `booking-checkout.js`, the transitions in
+ * cancellation, the public status view, the booked seats of an event - and
+ * the consistency checks that stand in front of a lifecycle transition or a
+ * reprint with their own answer form. The checkout lives in `booking-checkout.js`, the transitions in
  * `booking-lifecycle/`, the deletion in `booking-lifecycle/booking-deletion.js`.
  */
 
@@ -31,7 +30,6 @@ const {
   CANCELLATION_ORIGINS,
 } = require("../payment/cancellation-refund-service");
 const {
-  BadRequestError,
   ConflictError,
   NotFoundError,
   MethodNotAllowedError,
@@ -125,6 +123,18 @@ class BookingService {
       });
     }
 
+    return this.userCancellationRefundPreviewOf(tenant, booking);
+  }
+
+  /**
+   * What the booker gets back, or still owes, if they cancel the booking
+   * now: the preview of the cancellation dialog and the cancellation page.
+   *
+   * @param {Object} tenant
+   * @param {Object} booking
+   * @returns {Object} The customer's preview with `timeBeforeStart`
+   */
+  static userCancellationRefundPreviewOf(tenant, booking) {
     const calculation = CancellationRefundService.calculate({
       tenant,
       booking,
@@ -134,27 +144,10 @@ class BookingService {
     // The time before the start in days and hours, worded by the client
     // in its language; the rule stays here.
     return {
-      ...CancellationRefundService.toCustomerPreview(calculation, bookingId),
+      ...CancellationRefundService.toCustomerPreview(calculation, booking.id),
       timeBeforeStart:
         CancellationRefundService.timeBeforeStartParts(calculation),
     };
-  }
-
-  static async getPublicCancellationRefundPreview(tenantId, bookingId, name) {
-    if (!name || typeof name !== "string" || !name.trim()) {
-      throw new BadRequestError("missing_name");
-    }
-
-    const ownsBooking = await this.verifyBookingOwnership(
-      tenantId,
-      bookingId,
-      name,
-    );
-    if (!ownsBooking) {
-      throw new UnauthorizedError("booking_name_mismatch", { bookingId });
-    }
-
-    return this.getUserCancellationRefundPreview(tenantId, bookingId);
   }
 
   static async getHookCancellationRefundPreview(tenantId, bookingId, hookId) {
@@ -326,20 +319,6 @@ class BookingService {
           ]
         : [...groupChecks, checkPayedStatus];
     return new BookingConsistencyService(checks).validate(bookings);
-  }
-
-  static async verifyBookingOwnership(tenantId, bookingId, name) {
-    const booking = await BookingManager.getBooking(
-      bookingId,
-      tenantId,
-      DOMAIN,
-    );
-
-    if (!booking || !booking.id) {
-      throw new NotFoundError("booking_not_found", { bookingId });
-    }
-
-    return booking.name.toLowerCase() === name.toLowerCase();
   }
 
   static async getBookingStatus(tenantId, bookingId) {
