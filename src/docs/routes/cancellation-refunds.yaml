@@ -278,6 +278,44 @@
           `booking_reject_request_failed`, also when `CRYPTO_SECRET` is
           missing or not 32 bytes long and bank details were given
 
+/api/{tenant}/bookings/{bookingId}/cancellation-link:
+  post:
+    tags:
+      - Bookings
+    summary: Ask for a new cancellation link by mail
+    description: |
+      For whoever has a link without a token, from before 4.7, or a broken
+      one (ECCdigital/tickets#1711). Answers every booking number alike and
+      before the booking is read, so neither the answer nor its time tells
+      whether there is such a booking. No body.
+
+      A mail with the link goes out only where the booking is live, not over
+      - its event's end, else its own - and user-cancellable, and only to the
+      address of the booking. A booking gets at most 1 mail per minute and 5
+      per hour (`RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_SHORT`, `_LONG`);
+      past that the answer is the same and no mail goes out. A mail that
+      failed does not count.
+    security: []
+    parameters:
+      - $ref: "#/components/parameters/CancellationTenantParam"
+      - $ref: "#/components/parameters/CancellationBookingIdParam"
+    responses:
+      "202":
+        description: The plain text `Accepted`, whatever comes of the request
+      "401":
+        description: A token was sent along and is expired or invalid
+      "429":
+        description: |
+          `too_many_requests`: 30 requests per client IP and hour
+          (`RATE_LIMIT_CANCELLATION_LINK_PER_IP`) are spent, whatever booking
+          numbers they named; `Retry-After` (seconds) and
+          `params.retryAfterSeconds` say when the next one is possible.
+        headers:
+          Retry-After:
+            description: Seconds until the next request is possible
+            schema:
+              type: integer
+
 /api/{tenant}/bookings/{bookingId}/cancel:
   post:
     tags:

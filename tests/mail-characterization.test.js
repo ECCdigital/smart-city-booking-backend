@@ -269,6 +269,12 @@ describe("mail characterization: every notice as it goes out today", function ()
       );
     });
 
+    it("the cancellation link asked for anew", async function () {
+      await pin("cancellation-link", () =>
+        mail.send("CANCELLATION_LINK", single("B-1")),
+      );
+    });
+
     it("the tenant's notice of a new booking", async function () {
       await pin("incoming-booking", () =>
         mail.send("INCOMING_BOOKING", single("B-1")),

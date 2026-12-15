@@ -19,6 +19,12 @@ const ENV_KEYS = [
   "RATE_LIMIT_FORGOT_PASSWORD_PER_IP_WINDOW_SECONDS",
   "RATE_LIMIT_TENANT_SELF_CREATION_PER_USER",
   "RATE_LIMIT_TENANT_SELF_CREATION_PER_USER_WINDOW_SECONDS",
+  "RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_SHORT",
+  "RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_SHORT_WINDOW_SECONDS",
+  "RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_LONG",
+  "RATE_LIMIT_CANCELLATION_LINK_PER_BOOKING_LONG_WINDOW_SECONDS",
+  "RATE_LIMIT_CANCELLATION_LINK_PER_IP",
+  "RATE_LIMIT_CANCELLATION_LINK_PER_IP_WINDOW_SECONDS",
   "RATE_LIMIT_GEO_PER_USER",
   "RATE_LIMIT_GEO_PER_USER_WINDOW_SECONDS",
   "RATE_LIMIT_GEO_OUTBOUND",
@@ -132,6 +138,35 @@ describe("rate-limit limits", function () {
 
     assert.strictEqual(limits.forgotPasswordPerAccount("a@b.c")[1].limit, 7);
     assert.strictEqual(limits.forgotPasswordPerIp("1.1.1.1").windowMs, 120_000);
+  });
+
+  it("carries the defaults of the new cancellation link, per booking and per IP", function () {
+    assert.deepStrictEqual(
+      limits.cancellationLinkPerBooking({
+        tenantId: "tenant-1",
+        bookingId: "JQDK-AUYG",
+      }),
+      [
+        {
+          key: "cancellation-link:booking:short:tenant-1:JQDK-AUYG",
+          name: "cancellation_link_per_booking_short",
+          limit: 1,
+          windowMs: 60_000,
+        },
+        {
+          key: "cancellation-link:booking:long:tenant-1:JQDK-AUYG",
+          name: "cancellation_link_per_booking_long",
+          limit: 5,
+          windowMs: 3_600_000,
+        },
+      ],
+    );
+    assert.deepStrictEqual(limits.cancellationLinkPerIp("203.0.113.7"), {
+      key: "cancellation-link:ip:203.0.113.7",
+      name: "cancellation_link_per_ip",
+      limit: 30,
+      windowMs: 3_600_000,
+    });
   });
 
   it("reads the geo limits from the environment", function () {
