@@ -575,7 +575,7 @@ describe("cancellation request with the signed link", function () {
         `${token}.x`,
         `${token}=`,
         `${payload}.${signature.slice(0, -1)}${alphabet[last + 1]}`,
-        `${payload}.x${signature.slice(1)}`,
+        `${payload}.${signature[0] === "x" ? "y" : "x"}${signature.slice(1)}`,
         `x${token}`,
       ]) {
         await expectNotFound(id, changed);
