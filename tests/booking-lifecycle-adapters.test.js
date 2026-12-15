@@ -51,7 +51,8 @@ describe("booking lifecycle adapters", function () {
         tenantId: TENANT,
         status: "payment_due",
       };
-      const lean = sinon.stub().resolves(previous);
+      // The hooks are not in it: the write leaves them alone.
+      const lean = sinon.stub().resolves({ ...previous, hooks: [] });
       const findOneAndUpdate = sinon
         .stub(BookingModel, "findOneAndUpdate")
         .returns({ lean });
@@ -62,7 +63,7 @@ describe("booking lifecycle adapters", function () {
         "payment_due",
       );
 
-      expect(result).to.equal(previous);
+      expect(result).to.deep.equal(previous);
       const [filter, update, options] = findOneAndUpdate.firstCall.args;
       expect(filter).to.deep.equal({
         id: "B-1",

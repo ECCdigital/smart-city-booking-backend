@@ -116,6 +116,8 @@ const {
   carriesHook,
   hooksAfter,
   hooksAfterTakingBack,
+  snapshotOf,
+  restored,
 } = require("./hook-write");
 const { installBlacklistCollection } = require("./blacklist-collection");
 const { installReportCollection } = require("./report-collection");
@@ -673,7 +675,7 @@ async function installHarness({
         "store.save",
         `${label(entity.id)} ${stateOf(merged)}${docs.length ? ` [${docs.join(",")}]` : ""}`,
       );
-      return clone(previous);
+      return snapshotOf(previous, options);
     });
   // The atomic write of the refund state: only a booking that carries one
   // and is not in the asked state yet matches; `completed` records moment
@@ -737,7 +739,7 @@ async function installHarness({
       }
     });
   sinon.stub(BookingManager, "replaceBooking").callsFake(async (document) => {
-    store.set(document.id, clone(document));
+    store.set(document.id, restored(store.get(document.id), document));
     record("store.restore", `${label(document.id)} ${stateOf(document)}`);
   });
   sinon

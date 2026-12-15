@@ -853,6 +853,41 @@ describe("booking lifecycle: requestCancel", function () {
   });
 });
 
+describe("booking lifecycle: a cancellation request beside another change", function () {
+  it("stays where the change fails and is taken back", async function () {
+    const { adapters, lifecycle } = lifecycleOver({
+      bookings: [
+        booking({
+          status: "payment_due",
+          cancellationPolicy: { userCancellable: true },
+        }),
+      ],
+    });
+    adapters.access.hold = async () => {
+      await lifecycle.requestCancel(TENANT, "B-1", {
+        trigger: TRIGGER.CUSTOMER,
+        reason: "Krank",
+      });
+      throw new Error("access.hold failed (simulated)");
+    };
+
+    const error = await failing(
+      lifecycle.amend(
+        TENANT,
+        { ...adapters.store.rows.get("B-1"), comment: "neu" },
+        { trigger: TRIGGER.ADMIN },
+      ),
+    );
+
+    expect(error).to.be.instanceOf(LifecycleError);
+    const stored = adapters.store.rows.get("B-1");
+    expect(stored.comment).to.not.equal("neu");
+    expect(stored.hooks.map(({ payload }) => payload.reason)).to.deep.equal([
+      "Krank",
+    ]);
+  });
+});
+
 describe("booking lifecycle: reinstate", function () {
   it("reinstates a booking cancelled from confirmed: state write without the refund audit, then the grant; no document, no event, no mail", async function () {
     const { adapters, lifecycle } = lifecycleOver({

@@ -66,7 +66,8 @@ const WRITTEN_APART = Object.freeze([
 /**
  * The hooks, the open requests of a booking: a write of the whole booking
  * leaves them alone unless it means to change them, so a request that came
- * in since the booking was read is not undone. A restore puts them back.
+ * in since the booking was read is not undone. A restore puts them back only
+ * where the write it undoes changed them (`snapshotOf`).
  */
 const HOOKS_FIELD = "hooks";
 
@@ -90,6 +91,21 @@ function splitForWrite(bookingEntity, { withHooks = false } = {}) {
     }
   }
   return { rest, onInsert };
+}
+
+/**
+ * The document before a conditional write as an abort restores it: with its
+ * hooks where the write changed them, also where there were none, without
+ * them where it left them alone.
+ *
+ * @param {Object|null} previous
+ * @param {{ withHooks: boolean }} options
+ * @returns {Object|null}
+ */
+function snapshotOf(previous, { withHooks }) {
+  if (!previous) return null;
+  const { [HOOKS_FIELD]: hooks = [], ...rest } = previous;
+  return withHooks ? { ...rest, [HOOKS_FIELD]: hooks } : rest;
 }
 
 /** The `$unset` of some fields, or nothing. */
@@ -548,6 +564,8 @@ class BookingManager {
    *
    * The hooks of the stored booking stay as they are, unless `writeHooks`
    * says that the transition changes them - one that ends the open requests.
+   * A snapshot of a write that left them alone does not carry them, so an
+   * abort leaves them alone too.
    *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
@@ -584,7 +602,7 @@ class BookingManager {
     });
     const update = { $set: rest, ...unsetOf(unsetFields) };
 
-    return await BookingModel.findOneAndUpdate(
+    const previous = await BookingModel.findOneAndUpdate(
       {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
@@ -594,6 +612,7 @@ class BookingManager {
       update,
       { upsert: false, new: false },
     ).lean();
+    return snapshotOf(previous, { withHooks: options.writeHooks === true });
   }
 
   /**
@@ -604,7 +623,7 @@ class BookingManager {
    */
   static async _storeHookIfStatus(bookingEntity, expectStatus, hook) {
     const { condition, change } = hookWriteOf(hook);
-    return await BookingModel.findOneAndUpdate(
+    const previous = await BookingModel.findOneAndUpdate(
       {
         id: bookingEntity.id,
         tenantId: bookingEntity.tenantId,
@@ -614,6 +633,7 @@ class BookingManager {
       change,
       { upsert: false, new: false },
     ).lean();
+    return snapshotOf(previous, { withHooks: true });
   }
 
   /**
@@ -741,7 +761,8 @@ class BookingManager {
    * {@link storeBookingIfStatus} answered it: what the document did not
    * carry is gone again, unlike a `$set` of it. The fields of customer
    * uploads and notices stay as stored now, in the same write: an upload,
-   * check, dismissal or link sent since the snapshot is not undone.
+   * check, dismissal or link sent since the snapshot is not undone. So do
+   * the hooks where the snapshot carries none: its write left them alone.
    *
    * @param {Object} document The document to put back
    * @returns {Promise<void>}
@@ -750,9 +771,10 @@ class BookingManager {
     const { rest: fields } = splitForWrite(document, { withHooks: true });
     delete fields._id;
     delete fields.__v;
+    const kept = ["_id", ...WRITTEN_APART];
+    if (!document[HOOKS_FIELD]) kept.push(HOOKS_FIELD);
     // An update pipeline on the driver: the snapshot as a literal (no value
-    // of it read as an expression), `_id` and the fields of customer
-    // uploads and notices from the stored document.
+    // of it read as an expression), the fields kept from the stored document.
     await BookingModel.collection.updateOne(
       { id: fields.id, tenantId: fields.tenantId },
       [
@@ -760,9 +782,7 @@ class BookingManager {
           $replaceWith: {
             $mergeObjects: [
               { $literal: fields },
-              Object.fromEntries(
-                ["_id", ...WRITTEN_APART].map((field) => [field, `$${field}`]),
-              ),
+              Object.fromEntries(kept.map((field) => [field, `$${field}`])),
             ],
           },
         },

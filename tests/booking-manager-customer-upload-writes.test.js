@@ -176,6 +176,7 @@ describe("whole writes of a booking and its customer uploads", function () {
         ...booking({
           status: "requested",
           name: "$customerUploads",
+          hooks: [hook],
           ...noticeMoments,
         }),
       });
@@ -185,6 +186,7 @@ describe("whole writes of a booking and its customer uploads", function () {
       const [snapshot, kept] = pipeline[0].$replaceWith.$mergeObjects;
       assert.strictEqual(snapshot.$literal.status, "requested");
       assert.strictEqual(snapshot.$literal.name, "$customerUploads");
+      assert.deepStrictEqual(snapshot.$literal.hooks, [hook]);
       for (const field of ["_id", "__v", ...UPLOAD_FIELDS, ...NOTICE_FIELDS]) {
         assert.ok(!(field in snapshot.$literal), `snapshot carries ${field}`);
       }
@@ -198,6 +200,38 @@ describe("whole writes of a booking and its customer uploads", function () {
         paymentLinkSentAt: "$paymentLinkSentAt",
         paymentLinkNoticeDismissedAt: "$paymentLinkNoticeDismissedAt",
       });
+    });
+
+    it("leaves the hooks as stored now where the write it undoes left them alone", async function () {
+      const updateOne = sinon.stub(BookingModel.collection, "updateOne");
+      updateOne.resolves();
+      const stored = () => ({ ...booking(), hooks: [hook] });
+      sinon
+        .stub(BookingModel, "findOneAndUpdate")
+        .callsFake(() => ({ lean: async () => stored() }));
+      const restoredAfter = async (options) => {
+        await BookingManager.replaceBooking(
+          await BookingManager.storeBookingIfStatus(
+            booking(),
+            "confirmed",
+            options,
+          ),
+        );
+        const [, pipeline] = updateOne.lastCall.args;
+        const [snapshot, kept] = pipeline[0].$replaceWith.$mergeObjects;
+        return { hooks: snapshot.$literal.hooks, kept: kept.hooks };
+      };
+
+      assert.deepStrictEqual(await restoredAfter({}), {
+        hooks: undefined,
+        kept: "$hooks",
+      });
+      for (const options of [{ writeHooks: true }, { hook: { pull: hook } }]) {
+        assert.deepStrictEqual(await restoredAfter(options), {
+          hooks: [hook],
+          kept: undefined,
+        });
+      }
     });
   });
 });

@@ -22,6 +22,8 @@ const {
   carriesHook,
   hooksAfter,
   hooksAfterTakingBack,
+  snapshotOf,
+  restored,
 } = require("./hook-write");
 
 const DOCUMENT_ID_FIELD = {
@@ -165,7 +167,7 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
       if (hook && !hooks) {
         throw new ConflictError(hook.conflict, { bookingId: booking.id });
       }
-      const previous = clone(row);
+      const previous = snapshotOf(row, { hook, writeHooks });
       // A hook alone is written without the rest of the booking.
       const next = hook ? clone({ ...row, hooks }) : toDocument(booking);
       if (!hook && !writeHooks) next.hooks = clone(row.hooks || []);
@@ -182,7 +184,7 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
     },
     async restore(previous) {
       store.calls.push({ op: "restore", args: [previous.id] });
-      rows.set(previous.id, clone(previous));
+      rows.set(previous.id, restored(rows.get(previous.id), previous));
       store.writes.push({
         id: previous.id,
         status: previous.status,

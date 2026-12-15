@@ -52,4 +52,29 @@ function hooksAfterTakingBack(row, previous, taken) {
   ];
 }
 
-module.exports = { carriesHook, hooksAfter, hooksAfterTakingBack };
+/**
+ * The row before a write as the store answers it: without its hooks where
+ * the write left them alone.
+ */
+function snapshotOf(row, { hook, writeHooks = false }) {
+  const snapshot = JSON.parse(JSON.stringify(row));
+  if (!hook && !writeHooks) delete snapshot.hooks;
+  return snapshot;
+}
+
+/** The row after a snapshot is put back: without hooks in it those of now. */
+function restored(row, snapshot) {
+  return JSON.parse(
+    JSON.stringify(
+      snapshot.hooks ? snapshot : { ...snapshot, hooks: row?.hooks ?? [] },
+    ),
+  );
+}
+
+module.exports = {
+  carriesHook,
+  hooksAfter,
+  hooksAfterTakingBack,
+  snapshotOf,
+  restored,
+};
