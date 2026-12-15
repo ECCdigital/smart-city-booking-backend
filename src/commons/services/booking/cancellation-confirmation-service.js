@@ -233,9 +233,9 @@ async function cancelSingle({ tenantId }, date, fields) {
 /**
  * Cancels the dates of a series' request that are left, one cancellation
  * per booking state, each standing for itself: where one fails, its dates
- * keep the request and the others are cancelled all the same. A date alone
- * in its state is cancelled as a single booking. Where every one fails it
- * is the error of the first.
+ * keep the request and the others are cancelled all the same; one that lost
+ * the request meanwhile is left out. A date alone in its state is cancelled
+ * as a single booking. Where every one fails it is the error of the first.
  */
 async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
   const leftOut = new Map();
@@ -280,6 +280,18 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
       { err, tenantId, groupId: series.groupBookingId },
       "Some dates of a confirmed cancellation request were not cancelled",
     );
+  }
+
+  const failed = dates
+    .map(({ booking }) => booking.id)
+    .filter((id) => !leftOut.has(id) && !cancelled.has(id));
+  if (failed.length > 0) {
+    // A second click may have cancelled them meanwhile: as they are by now.
+    const now = await BookingManager.getBookings(tenantId, failed, DOMAIN);
+    for (const { booking, events } of await datesOf(now)) {
+      const reason = leftOutReasonOf(fields.hookId, booking, events);
+      if (reason) leftOut.set(booking.id, reason);
+    }
   }
 
   return dates.map((date) => {

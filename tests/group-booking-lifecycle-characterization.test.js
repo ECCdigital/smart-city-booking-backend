@@ -1708,6 +1708,34 @@ describe("group booking lifecycle today: what each state change does at the seam
           ]);
         });
 
+        it("says of a date a second click cancelled meanwhile that it is cancelled, not that it failed", async function () {
+          const { ids, link } = await requestedThenPaid();
+          const write = BookingManager.storeBookingIfStatus;
+          let second;
+          BookingManager.storeBookingIfStatus = async (...args) => {
+            if (args[0].id === ids[2]) {
+              BookingManager.storeBookingIfStatus = write;
+              second = await release(link);
+            }
+            return write(...args);
+          };
+
+          const res = await release(link);
+
+          expect(outcomesOf(second, ids)).to.deep.equal([
+            "left_out",
+            "left_out",
+            "cancelled",
+          ]);
+          expect(res.status).to.equal(200);
+          expect(outcomesOf(res, ids)).to.deep.equal([
+            "cancelled",
+            "cancelled",
+            "left_out",
+          ]);
+          expect(res.body.bookings[2].blockedReason).to.equal("cancelled");
+        });
+
         it("is an error where no state could be cancelled, and the same link confirms again", async function () {
           const { ids, link } = await requestedThenPaid();
           const before = storedOf(ids);
