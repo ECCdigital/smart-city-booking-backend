@@ -303,11 +303,13 @@ function createGroupBookingLifecycle(adapters) {
    * expected in its own state: `hookOf(booking)` names the hook added
    * (`push`), removed (`pull`) or put in place of those of its type
    * (`replace`) and the conflict where it does not fit
-   * (`BookingManager.storeBookingIfStatus`).
+   * (`BookingManager.storeBookingIfStatus`). An abort takes a hook put in
+   * place back alone, not what came in at the member since.
    */
   function saveHooksEach(bookings, transition, hookOf) {
-    return bookings.map((booking) =>
-      step(
+    return bookings.map((booking) => {
+      const hook = hookOf(booking);
+      return step(
         PHASE.PERSIST,
         "store",
         "save",
@@ -315,11 +317,16 @@ function createGroupBookingLifecycle(adapters) {
           store.save(booking, {
             expectStatus: booking.status,
             transition,
-            hook: hookOf(booking),
+            hook,
           }),
-        { bookingId: booking.id },
-      ),
-    );
+        {
+          bookingId: booking.id,
+          ...(hook.replace && {
+            undo: (previous) => store.takeBackHook(previous, hook.replace),
+          }),
+        },
+      );
+    });
   }
 
   /**
@@ -928,7 +935,8 @@ function createGroupBookingLifecycle(adapters) {
    * all and a later request for one date replaces it there alone. They must
    * share one state, and each is written only while it is in it
    * (`ConflictError invalid_transition`); where one write fails, every date
-   * has back what it had. The customer gets one mail to confirm, naming
+   * that still carries the request has back the one it replaced, and what
+   * else came in meanwhile - a payment, a newer request - stays. The customer gets one mail to confirm, naming
    * those dates and the sum of their refund.
    *
    * @param {string} tenantId

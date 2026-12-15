@@ -178,6 +178,18 @@ const store = {
   async restore(previous) {
     await BookingManager.replaceBooking(previous);
   },
+
+  /**
+   * Takes back the one hook a `save` with `hook.replace` wrote, where the
+   * booking still carries it; what else changed since stays.
+   *
+   * @param {Object} previous What `save` answered
+   * @param {Object} hook The hook it wrote
+   * @returns {Promise<boolean>} Whether the booking still carried it
+   */
+  async takeBackHook(previous, hook) {
+    return await BookingManager.takeBackHook(previous, hook);
+  },
 };
 
 module.exports = store;

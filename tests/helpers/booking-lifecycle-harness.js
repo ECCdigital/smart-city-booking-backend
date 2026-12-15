@@ -112,7 +112,11 @@ const {
 const {
   reached,
 } = require("../../src/commons/services/supervision/public-projection");
-const { carriesHook, hooksAfter } = require("./hook-write");
+const {
+  carriesHook,
+  hooksAfter,
+  hooksAfterTakingBack,
+} = require("./hook-write");
 const { installBlacklistCollection } = require("./blacklist-collection");
 const { installReportCollection } = require("./report-collection");
 const {
@@ -726,6 +730,16 @@ async function installHarness({
     store.set(document.id, clone(document));
     record("store.restore", `${label(document.id)} ${stateOf(document)}`);
   });
+  sinon
+    .stub(BookingManager, "takeBackHook")
+    .callsFake(async (previous, hook) => {
+      const doc = store.get(previous.id);
+      const hooks = hooksAfterTakingBack(doc, previous, hook);
+      if (!hooks) return false;
+      doc.hooks = clone(hooks);
+      record("store.takeBackHook", label(previous.id));
+      return true;
+    });
   sinon
     .stub(BookingManager, "addAttachment")
     .callsFake(async (tenantId, id, attachment) => {

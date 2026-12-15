@@ -113,6 +113,55 @@ describe("the write of one hook", function () {
     ]);
   });
 
+  it("takes back the hook alone, and only while the booking carries it: those it replaced are back", async function () {
+    const update = sinon
+      .stub(BookingModel, "updateOne")
+      .resolves({ matchedCount: 1 });
+    const older = { id: "r-1", type: "REJECT", payload: { reason: "$mail" } };
+    const request = { id: "r-2", type: "REJECT", payload: {} };
+
+    const taken = await BookingManager.takeBackHook(
+      { ...booking, hooks: [hook, older] },
+      request,
+    );
+
+    assert.strictEqual(taken, true);
+    const [filter, change] = update.firstCall.args;
+    // Whatever state it is in by now: a payment meanwhile stays.
+    assert.deepStrictEqual(filter, {
+      id: "B-1",
+      tenantId: "t1",
+      "hooks.id": "r-2",
+    });
+    assert.deepStrictEqual(change, [
+      {
+        $set: {
+          hooks: {
+            $concatArrays: [
+              {
+                $filter: {
+                  input: { $ifNull: ["$hooks", []] },
+                  as: "hook",
+                  cond: { $ne: ["$$hook.type", "REJECT"] },
+                },
+              },
+              [{ $literal: older }],
+            ],
+          },
+        },
+      },
+    ]);
+  });
+
+  it("takes nothing back where another one took the place of the hook", async function () {
+    sinon.stub(BookingModel, "updateOne").resolves({ matchedCount: 0 });
+
+    assert.strictEqual(
+      await BookingManager.takeBackHook({ ...booking, hooks: [] }, hook),
+      false,
+    );
+  });
+
   it("answers the guard's conflict where a replacing write finds the booking in another state", async function () {
     sinon.stub(BookingManager, "storeBookingIfStatus").resolves(null);
     sinon

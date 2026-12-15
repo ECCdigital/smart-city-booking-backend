@@ -103,11 +103,24 @@ function hookConditionOf(expectHook) {
 }
 
 /**
- * The condition and the change of a write of one hook. `replace` is an
- * update pipeline: taking the old hooks out and putting the new one in is
- * one operation, so of two requests racing exactly one is left. The hook
- * stands as a literal, no value of it read as an expression.
+ * The update pipeline that puts `hooks` in place of every hook of the type:
+ * taking the old ones out and putting the new ones in is one operation, so
+ * of two requests racing exactly one is left. The hooks stand as literals,
+ * no value of them read as an expression.
  */
+function inPlaceOfType(type, hooks) {
+  const others = {
+    $filter: {
+      input: { $ifNull: ["$hooks", []] },
+      as: "hook",
+      cond: { $ne: ["$$hook.type", type] },
+    },
+  };
+  const literals = hooks.map((hook) => ({ $literal: { ...hook } }));
+  return [{ $set: { hooks: { $concatArrays: [others, literals] } } }];
+}
+
+/** The condition and the change of a write of one hook. */
 function hookWriteOf({ push, pull, replace }) {
   if (push) {
     return {
@@ -121,23 +134,7 @@ function hookWriteOf({ push, pull, replace }) {
       change: { $pull: { hooks: { id: pull.id } } },
     };
   }
-  const others = {
-    $filter: {
-      input: { $ifNull: ["$hooks", []] },
-      as: "hook",
-      cond: { $ne: ["$$hook.type", replace.type] },
-    },
-  };
-  return {
-    condition: {},
-    change: [
-      {
-        $set: {
-          hooks: { $concatArrays: [others, [{ $literal: { ...replace } }]] },
-        },
-      },
-    ],
-  };
+  return { condition: {}, change: inPlaceOfType(replace.type, [replace]) };
 }
 
 /**
@@ -604,6 +601,27 @@ class BookingManager {
       change,
       { upsert: false, new: false },
     ).lean();
+  }
+
+  /**
+   * Takes back a hook written with `replace`: those of its type the previous
+   * document carried are back in its place, the rest of the booking stays as
+   * it is by now. Only while the booking still carries that very hook, so a
+   * newer one, or a cancellation that took it along, is not undone.
+   *
+   * @param {Object} previous What `storeBookingIfStatus` answered
+   * @param {Object} hook The hook it wrote
+   * @returns {Promise<boolean>} Whether the booking still carried it
+   */
+  static async takeBackHook(previous, hook) {
+    const replaced = (previous.hooks || []).filter(
+      ({ type }) => type === hook.type,
+    );
+    const { matchedCount } = await BookingModel.updateOne(
+      { id: previous.id, tenantId: previous.tenantId, "hooks.id": hook.id },
+      inPlaceOfType(hook.type, replaced),
+    );
+    return matchedCount > 0;
   }
 
   /**

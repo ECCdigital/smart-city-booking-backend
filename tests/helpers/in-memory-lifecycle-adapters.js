@@ -18,7 +18,11 @@ const {
 const {
   skip,
 } = require("../../src/commons/services/booking-lifecycle/pipeline");
-const { carriesHook, hooksAfter } = require("./hook-write");
+const {
+  carriesHook,
+  hooksAfter,
+  hooksAfterTakingBack,
+} = require("./hook-write");
 
 const DOCUMENT_ID_FIELD = {
   receipt: "receiptId",
@@ -176,6 +180,12 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         status: previous.status,
         restored: true,
       });
+    },
+    async takeBackHook(previous, hook) {
+      const row = rows.get(previous.id);
+      const hooks = hooksAfterTakingBack(row, previous, hook);
+      if (hooks) row.hooks = clone(hooks);
+      return Boolean(hooks);
     },
     /** The stamp of a payment link sent, on the rows. */
     async stampPaymentLinkSent(tenantId, ids, sentAt) {

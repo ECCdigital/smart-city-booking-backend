@@ -38,4 +38,18 @@ function hooksAfter(row, { push, pull, replace }) {
   ];
 }
 
-module.exports = { carriesHook, hooksAfter };
+/**
+ * The hooks of a row after a hook is taken back (`BookingManager.takeBackHook`):
+ * those of its type from the previous row in its place. `null` where the row
+ * does not carry it any more.
+ */
+function hooksAfterTakingBack(row, previous, taken) {
+  const hooks = row?.hooks || [];
+  if (!hooks.some((hook) => hook.id === taken.id)) return null;
+  return [
+    ...hooks.filter((hook) => hook.type !== taken.type),
+    ...(previous.hooks || []).filter((hook) => hook.type === taken.type),
+  ];
+}
+
+module.exports = { carriesHook, hooksAfter, hooksAfterTakingBack };

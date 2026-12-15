@@ -1278,6 +1278,80 @@ describe("group booking lifecycle today: what each state change does at the seam
         ).to.deep.equal([]);
       });
 
+      describe("where a write fails takes back its own request alone", function () {
+        /** Runs `change` after the first date is written, before the second. */
+        function beforeTheSecondWrite(change) {
+          const write = BookingManager.storeBookingIfStatus;
+          let writes = 0;
+          BookingManager.storeBookingIfStatus = async (...args) => {
+            writes += 1;
+            if (writes === 2) {
+              BookingManager.storeBookingIfStatus = write;
+              await change();
+            }
+            return write(...args);
+          };
+        }
+
+        it("a payment that came in meanwhile stays, the request replaced is back", async function () {
+          const ids = await series(2, "payment_due");
+          await requestCancellation(ids[0], { scope: "booking" });
+          const [older] = requestIdsOf(ids);
+          beforeTheSecondWrite(() => {
+            Object.assign(h.stored(ids[0]), {
+              status: "confirmed",
+              timePaid: 1,
+            });
+            h.stored(ids[1]).status = "cancelled";
+          });
+
+          const res = await requestCancellation(ids[0]);
+
+          expect(res.status).to.equal(409);
+          expect(h.stored(ids[0])).to.include({
+            status: "confirmed",
+            timePaid: 1,
+          });
+          expect(requestIdsOf(ids)).to.deep.equal([older, undefined]);
+        });
+
+        it("a newer request that came in meanwhile stays", async function () {
+          const ids = await series(2);
+          await requestCancellation(ids[0], { scope: "booking" });
+          beforeTheSecondWrite(async () => {
+            await requestCancellation(ids[0], {
+              scope: "booking",
+              reason: "Neuer",
+            });
+            h.stored(ids[1]).status = "cancelled";
+          });
+
+          const res = await requestCancellation(ids[0]);
+
+          expect(res.status).to.equal(409);
+          expect(
+            requestsOf(ids[0]).map(({ payload }) => payload.reason),
+          ).to.deep.equal(["Neuer"]);
+        });
+
+        it("a cancellation that came in meanwhile leaves no request behind", async function () {
+          const ids = await series(2);
+          await requestCancellation(ids[0], { scope: "booking" });
+          beforeTheSecondWrite(async () => {
+            await api()
+              .post(`/api/${TENANT}/bookings/${ids[0]}/reject`)
+              .set(h.as(ADMIN))
+              .send({ reason: "Defekt" });
+            h.stored(ids[1]).status = "cancelled";
+          });
+
+          expect((await requestCancellation(ids[0])).status).to.equal(409);
+
+          expect(h.stored(ids[0]).status).to.equal("cancelled");
+          expect(requestIdsOf(ids)).to.deep.equal([undefined, undefined]);
+        });
+      });
+
       describe("is refused, nothing stored and no mail", function () {
         async function expectRefused(ids, body, status, code, id = ids[0]) {
           h.clearEffects();
