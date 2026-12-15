@@ -437,9 +437,12 @@ describe("tenant creation", function () {
 
     it("answers the fourth creation within 24 hours with 429 and Retry-After", async function () {
       attemptsInWindow = 4;
-      RateLimitEventManager.oldestAtWithin.callsFake(
-        async () => new Date(Date.now() - 20 * 3600 * 1000),
-      );
+      // 20 hours before the limiter's own clock: a second look at the clock can
+      // be a millisecond later, which rounds the wait up by a second.
+      RateLimitEventManager.oldestAtWithin.callsFake(async () => {
+        const [, now] = RateLimitEventManager.record.lastCall.args;
+        return new Date(now.getTime() - 20 * 3600 * 1000);
+      });
 
       const res = await create(CUSTOMER, VALID);
 
