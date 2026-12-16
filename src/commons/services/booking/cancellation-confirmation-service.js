@@ -41,7 +41,10 @@ const logger = createComponentLogger("cancellation-confirmation-service");
 /** What the confirmation did with a booking of the request. */
 const OUTCOME = Object.freeze({
   CANCELLED: "cancelled",
-  /** Not cancelled: the same link may confirm it again. */
+  /**
+   * Not cancelled: the same link may confirm it again. Or another
+   * cancellation of the series is not through with it yet.
+   */
   FAILED: "failed",
   /** Not cancelled: there was nothing to confirm, `blockedReason` says why. */
   LEFT_OUT: "left_out",
@@ -108,8 +111,9 @@ async function requestOfLink({ tenantId, bookingId, hookId }) {
 }
 
 /**
- * How long a cancellation may still be taken back. Its writes take moments:
- * one older than this broke off without a word, and stands.
+ * How long a cancellation marked as being written is taken for one. Its
+ * writes take moments: one older than this broke off without a word, and
+ * stands.
  */
 const TAKE_BACK_WINDOW_MS = 10 * 60 * 1000;
 
@@ -281,7 +285,8 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     throw new ConflictError("no_date_cancellable", { bookingId });
   }
 
-  // When each date was cancelled here, which tells it from another one's.
+  // When each date was cancelled here, which tells it from another one's;
+  // a number, as the stored time is read as a `Double` object.
   const cancelled = new Map();
   const errors = [];
   for (const [index, ids] of states.entries()) {
@@ -294,7 +299,8 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
         current,
         fields,
       )) {
-        cancelled.set(booking.id, booking.cancellationRefund.cancelledAt);
+        const { cancelledAt } = booking.cancellationRefund;
+        cancelled.set(booking.id, Number(cancelledAt));
       }
     } catch (err) {
       errors.push(err);
@@ -318,8 +324,7 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
       const reason = reasonOf(date);
       if (
         reason === BLOCKED_REASON.CANCELLED &&
-        cancelled.has(id) &&
-        cancelled.get(id) === cancellationRefund.cancelledAt
+        cancelled.get(id) === Number(cancellationRefund?.cancelledAt)
       ) {
         return outcomeEntryOf(date, OUTCOME.CANCELLED);
       }

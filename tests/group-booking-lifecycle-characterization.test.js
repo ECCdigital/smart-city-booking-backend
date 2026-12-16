@@ -2412,6 +2412,20 @@ describe("group booking lifecycle today: what each state change does at the seam
           );
         });
 
+        it("names a date cancelled without a refund audit, as old ones are, as left out", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[0]);
+          delete h.stored(ids[0]).cancellationRefund;
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(res.body.bookings.map(({ outcome }) => outcome)).to.deep.equal(
+            ["left_out", "cancelled"],
+          );
+        });
+
         it("leaves no trace of the cancellation being written at its dates", async function () {
           const ids = await series(3);
           const link = await requestSeries(ids);

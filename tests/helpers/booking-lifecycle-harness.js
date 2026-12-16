@@ -44,6 +44,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const jwt = require("jsonwebtoken");
+const { Double } = require("mongodb");
 const sinon = require("sinon");
 const request = require("supertest");
 
@@ -235,6 +236,18 @@ function stateOf(booking) {
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * The entity of a stored row as `getBookings` reads it, the moment of its
+ * cancellation in the type of the real read: a `Double` object, which no
+ * number is `===` to.
+ */
+function asRead(doc) {
+  const booking = new Booking(clone(doc));
+  const audit = booking.cancellationRefund;
+  if (audit) audit.cancelledAt = new Double(audit.cancelledAt);
+  return booking;
 }
 
 /**
@@ -575,7 +588,7 @@ async function installHarness({
     .callsFake(async (tenantId, ids) =>
       [...store.values()]
         .filter((doc) => ids.includes(doc.id))
-        .map((doc) => new Booking(clone(doc))),
+        .map((doc) => asRead(doc)),
     );
   sinon
     .stub(BookingManager, "getBookingByHookId")
