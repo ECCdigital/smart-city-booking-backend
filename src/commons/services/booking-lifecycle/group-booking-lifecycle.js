@@ -17,7 +17,8 @@
  * the guard's `ConflictError invalid_transition` - with the `bookingIds` of
  * the members that deviate from the state of most, where the members differ in
  * state - before any effect; `LifecycleError` when an effect with abort
- * policy failed, the members written before it restored (spec part 2, 4.2).
+ * policy failed, the members written before it restored (spec part 2, 4.2) -
+ * by a cancellation and a cancellation request in their own changes alone.
  */
 
 const { v4: uuidv4 } = require("uuid");
@@ -366,8 +367,8 @@ function createGroupBookingLifecycle(adapters) {
   /**
    * The persist write of every member a cancellation ends. Until the last
    * one is written an abort may still take the others back, which their
-   * refund audit says (`pendingRun`), so nobody takes them for cancelled
-   * yet; and it takes back this cancellation alone, not what came in at a
+   * refund audit says (`pendingRun`), so a confirmation does not name them
+   * as cancelled yet; and it takes back this cancellation alone, not what came in at a
    * member since.
    */
   function saveCancelled(tenantId, bookings, from, transition, options) {
@@ -394,10 +395,9 @@ function createGroupBookingLifecycle(adapters) {
    * written at the same time.
    */
   function saveRequested(tenantId, bookings, transition, hook) {
-    const pending = { ...hook, payload: { ...hook.payload, pending: true } };
     const ids = bookings.map((booking) => booking.id);
     return settledAfter(
-      saveHooksEach(bookings, transition, () => ({ add: pending })),
+      saveHooksEach(bookings, transition, () => ({ add: hook })),
       () => store.settleCancellationRequest(tenantId, ids, hook),
     );
   }

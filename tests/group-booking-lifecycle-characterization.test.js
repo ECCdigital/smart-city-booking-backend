@@ -1487,6 +1487,22 @@ describe("group booking lifecycle today: what each state change does at the seam
           });
         }
 
+        it("each holds while it is written what it holds afterwards", async function () {
+          const { ids, finish } = await twoRequestsWaiting();
+          const written = JSON.parse(JSON.stringify(h.stored(ids[0]).hooks));
+
+          await finish(1);
+          await finish(2);
+
+          expect(written.length).to.equal(3);
+          expect(written[2].payload).to.have.all.keys(
+            "reason",
+            "bankDetails",
+            "series",
+          );
+          expect(requestsOf(ids[0])).to.deep.equal([written[2]]);
+        });
+
         it("and both come through, the later one alone stands", async function () {
           const { ids, finish } = await twoRequestsWaiting();
 
@@ -1552,8 +1568,7 @@ describe("group booking lifecycle today: what each state change does at the seam
               "confirmed",
             ]);
             expect(ids.map(reasonsAt)).to.deep.equal([["Neuer"], ["Neuer"]]);
-            const [{ id, payload }] = requestsOf(ids[0]);
-            expect(payload).not.to.have.property("pending");
+            const [{ id }] = requestsOf(ids[0]);
             const release = await api().get(
               `/api/${TENANT}/bookings/${ids[0]}/hooks/${id}/release`,
             );
@@ -2326,6 +2341,35 @@ describe("group booking lifecycle today: what each state change does at the seam
           const later = await release(link);
           expect(readOf(later, ids[0])).to.equal("cancelled");
         });
+
+        for (const [what, reason, change] of [
+          ["reinstated", "dropped", () => {}],
+          [
+            "reinstated and requested anew",
+            "replaced",
+            (id) => requestCancellation(id, { scope: "booking" }),
+          ],
+        ]) {
+          it(`nor a date ${what} before the others were written, though they come through`, async function () {
+            const ids = await series(2);
+            const link = await requestSeries(ids);
+            const writes = holdWritesOf(ids[1]);
+            const answer = release(link).then((res) => res);
+            await writes.arrived(1);
+            await reinstate(ids[0]);
+            await change(ids[0]);
+            writes.go(1);
+
+            const res = await answer;
+
+            expect(res.status).to.equal(200);
+            expect(statesOf(ids)).to.deep.equal(["confirmed", "cancelled"]);
+            expect(ids.map((id) => readOf(res, id))).to.deep.equal([
+              reason,
+              "cancelled",
+            ]);
+          });
+        }
 
         it("leaves no trace of the cancellation being written at its dates", async function () {
           const ids = await series(3);

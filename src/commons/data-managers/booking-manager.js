@@ -145,10 +145,10 @@ function inPlaceOfType(hook) {
 }
 
 /**
- * The update pipeline that puts the hook in place of the one stored with
- * its id and takes out the hooks of its type that stood before it. One that
- * came in after it is newer and stays, so of two requests the later one is
- * left, whichever is settled first.
+ * The update pipeline that takes out the hooks of its type that stood before
+ * the one stored with the id of the hook. One that came in after it is newer
+ * and stays, so of two requests the later one is left, whichever is settled
+ * first.
  */
 function inPlaceOfOlder(hook) {
   const at = { $indexOfArray: ["$hooks.id", hook.id] };
@@ -164,13 +164,7 @@ function inPlaceOfOlder(hook) {
       },
     },
   };
-  const each = {
-    $cond: [
-      { $eq: ["$$index", at] },
-      { $literal: { ...hook } },
-      { $arrayElemAt: ["$hooks", "$$index"] },
-    ],
-  };
+  const each = { $arrayElemAt: ["$hooks", "$$index"] };
   return [
     { $set: { hooks: { $map: { input: kept, as: "index", in: each } } } },
   ];
@@ -762,7 +756,7 @@ class BookingManager {
    *
    * @param {string} tenantId Tenant ID
    * @param {string[]} bookingIds The bookings it was written at
-   * @param {Object} hook The request as it stands from now on
+   * @param {Object} hook The request
    * @returns {Promise<void>}
    */
   static async settleCancellationRequest(tenantId, bookingIds, hook) {
@@ -845,12 +839,7 @@ class BookingManager {
       const request = previous.hooks.find((hook) => hook.id === ended.id);
       if (!request) continue;
       if (ended.settled) {
-        const payload = { ...request.payload };
-        delete payload.pending;
-        await BookingManager.settleCancellationRequest(tenantId, [id], {
-          ...request,
-          payload,
-        });
+        await BookingManager.settleCancellationRequest(tenantId, [id], request);
       } else {
         await BookingManager.takeBackHook(previous, request);
       }

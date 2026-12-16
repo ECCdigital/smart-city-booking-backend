@@ -27,6 +27,7 @@ const {
   CancellationRefundService,
 } = require("../payment/cancellation-refund-service");
 const {
+  BLOCKED_REASON,
   assertNotBlocked,
   blockedReasonOf,
   bookingViewOf,
@@ -256,9 +257,11 @@ async function cancelSingle({ tenantId }, date, fields) {
  * What the dates of a state are is read again before each further state: one
  * may be over by then. A date deleted meanwhile is in no list, as one that
  * was deleted before. One that another cancellation is writing is neither
- * cancelled nor left out yet: read again at the end, it is named cancelled
- * only where that is through, else as failed, as the same link confirms it
- * again should it be taken back.
+ * cancelled nor left out yet.
+ *
+ * The answer names the dates as they are at the end: one cancelled here and
+ * reinstated since is left out, one that another cancellation is still
+ * writing failed, as the same link confirms it again should it be taken back.
  */
 async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
   const leftOut = new Map();
@@ -307,24 +310,19 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     );
   }
 
+  const now = await reread(idsOf(dates).filter((id) => !leftOut.has(id)));
   const failed = new Set(
-    idsOf(dates).filter((id) => !leftOut.has(id) && !cancelled.has(id)),
+    idsOf(cancellableOf(now).concat(now.filter(beingCancelled))),
   );
-  if (failed.size > 0) {
-    // A second click may have cancelled them meanwhile: as they are by now.
-    const now = await reread([...failed]);
-    const open = cancellableOf(now).concat(now.filter(beingCancelled));
-    failed.clear();
-    idsOf(open).forEach((id) => failed.add(id));
-  }
 
   return dates.flatMap((date) => {
     const { id } = date.booking;
-    if (cancelled.has(id)) return [outcomeEntryOf(date, OUTCOME.CANCELLED)];
     if (failed.has(id)) return [outcomeEntryOf(date, OUTCOME.FAILED)];
-    return leftOut.has(id)
-      ? [outcomeEntryOf(date, OUTCOME.LEFT_OUT, leftOut.get(id))]
-      : [];
+    const reason = leftOut.get(id);
+    if (!reason) return [];
+    return cancelled.has(id) && reason === BLOCKED_REASON.CANCELLED
+      ? [outcomeEntryOf(date, OUTCOME.CANCELLED)]
+      : [outcomeEntryOf(date, OUTCOME.LEFT_OUT, reason)];
   });
 }
 

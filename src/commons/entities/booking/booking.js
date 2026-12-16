@@ -281,7 +281,8 @@ class Booking {
   /**
    * Drops the refund state (glossary "Erstattungsstand") and the payment
    * state for a reader who is not the administration: the booker gets the
-   * refund audit, never whether the refund was paid out or the fee received.
+   * refund audit, never whether the refund was paid out or the fee received,
+   * nor what marks a cancellation that is still being written.
    * @returns {Booking} this (for chaining)
    */
   hideRefundState() {

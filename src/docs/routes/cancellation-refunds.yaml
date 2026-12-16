@@ -831,7 +831,8 @@ components:
                       `failed` was not cancelled, the same link confirms it
                       again, or another cancellation of the series is not
                       through with it yet; `left_out` could not be cancelled
-                      any more. Both of a series only.
+                      any more, or was reinstated while the other dates were
+                      cancelled. Both of a series only.
                   blockedReason:
                     type: string
                     nullable: true

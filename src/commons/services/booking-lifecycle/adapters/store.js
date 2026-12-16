@@ -224,7 +224,7 @@ const store = {
    *
    * @param {string} tenantId
    * @param {string[]} bookingIds
-   * @param {Object} hook The request as it stands from now on
+   * @param {Object} hook The request
    * @returns {Promise<void>}
    */
   async settleCancellationRequest(tenantId, bookingIds, hook) {

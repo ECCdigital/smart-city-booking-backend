@@ -182,7 +182,7 @@ describe("the write of one hook", function () {
     assert.deepStrictEqual(again, first);
   });
 
-  it("settles a request at the bookings that still carry it, in place of the older ones alone", async function () {
+  it("settles a request at the bookings that still carry it, taking out the older ones alone", async function () {
     const update = sinon
       .stub(BookingModel, "updateMany")
       .resolves({ matchedCount: 2 });
@@ -215,11 +215,7 @@ describe("the write of one hook", function () {
         },
       ],
     });
-    assert.deepStrictEqual(each.$cond, [
-      { $eq: ["$$index", at] },
-      { $literal: request },
-      { $arrayElemAt: ["$hooks", "$$index"] },
-    ]);
+    assert.deepStrictEqual(each, { $arrayElemAt: ["$hooks", "$$index"] });
   });
 
   it("takes nothing back where another one took the place of the hook", async function () {
@@ -472,8 +468,8 @@ describe("the cancellation of a booking together with others", function () {
   });
 
   it("ends the requests it brings back that ended meanwhile: one settled stands, one failed goes", async function () {
-    const settled = { ...request, id: "r-2", payload: { pending: true } };
-    const failed = { ...request, id: "r-3", payload: { pending: true } };
+    const settled = { ...request, id: "r-2" };
+    const failed = { ...request, id: "r-3" };
     const settle = sinon
       .stub(BookingManager, "settleCancellationRequest")
       .resolves();
@@ -494,7 +490,7 @@ describe("the cancellation of a booking together with others", function () {
     assert.deepStrictEqual(set.hooks, { $literal: before.hooks });
     assert.deepStrictEqual(
       settle.getCalls().map(({ args }) => args),
-      [["t1", ["B-1"], { ...settled, payload: {} }]],
+      [["t1", ["B-1"], settled]],
     );
     assert.deepStrictEqual(
       takeBackHook.getCalls().map(({ args }) => args),

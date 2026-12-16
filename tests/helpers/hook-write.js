@@ -63,9 +63,7 @@ function endRequest(row, hook, { settled }) {
     return false;
   }
   row.hooks = settled
-    ? hooks
-        .filter(({ type }, index) => index >= at || type !== hook.type)
-        .map((stored) => (stored.id === hook.id ? clone({ ...hook }) : stored))
+    ? hooks.filter(({ type }, index) => index >= at || type !== hook.type)
     : hooks.filter(({ id }) => id !== hook.id);
   return true;
 }
@@ -114,9 +112,8 @@ function cancellationTakenBack(row, previous, written, run) {
     }
   }
   for (const { id, settled } of audit.endedRequests || []) {
-    const request = clone(previous.hooks.find((hook) => hook.id === id));
-    if (settled) delete request.payload.pending;
-    endRequest(back, request, { settled });
+    const request = previous.hooks.find((hook) => hook.id === id);
+    if (request) endRequest(back, request, { settled });
   }
   return back;
 }
