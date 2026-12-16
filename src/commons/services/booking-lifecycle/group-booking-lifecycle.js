@@ -368,8 +368,8 @@ function createGroupBookingLifecycle(adapters) {
    * The persist write of every member a cancellation ends. Until the last
    * one is written an abort may still take the others back, which their
    * refund audit says (`pendingRun`), so a confirmation does not name them
-   * as cancelled yet; and it takes back this cancellation alone, not what came in at a
-   * member since.
+   * as cancelled yet; and it takes back this cancellation alone, not what
+   * came in at a member since.
    */
   function saveCancelled(tenantId, bookings, from, transition, options) {
     const run = uuidv4();

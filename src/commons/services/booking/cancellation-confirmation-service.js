@@ -255,25 +255,18 @@ async function cancelSingle({ tenantId }, date, fields) {
  * the request meanwhile is left out. A date alone in its state is cancelled
  * as a single booking. Where every one fails it is the error of the first.
  * What the dates of a state are is read again before each further state: one
- * may be over by then. A date deleted meanwhile is in no list, as one that
- * was deleted before. One that another cancellation is writing is neither
- * cancelled nor left out yet.
+ * may be over by then.
  *
- * The answer names the dates as they are at the end: one cancelled here and
- * reinstated since is left out, one that another cancellation is still
- * writing failed, as the same link confirms it again should it be taken back.
+ * The answer names every date as it is at the end, whatever it was before:
+ * one reinstated since it was cancelled is left out as such, one deleted is
+ * in no list. One that another cancellation is still writing has failed, as
+ * the same link confirms it again should it be taken back.
  */
 async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
-  const leftOut = new Map();
-  // Of these dates those confirming cancels; notes why it does not the others.
+  const reasonOf = ({ booking, events }) =>
+    leftOutReasonOf(fields.hookId, booking, events);
   const cancellableOf = (current) =>
-    current.filter((date) => {
-      if (beingCancelled(date)) return false;
-      const { booking, events } = date;
-      const reason = leftOutReasonOf(fields.hookId, booking, events);
-      if (reason) leftOut.set(booking.id, reason);
-      return !reason;
-    });
+    current.filter((date) => !beingCancelled(date) && !reasonOf(date));
   const idsOf = (some) => some.map(({ booking }) => booking.id);
   const reread = async (ids) =>
     await datesOf(await BookingManager.getBookings(tenantId, ids, DOMAIN));
@@ -310,20 +303,18 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     );
   }
 
-  const now = await reread(idsOf(dates).filter((id) => !leftOut.has(id)));
-  const failed = new Set(
-    idsOf(cancellableOf(now).concat(now.filter(beingCancelled))),
-  );
-
-  return dates.flatMap((date) => {
-    const { id } = date.booking;
-    if (failed.has(id)) return [outcomeEntryOf(date, OUTCOME.FAILED)];
-    const reason = leftOut.get(id);
-    if (!reason) return [];
-    return cancelled.has(id) && reason === BLOCKED_REASON.CANCELLED
-      ? [outcomeEntryOf(date, OUTCOME.CANCELLED)]
-      : [outcomeEntryOf(date, OUTCOME.LEFT_OUT, reason)];
-  });
+  const now = await reread(idsOf(dates));
+  return idsOf(dates)
+    .map((id) => now.find(({ booking }) => booking.id === id))
+    .filter(Boolean)
+    .map((date) => {
+      const reason = beingCancelled(date) ? null : reasonOf(date);
+      if (!reason) return outcomeEntryOf(date, OUTCOME.FAILED);
+      return reason === BLOCKED_REASON.CANCELLED &&
+        cancelled.has(date.booking.id)
+        ? outcomeEntryOf(date, OUTCOME.CANCELLED)
+        : outcomeEntryOf(date, OUTCOME.LEFT_OUT, reason);
+    });
 }
 
 /**

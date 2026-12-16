@@ -2371,6 +2371,31 @@ describe("group booking lifecycle today: what each state change does at the seam
           });
         }
 
+        it("nor a date cancelled before the confirmation and reinstated while it runs", async function () {
+          const ids = await series(3);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[0]);
+          const writes = holdWritesOf(ids[2]);
+          const answer = release(link).then((res) => res);
+          await writes.arrived(1);
+          await reinstate(ids[0]);
+          writes.go(1);
+
+          const res = await answer;
+
+          expect(res.status).to.equal(200);
+          expect(statesOf(ids)).to.deep.equal([
+            "confirmed",
+            "cancelled",
+            "cancelled",
+          ]);
+          expect(ids.map((id) => readOf(res, id))).to.deep.equal([
+            "dropped",
+            "cancelled",
+            "cancelled",
+          ]);
+        });
+
         it("leaves no trace of the cancellation being written at its dates", async function () {
           const ids = await series(3);
           const link = await requestSeries(ids);
