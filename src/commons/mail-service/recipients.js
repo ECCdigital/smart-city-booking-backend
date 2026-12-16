@@ -122,15 +122,14 @@ async function supervisorEmails({ tenantId, tenant, bookings }) {
 
 /**
  * The organizers of the events the ticket positions of the bookings belong
- * to, once each.
+ * to, once each; an event whose contact person was removed has none to tell.
  */
 function organizerEmails({ bookables, events }) {
   const addresses = bookables
     .filter((bookable) => bookable.type === "ticket" && bookable.eventId)
-    .map(
-      (bookable) =>
-        events.get(bookable.eventId)?.eventOrganizer?.contactPersonEmailAddress,
-    )
+    .map((bookable) => events.get(bookable.eventId))
+    .filter((event) => event && !event.contactPersonIsRemoved)
+    .map((event) => event.eventOrganizer?.contactPersonEmailAddress)
     .filter((email) => isEmail(email ?? ""));
   return [...new Set(addresses)];
 }

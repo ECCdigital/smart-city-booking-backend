@@ -586,6 +586,8 @@ Example:
 
 `externalBookingUrl` links to an external booking page when the event is not booked through this platform.
 
+`eventOrganizer.addContactPerson: false` marks a removed contact person: the `contactPerson…` fields stay stored, but the public gets them empty and the person gets no mail about new bookings.
+
 ### Instance
 
 The Instance entity represents the global configuration for the entire deployment. There is only one instance per installation.
