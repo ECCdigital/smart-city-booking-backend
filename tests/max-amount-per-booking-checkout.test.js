@@ -302,24 +302,52 @@ describe("BookingCheckout.createBooking — maximum per booking", function () {
     sinon.assert.calledOnce(storeBooking);
   });
 
-  it("does not count a mandatory addon against its maximum", async function () {
-    const addon = plainBookable({ id: "addon-a", maxAmountPerBooking: 1 });
+  for (const [kind, entry, roomAmount] of [
+    ["synchronous", { mandatory: true }, null],
+    ["freely set", { mandatory: true, freeAmount: true }, 1],
+  ]) {
+    it(`counts a ${kind} mandatory addon against its maximum`, async function () {
+      const addon = plainBookable({ id: "addon-a", maxAmountPerBooking: 2 });
+      const room = plainBookable({
+        id: "room-a",
+        checkoutBookableIds: [{ bookableId: addon.id, ...entry }],
+      });
+      const storeBooking = stubManagers({
+        [room.id]: room,
+        [addon.id]: addon,
+      });
+      const cart = (amount) => [
+        { bookableId: room.id, amount: roomAmount ?? amount },
+        { bookableId: addon.id, amount },
+      ];
+
+      await assert.rejects(book(cart(3)), isPerBookingRefusal(2, addon.id));
+      sinon.assert.notCalled(storeBooking);
+
+      await book(cart(2));
+      const stored = storeBooking.firstCall.args[0];
+      assert.deepStrictEqual(
+        stored.bookableItems.map((item) => [item.bookableId, item.amount]),
+        [
+          [room.id, roomAmount ?? 2],
+          [addon.id, 2],
+        ],
+      );
+    });
+  }
+
+  it("refuses a lead position whose added mandatory addon passes its maximum", async function () {
+    const addon = plainBookable({ id: "addon-a", maxAmountPerBooking: 2 });
     const room = plainBookable({
       id: "room-a",
       checkoutBookableIds: [{ bookableId: addon.id, mandatory: true }],
     });
-    const storeBooking = stubManagers({
-      [room.id]: room,
-      [addon.id]: addon,
-    });
+    stubManagers({ [room.id]: room, [addon.id]: addon });
 
-    await book([{ bookableId: room.id, amount: 3 }]);
-
-    const stored = storeBooking.firstCall.args[0];
-    const addonItem = stored.bookableItems.find(
-      (item) => item.bookableId === addon.id,
+    await assert.rejects(
+      book([{ bookableId: room.id, amount: 3 }]),
+      isPerBookingRefusal(2, addon.id),
     );
-    assert.strictEqual(addonItem.amount, 3);
   });
 
   it("counts an optional addon against its maximum", async function () {

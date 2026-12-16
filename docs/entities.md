@@ -306,7 +306,9 @@ Example:
   "cancellationPolicy": { "userCancellable": true, "contactHint": "" },
 
   "relatedBookableIds": ["bookable1", "bookable2"],
-  "checkoutBookableIds": [{ "bookableId": "bookable2", "mandatory": false }],
+  "checkoutBookableIds": [
+    { "bookableId": "bookable2", "mandatory": true, "freeAmount": false }
+  ],
   "eventId": "event1",
   "ownerUserId": "user1",
 
@@ -376,7 +378,7 @@ Key fields of a bookable:
 | tags                         | Tags used for internal grouping and filtering.                                                                                                                                                                                                                     |
 | flags                        | Feature flags highlighted to users (e.g. "barrier-free").                                                                                                                                                                                                          |
 | relatedBookableIds           | IDs of bookables related to this bookable.                                                                                                                                                                                                                         |
-| checkoutBookableIds          | Additional bookables for checkout: `{ bookableId, mandatory }`.                                                                                                                                                                                                    |
+| checkoutBookableIds          | Additional bookables: `{ bookableId, mandatory, freeAmount }`. The self-booking adds a missing `mandatory` one with the largest amount of the positions that require it, or, with `freeAmount: true`, keeps the amount chosen (1 without one). Default `false`.    |
 | requiresLogin                | If `true`, only authenticated users may book.                                                                                                                                                                                                                      |
 | cancellationPolicy           | e.g. `{ userCancellable: true, contactHint: "" }` — whether users can cancel bookings themselves; `contactHint` is an optional message shown in emails when user cancellation is disabled.                                                                         |
 | cancellationRefundTiers      | Not stored on the bookable. Public JSON responses (`/json/:tenant/bookables*`) attach the tenant’s refund tiers so clients can display the cancellation policy.                                                                                                    |

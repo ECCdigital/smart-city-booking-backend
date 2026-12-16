@@ -40,8 +40,16 @@ _Avoid_: Admin-Buchung (auch Eigentümer-Updates sind manuell), Buchung ohne Pr�
 Der vom Erfassenden ausdrücklich festgelegte Netto-Stückpreis eines Items einer manuellen Buchung. Ersetzt den Preis, der sich sonst aus Preiskategorien oder externen Anbietern ergäbe; Mehrwertsteuer, Stückzahl und Coupons gelten weiterhin. Bleibt am Item, bis er ausdrücklich entfernt wird — ein Verschieben der Buchung rechnet ihn nicht neu. Nur unter der Checkout-Policy _manuelle Buchung_ wirksam; in einer Selbstbuchung wird er verworfen, nie gespeichert.
 _Avoid_: Preisüberschreibung (technischer Jargon), Fixpreis (das ist die Eigenschaft einer Preiskategorie), Kategorie-Trick (der Alt-Weg über manipulierte Preiskategorien)
 
+**Pflicht-Addon (eines Bookables)**:
+Ein Bookable, das mit jeder Position dieses Bookables mitgebucht wird; fehlt es im Warenkorb, ergänzt es die Selbstbuchung. Verlangen kann es jede Position, auch ein Addon oder ein Pflicht-Addon, und es kann selbst die Hauptposition sein.
+_Avoid_: Pflicht-Objekt, verpflichtendes Zusatzobjekt (so heißt es in der Oberfläche)
+
+**Menge eines Pflicht-Addons**:
+_Synchron_ oder _frei wählbar_, eingestellt am Eintrag bei dem Bookable, das es verlangt; ohne Einstellung synchron. Synchron hat es die Menge der Position, die es verlangt, bei mehreren die größte, unabhängig von der Reihenfolge im Warenkorb. Frei wählbar bleibt die gewählte Menge, und ein fehlendes wird einmal ergänzt. Verlangt es eine Position synchron und eine andere frei, gilt synchron.
+_Avoid_: automatische Menge, feste Menge
+
 **Höchstmenge je Buchung (eines Bookables)**:
-Wie viele Einheiten eines Bookables eine einzelne Buchung höchstens enthalten darf, über alle ihre Positionen dieses Bookables zusammengezählt. Leer heißt unbegrenzt. Gilt für jede vom Buchenden gewählte Position, ob Hauptposition, Addon oder Teil eines Bundles; Pflicht-Addons nicht, ihre Menge folgt der Position, zu der sie gehören. Eine Buchbarkeits-Prüfung: Sie gilt in der Selbstbuchung, nicht in der manuellen Buchung. Unabhängig von der Kapazität des Bookables und von einer Höchstmenge, die ein externer Anbieter vorgibt. Gelten mehrere Grenzen, gilt jede, die strengere entscheidet.
+Wie viele Einheiten eines Bookables eine einzelne Buchung höchstens enthalten darf, über alle ihre Positionen dieses Bookables zusammengezählt. Leer heißt unbegrenzt. Gilt für jede Position, ob Hauptposition, Addon, Pflicht-Addon oder Teil eines Bundles. Bei einem synchronen Pflicht-Addon begrenzt sie damit auch die Position, die es verlangt. Eine Buchbarkeits-Prüfung: Sie gilt in der Selbstbuchung, nicht in der manuellen Buchung. Unabhängig von der Kapazität des Bookables und von einer Höchstmenge, die ein externer Anbieter vorgibt. Gelten mehrere Grenzen, gilt jede, die strengere entscheidet.
 _Avoid_: maxAmount (so heißt die Grenze eines externen Anbieters und die des Coupons), Kapazität, verfügbare Anzahl (das ist die Obergrenze gleichzeitiger Buchungen insgesamt)
 
 **Buchungsweg (einer Buchung)**:
