@@ -377,9 +377,8 @@ function createGroupBookingLifecycle(adapters) {
       from,
       transition,
       { ...options, writeHooks: true, pendingRun: run },
-      (booking) => async (previous) =>
-        (await store.restore(previous, { cancellation: { booking, run } })) !==
-        false,
+      (booking) => (previous) =>
+        store.restore(previous, { cancellation: { booking, run } }),
     );
     const ids = bookings.map((booking) => booking.id);
     return settledAfter(writes, () =>

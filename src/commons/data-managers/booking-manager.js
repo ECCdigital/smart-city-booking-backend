@@ -152,7 +152,6 @@ function inPlaceOfType(hook) {
  */
 function inPlaceOfOlder(hook) {
   const at = { $indexOfArray: ["$hooks.id", hook.id] };
-  const hookAt = (index) => ({ $arrayElemAt: ["$hooks", index] });
   const kept = {
     $filter: {
       input: { $range: [0, { $size: "$hooks" }] },
@@ -169,7 +168,7 @@ function inPlaceOfOlder(hook) {
     $cond: [
       { $eq: ["$$index", at] },
       { $literal: { ...hook } },
-      hookAt("$$index"),
+      { $arrayElemAt: ["$hooks", "$$index"] },
     ],
   };
   return [
@@ -747,11 +746,13 @@ class BookingManager {
    * @returns {Promise<boolean>} Whether the booking still carried it
    */
   static async takeBackHook(previous, hook) {
-    const { matchedCount } = await BookingModel.updateOne(
-      { id: previous.id, tenantId: previous.tenantId, "hooks.id": hook.id },
+    const carriers = await BookingManager._endRequest(
+      previous.tenantId,
+      [previous.id],
+      { id: hook.id, settled: false },
       { $pull: { hooks: { id: hook.id } } },
     );
-    return matchedCount > 0;
+    return carriers > 0;
   }
 
   /**
@@ -765,10 +766,44 @@ class BookingManager {
    * @returns {Promise<void>}
    */
   static async settleCancellationRequest(tenantId, bookingIds, hook) {
-    await BookingModel.updateMany(
-      { tenantId, id: { $in: bookingIds }, "hooks.id": hook.id },
+    await BookingManager._endRequest(
+      tenantId,
+      bookingIds,
+      { id: hook.id, settled: true },
       inPlaceOfOlder(hook),
     );
+  }
+
+  /**
+   * The end of a request written with `add`: the `change` where a booking
+   * carries it. A cancellation that may still be taken back has taken it
+   * along, and brings it back with the booking: how it ended is noted there
+   * for `takeBackCancellation`. Should the booking be back before the note,
+   * it carries the request again, so the change is tried once more.
+   *
+   * @param {string} tenantId Tenant ID
+   * @param {string[]} bookingIds The bookings it was written at
+   * @param {{ id: string, settled: boolean }} ended The request, and whether
+   *   it stands or failed
+   * @param {Object} change What its end changes where it is carried
+   * @returns {Promise<number>} At how many bookings it was carried
+   */
+  static async _endRequest(tenantId, bookingIds, ended, change) {
+    const named = { tenantId, id: { $in: bookingIds } };
+    const end = async () => {
+      const { matchedCount } = await BookingModel.updateMany(
+        { ...named, "hooks.id": ended.id },
+        change,
+      );
+      return matchedCount;
+    };
+    const carriers = await end();
+    if (carriers === bookingIds.length) return carriers;
+    await BookingModel.updateMany(
+      { ...named, "cancellationRefund.pendingRun": { $exists: true } },
+      { $push: { "cancellationRefund.endedRequests": ended } },
+    );
+    return Math.max(carriers, await end());
   }
 
   /**
@@ -777,8 +812,8 @@ class BookingManager {
    * still carries that very cancellation as it was written: one reinstated,
    * cancelled again or settled since stays, and where it is still that
    * cancellation, with its refund or payment state set since, it stands for
-   * good. A cancellation request that was not settled when the cancellation
-   * came does not come back: its own run may have failed since.
+   * good. A cancellation request that came back with it and has ended since
+   * ends here too.
    *
    * @param {Object} previous What `storeBookingIfStatus` answered
    * @param {Booking|Object} written The booking it wrote
@@ -790,10 +825,7 @@ class BookingManager {
     const { refundState = null, paymentState = null } =
       written.cancellationRefund;
     const { rest } = splitForWrite(written, { withHooks: true });
-    const hooks = (previous.hooks || []).filter(
-      ({ payload }) => !payload?.pending,
-    );
-    const { matchedCount } = await BookingModel.collection.updateOne(
+    const found = await BookingModel.collection.findOneAndUpdate(
       {
         id,
         tenantId,
@@ -802,11 +834,28 @@ class BookingManager {
         "cancellationRefund.refundState": refundState,
         "cancellationRefund.paymentState": paymentState,
       },
-      cancellationTakenBack({ ...previous, hooks }, rest),
+      cancellationTakenBack(previous, rest),
+      { returnDocument: "before" },
     );
-    if (matchedCount > 0) return true;
-    await BookingManager.settleCancellation(tenantId, [id], run);
-    return false;
+    if (!found) {
+      await BookingManager.settleCancellation(tenantId, [id], run);
+      return false;
+    }
+    for (const ended of found.cancellationRefund.endedRequests ?? []) {
+      const request = previous.hooks.find((hook) => hook.id === ended.id);
+      if (!request) continue;
+      if (ended.settled) {
+        const payload = { ...request.payload };
+        delete payload.pending;
+        await BookingManager.settleCancellationRequest(tenantId, [id], {
+          ...request,
+          payload,
+        });
+      } else {
+        await BookingManager.takeBackHook(previous, request);
+      }
+    }
+    return true;
   }
 
   /**
@@ -825,7 +874,12 @@ class BookingManager {
         id: { $in: bookingIds },
         "cancellationRefund.pendingRun": run,
       },
-      { $unset: { "cancellationRefund.pendingRun": "" } },
+      {
+        $unset: {
+          "cancellationRefund.pendingRun": "",
+          "cancellationRefund.endedRequests": "",
+        },
+      },
     );
   }
 

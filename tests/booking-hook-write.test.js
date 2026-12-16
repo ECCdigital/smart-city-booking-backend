@@ -133,7 +133,7 @@ describe("the write of one hook", function () {
 
   it("takes back the hook alone, and only while the booking carries it: those beside it were never gone", async function () {
     const update = sinon
-      .stub(BookingModel, "updateOne")
+      .stub(BookingModel, "updateMany")
       .resolves({ matchedCount: 1 });
     const older = { id: "r-1", type: "REJECT", payload: { reason: "$mail" } };
     const request = { id: "r-2", type: "REJECT", payload: {} };
@@ -144,19 +144,48 @@ describe("the write of one hook", function () {
     );
 
     assert.strictEqual(taken, true);
-    const [filter, change] = update.firstCall.args;
-    // Whatever state it is in by now: a payment meanwhile stays.
-    assert.deepStrictEqual(filter, {
-      id: "B-1",
-      tenantId: "t1",
-      "hooks.id": "r-2",
-    });
-    // Not the hooks as they were: one of them may have failed since.
-    assert.deepStrictEqual(change, { $pull: { hooks: { id: "r-2" } } });
+    // Whatever state it is in by now: a payment meanwhile stays. And not the
+    // hooks as they were: one of them may have failed since.
+    assert.deepStrictEqual(
+      update.getCalls().map(({ args }) => args),
+      [
+        [
+          { tenantId: "t1", id: { $in: ["B-1"] }, "hooks.id": "r-2" },
+          { $pull: { hooks: { id: "r-2" } } },
+        ],
+      ],
+    );
+  });
+
+  it("notes the end of a request at a cancellation that took it along and may be taken back, and looks for it once more", async function () {
+    const update = sinon
+      .stub(BookingModel, "updateMany")
+      .resolves({ matchedCount: 0 });
+    update.onCall(2).resolves({ matchedCount: 1 });
+
+    const taken = await BookingManager.takeBackHook(booking, { id: "r-2" });
+
+    assert.strictEqual(taken, true);
+    const [first, note, again] = update.getCalls().map(({ args }) => args);
+    assert.deepStrictEqual(note, [
+      {
+        tenantId: "t1",
+        id: { $in: ["B-1"] },
+        "cancellationRefund.pendingRun": { $exists: true },
+      },
+      {
+        $push: {
+          "cancellationRefund.endedRequests": { id: "r-2", settled: false },
+        },
+      },
+    ]);
+    assert.deepStrictEqual(again, first);
   });
 
   it("settles a request at the bookings that still carry it, in place of the older ones alone", async function () {
-    const update = sinon.stub(BookingModel, "updateMany").resolves({});
+    const update = sinon
+      .stub(BookingModel, "updateMany")
+      .resolves({ matchedCount: 2 });
     const request = {
       id: "r-2",
       type: "REJECT",
@@ -194,7 +223,7 @@ describe("the write of one hook", function () {
   });
 
   it("takes nothing back where another one took the place of the hook", async function () {
-    sinon.stub(BookingModel, "updateOne").resolves({ matchedCount: 0 });
+    sinon.stub(BookingModel, "updateMany").resolves({ matchedCount: 0 });
 
     assert.strictEqual(
       await BookingManager.takeBackHook({ ...booking, hooks: [] }, hook),
@@ -358,10 +387,10 @@ describe("the cancellation of a booking together with others", function () {
   ];
 
   /** Takes the cancellation back; answers the result, the filter and the fields set. */
-  async function takeBack(before, matchedCount = 1) {
+  async function takeBack(before, found = { cancellationRefund: {} }) {
     const update = sinon
-      .stub(BookingModel.collection, "updateOne")
-      .resolves({ matchedCount });
+      .stub(BookingModel.collection, "findOneAndUpdate")
+      .resolves(found);
     const taken = await BookingManager.takeBackCancellation(
       before,
       cancelled,
@@ -400,7 +429,12 @@ describe("the cancellation of a booking together with others", function () {
         id: { $in: ["B-1", "B-2"] },
         "cancellationRefund.pendingRun": "run-1",
       },
-      { $unset: { "cancellationRefund.pendingRun": "" } },
+      {
+        $unset: {
+          "cancellationRefund.pendingRun": "",
+          "cancellationRefund.endedRequests": "",
+        },
+      },
     ]);
   });
 
@@ -437,21 +471,41 @@ describe("the cancellation of a booking together with others", function () {
     for (const field of own) assert.ok(field in set, `${field} stays`);
   });
 
-  it("does not bring back a request that was not settled when it came", async function () {
-    const pending = { ...request, id: "r-2", payload: { pending: true } };
+  it("ends the requests it brings back that ended meanwhile: one settled stands, one failed goes", async function () {
+    const settled = { ...request, id: "r-2", payload: { pending: true } };
+    const failed = { ...request, id: "r-3", payload: { pending: true } };
+    const settle = sinon
+      .stub(BookingManager, "settleCancellationRequest")
+      .resolves();
+    const takeBackHook = sinon.stub(BookingManager, "takeBackHook").resolves();
+    const before = { ...previous, hooks: [request, settled, failed] };
 
-    const { set } = await takeBack({
-      ...previous,
-      hooks: [request, pending],
+    const { set } = await takeBack(before, {
+      cancellationRefund: {
+        endedRequests: [
+          { id: "r-3", settled: false },
+          { id: "r-2", settled: true },
+          { id: "r-9", settled: true },
+        ],
+      },
     });
 
-    assert.deepStrictEqual(set.hooks, { $literal: [request] });
+    // One that has not ended yet comes back as it was, for its own run.
+    assert.deepStrictEqual(set.hooks, { $literal: before.hooks });
+    assert.deepStrictEqual(
+      settle.getCalls().map(({ args }) => args),
+      [["t1", ["B-1"], { ...settled, payload: {} }]],
+    );
+    assert.deepStrictEqual(
+      takeBackHook.getCalls().map(({ args }) => args),
+      [[before, failed]],
+    );
   });
 
   it("stands for good where it was changed since", async function () {
     const settle = sinon.stub(BookingModel, "updateMany").resolves({});
 
-    const { taken } = await takeBack(previous, 0);
+    const { taken } = await takeBack(previous, null);
 
     assert.strictEqual(taken, false);
     assert.deepStrictEqual(settle.firstCall.args[0], {

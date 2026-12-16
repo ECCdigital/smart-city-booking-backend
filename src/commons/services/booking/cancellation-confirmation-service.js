@@ -107,11 +107,18 @@ async function requestOfLink({ tenantId, bookingId, hookId }) {
 }
 
 /**
- * Whether a booking is cancelled together with others that are not all
+ * How long a cancellation may still be taken back. Its writes take moments:
+ * one older than this broke off without a word, and stands.
+ */
+const TAKE_BACK_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Whether the booking is cancelled together with others that are not all
  * written yet: where one fails, its cancellation is taken back.
  */
-function isBeingCancelled(booking) {
-  return Boolean(booking.cancellationRefund?.pendingRun);
+function beingCancelled({ booking }) {
+  const { pendingRun, cancelledAt } = booking.cancellationRefund ?? {};
+  return Boolean(pendingRun) && Date.now() - cancelledAt < TAKE_BACK_WINDOW_MS;
 }
 
 /**
@@ -257,8 +264,9 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
   const leftOut = new Map();
   // Of these dates those confirming cancels; notes why it does not the others.
   const cancellableOf = (current) =>
-    current.filter(({ booking, events }) => {
-      if (isBeingCancelled(booking)) return false;
+    current.filter((date) => {
+      if (beingCancelled(date)) return false;
+      const { booking, events } = date;
       const reason = leftOutReasonOf(fields.hookId, booking, events);
       if (reason) leftOut.set(booking.id, reason);
       return !reason;
@@ -305,11 +313,9 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
   if (failed.size > 0) {
     // A second click may have cancelled them meanwhile: as they are by now.
     const now = await reread([...failed]);
+    const open = cancellableOf(now).concat(now.filter(beingCancelled));
     failed.clear();
-    cancellableOf(now);
-    idsOf(now)
-      .filter((id) => !leftOut.has(id))
-      .forEach((id) => failed.add(id));
+    idsOf(open).forEach((id) => failed.add(id));
   }
 
   return dates.flatMap((date) => {

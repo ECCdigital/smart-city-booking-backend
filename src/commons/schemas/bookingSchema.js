@@ -97,6 +97,12 @@ const cancellationRefundSchema = cancellationAuditSchema.clone().add({
   // The run of a series' cancellation that is not through with all its dates
   // yet: until it is, the cancellation may still be taken back.
   pendingRun: { type: String, default: undefined },
+  // The cancellation requests that ended meanwhile, for the booking should
+  // the cancellation be taken back: whether each stands or failed.
+  endedRequests: {
+    type: [{ _id: false, id: String, settled: Boolean }],
+    default: undefined,
+  },
   refundState: {
     type: String,
     enum: Object.values(REFUND_STATE),
