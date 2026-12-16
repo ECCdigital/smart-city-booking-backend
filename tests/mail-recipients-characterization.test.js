@@ -343,7 +343,7 @@ describe("mail recipients today: who gets which notice", function () {
 
         const answer = await mail.send("NEW_BOOKING", single("T-1"));
 
-        expect(answer).to.equal(SKIPPED);
+        expect(skipReasonOf(answer)).to.equal("no_recipient");
         expect(sent).to.have.length(0);
       });
 

@@ -88,13 +88,15 @@ describe("the contact person of an event over the public interfaces", function (
   const detailsIn = (text) => DETAILS.filter((detail) => text.includes(detail));
 
   // What each interface shows while the contact person is there. The HTML
-  // list has no photo, the HTML detail page never shows the person.
+  // list has no photo; the HTML detail page does not show the person today,
+  // it looks for a misspelled field (`eventOrganzier` in html-engine.js).
   const INTERFACES = [
     { path: `/api/${TENANT}/events`, shows: DETAILS },
     { path: `/api/${TENANT}/events/${EVENT_ID}`, shows: DETAILS },
     { path: `/json/${TENANT}/events`, shows: DETAILS },
     { path: `/json/${TENANT}/events/${EVENT_ID}`, shows: DETAILS },
     { path: `/html/${TENANT}/events`, shows: [NAME, PHONE, MAIL] },
+    { path: `/html/${TENANT}/events/${EVENT_ID}`, shows: [] },
   ];
 
   for (const { path, shows } of INTERFACES) {
@@ -105,7 +107,7 @@ describe("the contact person of an event over the public interfaces", function (
       expect(detailsIn(text)).to.deep.equal([]);
     });
 
-    it(`${path} names the contact person while it is there`, async function () {
+    it(`${path} keeps what it shows of a contact person that is there`, async function () {
       event = concert(true);
       expect(detailsIn(await get(path))).to.deep.equal(shows);
     });
