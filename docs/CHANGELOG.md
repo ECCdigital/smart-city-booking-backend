@@ -13,6 +13,10 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
   - The limit per IP needs Storefront 1.5.1 and Admin UI 4.6.1 or newer, and `TRUSTED_PROXIES` must contain the servers of the Storefront and of the Admin UI's BFF and the proxy in front of them. Otherwise all sign-ins through one frontend count as one visitor, and 100 wrong ones in 15 minutes block the sign-in for everyone there
   - `POST /auth/card/signup` checks the same card secret and counts against the limits of the card sign-in, with the same `429` and `400` ([ECCdigital/tickets#1705](https://github.com/ECCdigital/tickets/issues/1705))
 
+### Fixed
+
+- The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): it gets no more mail about new ticket bookings, and its name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
+
 ## [4.6.0] — 2026-12-14
 
 Upgrading from 4.5: read the [upgrade notes](migrations/v4.6-upgrade.md) first. Roll out backend, Admin UI 4.6.0 and Storefront 1.5.0 together, the backend first.
