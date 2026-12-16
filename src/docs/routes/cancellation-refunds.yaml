@@ -829,8 +829,9 @@ components:
                     enum: [cancelled, failed, left_out]
                     description: >-
                       `failed` was not cancelled, the same link confirms it
-                      again; `left_out` could not be cancelled any more. Both
-                      of a series only.
+                      again, or another cancellation of the series is not
+                      through with it yet; `left_out` could not be cancelled
+                      any more. Both of a series only.
                   blockedReason:
                     type: string
                     nullable: true

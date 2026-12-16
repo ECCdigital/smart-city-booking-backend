@@ -113,7 +113,25 @@ describe("the write of one hook", function () {
     ]);
   });
 
-  it("takes back the hook alone, and only while the booking carries it: those it replaced are back", async function () {
+  it("adds a hook beside those of its type under the state alone, until it is settled", async function () {
+    const update = sinon
+      .stub(BookingModel, "findOneAndUpdate")
+      .returns(lean({ ...booking, hooks: [hook] }));
+
+    await BookingManager.storeBookingIfStatus(booking, "confirmed", {
+      hook: { add: hook },
+    });
+
+    const [filter, change] = update.firstCall.args;
+    assert.deepStrictEqual(filter, {
+      id: "B-1",
+      tenantId: "t1",
+      status: "confirmed",
+    });
+    assert.deepStrictEqual(change, { $push: { hooks: hook } });
+  });
+
+  it("takes back the hook alone, and only while the booking carries it: those beside it were never gone", async function () {
     const update = sinon
       .stub(BookingModel, "updateOne")
       .resolves({ matchedCount: 1 });
@@ -133,23 +151,45 @@ describe("the write of one hook", function () {
       tenantId: "t1",
       "hooks.id": "r-2",
     });
-    assert.deepStrictEqual(change, [
-      {
-        $set: {
-          hooks: {
-            $concatArrays: [
-              {
-                $filter: {
-                  input: { $ifNull: ["$hooks", []] },
-                  as: "hook",
-                  cond: { $ne: ["$$hook.type", "REJECT"] },
-                },
-              },
-              [{ $literal: older }],
-            ],
-          },
+    // Not the hooks as they were: one of them may have failed since.
+    assert.deepStrictEqual(change, { $pull: { hooks: { id: "r-2" } } });
+  });
+
+  it("settles a request at the bookings that still carry it, in place of the older ones alone", async function () {
+    const update = sinon.stub(BookingModel, "updateMany").resolves({});
+    const request = {
+      id: "r-2",
+      type: "REJECT",
+      payload: { reason: "$priceEur" },
+    };
+
+    await BookingManager.settleCancellationRequest(
+      "t1",
+      ["B-1", "B-2"],
+      request,
+    );
+
+    const [filter, change] = update.firstCall.args;
+    assert.deepStrictEqual(filter, {
+      tenantId: "t1",
+      id: { $in: ["B-1", "B-2"] },
+      "hooks.id": "r-2",
+    });
+    const { input, in: each } = change[0].$set.hooks.$map;
+    const at = { $indexOfArray: ["$hooks.id", "r-2"] };
+    // Those from its place on - a newer request too - and those of another type.
+    assert.deepStrictEqual(input.$filter.cond, {
+      $or: [
+        { $gte: ["$$index", at] },
+        {
+          $ne: [{ $arrayElemAt: ["$hooks.type", "$$index"] }, "REJECT"],
         },
-      },
+      ],
+    });
+    assert.deepStrictEqual(each.$cond, [
+      { $eq: ["$$index", at] },
+      { $literal: request },
+      { $arrayElemAt: ["$hooks", "$$index"] },
     ]);
   });
 
@@ -279,6 +319,145 @@ describe("the write of one hook", function () {
           err instanceof ConflictError &&
           err.code === "withdrawal_request_changed",
       );
+    });
+  });
+});
+
+describe("the cancellation of a booking together with others", function () {
+  afterEach(function () {
+    sinon.restore();
+  });
+
+  const request = { id: "r-1", type: "REJECT", payload: { reason: "$mail" } };
+  const previous = {
+    _id: "x",
+    ...booking,
+    rejectionReason: "",
+    name: "Erika",
+    hooks: [hook, request],
+  };
+  const cancelled = {
+    ...booking,
+    mail: "erika@example.test",
+    paymentProvider: "giroCockpit",
+    bookableItems: [{ bookableId: "room", amount: 1 }],
+    status: "cancelled",
+    rejectionReason: "Krank",
+    name: "Erika",
+    hooks: [],
+    cancellationRefund: { cancelledFrom: "confirmed", refundState: "open" },
+  };
+  const own = [
+    "status",
+    "isCommitted",
+    "isPayed",
+    "isRejected",
+    "rejectionReason",
+    "cancellationRefund",
+    "hooks",
+  ];
+
+  /** Takes the cancellation back; answers the result, the filter and the fields set. */
+  async function takeBack(before, matchedCount = 1) {
+    const update = sinon
+      .stub(BookingModel.collection, "updateOne")
+      .resolves({ matchedCount });
+    const taken = await BookingManager.takeBackCancellation(
+      before,
+      cancelled,
+      "run-1",
+    );
+    const [filter, [{ $set: set }]] = update.firstCall.args;
+    return { taken, filter, set };
+  }
+
+  it("names its run in the refund audit until it is through, the entity left alone", async function () {
+    const update = sinon
+      .stub(BookingModel, "findOneAndUpdate")
+      .returns(lean(previous));
+
+    await BookingManager.storeBookingIfStatus(cancelled, "confirmed", {
+      writeHooks: true,
+      pendingRun: "run-1",
+    });
+
+    const [, change] = update.firstCall.args;
+    assert.deepStrictEqual(change.$set.cancellationRefund, {
+      ...cancelled.cancellationRefund,
+      pendingRun: "run-1",
+    });
+    assert.ok(!("pendingRun" in cancelled.cancellationRefund));
+  });
+
+  it("is settled where the booking still carries that run", async function () {
+    const update = sinon.stub(BookingModel, "updateMany").resolves({});
+
+    await store.settleCancellation("t1", ["B-1", "B-2"], "run-1");
+
+    assert.deepStrictEqual(update.firstCall.args, [
+      {
+        tenantId: "t1",
+        id: { $in: ["B-1", "B-2"] },
+        "cancellationRefund.pendingRun": "run-1",
+      },
+      { $unset: { "cancellationRefund.pendingRun": "" } },
+    ]);
+  });
+
+  it("is taken back only while the booking carries it as it was written, and its own fields alone", async function () {
+    const { taken, filter, set } = await takeBack(previous);
+
+    assert.strictEqual(taken, true);
+    assert.deepStrictEqual(filter, {
+      id: "B-1",
+      tenantId: "t1",
+      status: "cancelled",
+      "cancellationRefund.pendingRun": "run-1",
+      "cancellationRefund.refundState": "open",
+      "cancellationRefund.paymentState": null,
+    });
+    assert.deepStrictEqual(set.status, { $literal: "confirmed" });
+    assert.deepStrictEqual(set.rejectionReason, { $literal: "" });
+    assert.deepStrictEqual(set.hooks, { $literal: [hook, request] });
+    // What the booking did not carry before is gone again.
+    assert.strictEqual(set.cancellationRefund, "$$REMOVE");
+    assert.ok(!("name" in set), "writes back a field it did not change");
+  });
+
+  it("gives back a change its write had undone, unless the field was changed again since", async function () {
+    const { set } = await takeBack({ ...previous, name: "Erika Neu" });
+
+    assert.deepStrictEqual(set.name, {
+      $cond: [
+        { $eq: ["$name", { $literal: "Erika" }] },
+        { $literal: "Erika Neu" },
+        "$name",
+      ],
+    });
+    for (const field of own) assert.ok(field in set, `${field} stays`);
+  });
+
+  it("does not bring back a request that was not settled when it came", async function () {
+    const pending = { ...request, id: "r-2", payload: { pending: true } };
+
+    const { set } = await takeBack({
+      ...previous,
+      hooks: [request, pending],
+    });
+
+    assert.deepStrictEqual(set.hooks, { $literal: [request] });
+  });
+
+  it("stands for good where it was changed since", async function () {
+    const settle = sinon.stub(BookingModel, "updateMany").resolves({});
+
+    const { taken } = await takeBack(previous, 0);
+
+    assert.strictEqual(taken, false);
+    assert.deepStrictEqual(settle.firstCall.args[0], {
+      tenantId: "t1",
+      id: { $in: ["B-1"] },
+      "cancellationRefund.pendingRun": "run-1",
     });
   });
 });

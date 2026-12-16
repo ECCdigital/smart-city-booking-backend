@@ -107,6 +107,14 @@ async function requestOfLink({ tenantId, bookingId, hookId }) {
 }
 
 /**
+ * Whether a booking is cancelled together with others that are not all
+ * written yet: where one fails, its cancellation is taken back.
+ */
+function isBeingCancelled(booking) {
+  return Boolean(booking.cancellationRefund?.pendingRun);
+}
+
+/**
  * Why confirming the request does not cancel the booking, `null` where it
  * does: what became of the booking first, then of the request at it.
  */
@@ -240,13 +248,17 @@ async function cancelSingle({ tenantId }, date, fields) {
  * as a single booking. Where every one fails it is the error of the first.
  * What the dates of a state are is read again before each further state: one
  * may be over by then. A date deleted meanwhile is in no list, as one that
- * was deleted before.
+ * was deleted before. One that another cancellation is writing is neither
+ * cancelled nor left out yet: read again at the end, it is named cancelled
+ * only where that is through, else as failed, as the same link confirms it
+ * again should it be taken back.
  */
 async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
   const leftOut = new Map();
   // Of these dates those confirming cancels; notes why it does not the others.
   const cancellableOf = (current) =>
     current.filter(({ booking, events }) => {
+      if (isBeingCancelled(booking)) return false;
       const reason = leftOutReasonOf(fields.hookId, booking, events);
       if (reason) leftOut.set(booking.id, reason);
       return !reason;
@@ -294,7 +306,10 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     // A second click may have cancelled them meanwhile: as they are by now.
     const now = await reread([...failed]);
     failed.clear();
-    idsOf(cancellableOf(now)).forEach((id) => failed.add(id));
+    cancellableOf(now);
+    idsOf(now)
+      .filter((id) => !leftOut.has(id))
+      .forEach((id) => failed.add(id));
   }
 
   return dates.flatMap((date) => {

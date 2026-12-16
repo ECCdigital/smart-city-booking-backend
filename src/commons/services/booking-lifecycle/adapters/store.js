@@ -68,16 +68,17 @@ const store = {
 
   /**
    * @param {Object} booking The booking to store
-   * @param {{ expectStatus: string, transition: string, unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object, conflict?: string }, expectHook?: { type: string, id: string|null, conflict: string } }} options
+   * @param {{ expectStatus: string, transition: string, unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object, add?: Object, conflict?: string }, expectHook?: { type: string, id: string|null, conflict: string }, pendingRun?: string }} options
    *   The state the stored booking must be in, the transition for the guard
    *   error, fields the write removes from the document and whether it
    *   writes the hooks, which else stay as stored; or, with
    *   `hook`, the one hook written instead of the booking
    *   (`BookingManager.storeBookingIfStatus`) and the code of the conflict
    *   where the booking is in its state but the hook does not fit - a
-   *   `replace` always fits and names none; or, with `expectHook`, the
-   *   hook the stored booking must carry for the write and the code of the
-   *   conflict where it carries another
+   *   `replace` or an `add` always fits and names none; or, with
+   *   `expectHook`, the hook the stored booking must carry for the write and
+   *   the code of the conflict where it carries another; with `pendingRun`
+   *   the run of a cancellation that may still be taken back
    * @returns {Promise<Object>} The document as it was before the write
    * @throws {ConflictError} `invalid_transition` where the booking is in
    *   another state, `hook.conflict` or `expectHook.conflict` where the
@@ -93,6 +94,7 @@ const store = {
       writeHooks = false,
       hook,
       expectHook,
+      pendingRun,
     } = {},
   ) {
     if (!expectStatus) {
@@ -109,6 +111,7 @@ const store = {
             unset,
             ...(writeHooks && { writeHooks }),
             ...(expectHook && { expectHook }),
+            ...(pendingRun && { pendingRun }),
           },
     );
     if (previous) {
@@ -184,17 +187,52 @@ const store = {
   },
 
   /**
-   * Puts a previous document back as a whole.
+   * Puts a previous document back as a whole or, with the `cancellation` a
+   * `save` with `pendingRun` wrote, takes back that cancellation alone, where
+   * the booking still carries it; what else changed since stays.
    *
    * @param {Object} previous What `save` answered
-   * @returns {Promise<void>}
+   * @param {{ cancellation?: { booking: Object, run: string } }} [options]
+   *   The booking saved and its `pendingRun`
+   * @returns {Promise<boolean>} Whether there was something to take back
    */
-  async restore(previous) {
+  async restore(previous, { cancellation } = {}) {
+    if (cancellation) {
+      const { booking, run } = cancellation;
+      return await BookingManager.takeBackCancellation(previous, booking, run);
+    }
     await BookingManager.replaceBooking(previous);
+    return true;
   },
 
   /**
-   * Takes back the one hook a `save` with `hook.replace` wrote, where the
+   * Notes that the cancellation `run` is written at all its bookings:
+   * nothing takes it back any more.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {string} run
+   * @returns {Promise<void>}
+   */
+  async settleCancellation(tenantId, bookingIds, run) {
+    await BookingManager.settleCancellation(tenantId, bookingIds, run);
+  },
+
+  /**
+   * Puts the cancellation request that is written at all its bookings in
+   * place of every older one there.
+   *
+   * @param {string} tenantId
+   * @param {string[]} bookingIds
+   * @param {Object} hook The request as it stands from now on
+   * @returns {Promise<void>}
+   */
+  async settleCancellationRequest(tenantId, bookingIds, hook) {
+    await BookingManager.settleCancellationRequest(tenantId, bookingIds, hook);
+  },
+
+  /**
+   * Takes back the one hook a `save` with `hook.add` wrote, where the
    * booking still carries it; what else changed since stays.
    *
    * @param {Object} previous What `save` answered

@@ -94,6 +94,9 @@ const cancellationAuditSchema = new Schema(
 // (glossary "Erstattungsstand"), present only where a refund is due. The
 // audit a cancellation document carries has none.
 const cancellationRefundSchema = cancellationAuditSchema.clone().add({
+  // The run of a series' cancellation that is not through with all its dates
+  // yet: until it is, the cancellation may still be taken back.
+  pendingRun: { type: String, default: undefined },
   refundState: {
     type: String,
     enum: Object.values(REFUND_STATE),

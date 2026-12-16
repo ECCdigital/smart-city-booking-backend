@@ -115,7 +115,6 @@ const {
 const {
   carriesHook,
   hooksAfter,
-  hooksAfterTakingBack,
   snapshotOf,
   restored,
 } = require("./hook-write");
@@ -244,6 +243,24 @@ function toDocument(entity) {
     ...entity,
     hooks: (entity.hooks || []).map((hook) => ({ ...hook })),
   });
+}
+
+/** The fields a cancellation writes, which go back with it. */
+const CANCELLATION_FIELDS = new Set([
+  "status",
+  "isCommitted",
+  "isPayed",
+  "isRejected",
+  "rejectionReason",
+  "cancellationRefund",
+  "hooks",
+]);
+
+/** The hooks of a row after the write of one hook, `add` beside the others. */
+function hooksWith(row, hook) {
+  return hook.add
+    ? [...(row.hooks || []), { ...hook.add }]
+    : hooksAfter(row, hook);
 }
 
 function bookable(overrides = {}) {
@@ -648,7 +665,7 @@ async function installHarness({
         return null;
       }
       // A hook alone is written without the rest of the booking.
-      const hooks = options.hook ? hooksAfter(previous, options.hook) : null;
+      const hooks = options.hook ? hooksWith(previous, options.hook) : null;
       if (options.hook && !hooks) {
         return null;
       }
@@ -664,6 +681,9 @@ async function installHarness({
           };
       for (const field of unset) {
         delete merged[field];
+      }
+      if (options.pendingRun) {
+        merged.cancellationRefund.pendingRun = options.pendingRun;
       }
       store.set(entity.id, merged);
       const docs = merged.attachments
@@ -746,10 +766,70 @@ async function installHarness({
     .stub(BookingManager, "takeBackHook")
     .callsFake(async (previous, hook) => {
       const doc = store.get(previous.id);
-      const hooks = hooksAfterTakingBack(doc, previous, hook);
-      if (!hooks) return false;
-      doc.hooks = clone(hooks);
+      if (!doc?.hooks.some(({ id }) => id === hook.id)) return false;
+      doc.hooks = doc.hooks.filter(({ id }) => id !== hook.id);
       record("store.takeBackHook", label(previous.id));
+      return true;
+    });
+  // Unrecorded, as the stamp of a payment link: the rows of the writes say it.
+  sinon
+    .stub(BookingManager, "settleCancellationRequest")
+    .callsFake(async (tenantId, ids, hook) => {
+      for (const id of ids) {
+        const doc = store.get(id);
+        const at = (doc?.hooks || []).findIndex((h) => h.id === hook.id);
+        if (!ofTenant(doc, tenantId) || at < 0) continue;
+        doc.hooks = doc.hooks
+          .filter(({ type }, index) => index >= at || type !== hook.type)
+          .map((h) => (h.id === hook.id ? clone({ ...hook }) : h));
+      }
+    });
+  const settleCancellation = async (tenantId, ids, run) => {
+    for (const id of ids) {
+      const doc = store.get(id);
+      if (
+        ofTenant(doc, tenantId) &&
+        doc.cancellationRefund?.pendingRun === run
+      ) {
+        delete doc.cancellationRefund.pendingRun;
+      }
+    }
+  };
+  sinon
+    .stub(BookingManager, "settleCancellation")
+    .callsFake(settleCancellation);
+  // Only the cancellation itself goes back, while it stands as written.
+  sinon
+    .stub(BookingManager, "takeBackCancellation")
+    .callsFake(async (previous, written, run) => {
+      const doc = store.get(previous.id);
+      const audit = doc?.cancellationRefund;
+      if (
+        doc?.status !== written.status ||
+        audit?.pendingRun !== run ||
+        audit.refundState !== written.cancellationRefund.refundState ||
+        audit.paymentState !== written.cancellationRefund.paymentState
+      ) {
+        await settleCancellation(previous.tenantId, [previous.id], run);
+        return false;
+      }
+      const row = restored(doc, {
+        ...previous,
+        hooks: previous.hooks.filter(({ payload }) => !payload?.pending),
+      });
+      const asWritten = toDocument(written);
+      for (const field of Object.keys(doc)) {
+        const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+        // Changed since it was written: as it is by now.
+        if (
+          !CANCELLATION_FIELDS.has(field) &&
+          !same(doc[field], asWritten[field])
+        ) {
+          row[field] = doc[field];
+        }
+      }
+      store.set(previous.id, row);
+      record("store.restore", `${label(previous.id)} ${stateOf(row)}`);
       return true;
     });
   sinon

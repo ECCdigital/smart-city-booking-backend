@@ -293,6 +293,7 @@ class Booking {
       delete audit.paymentState;
       delete audit.paymentCompletedAt;
       delete audit.paymentCompletedByUserId;
+      delete audit.pendingRun;
       this.cancellationRefund = audit;
     }
     return this;
