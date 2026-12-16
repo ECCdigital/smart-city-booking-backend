@@ -94,7 +94,7 @@ const {
 } = require("../../entities/booking/bookingHook");
 const { decryptBankDetails } = require("../../utilities/bank-details");
 
-const logger = createComponentLogger("booking-lifecycle");
+const logger = createComponentLogger("group-booking-lifecycle");
 
 /**
  * The refund a member's open withdrawal request asks for, in a form two

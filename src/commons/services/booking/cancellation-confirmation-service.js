@@ -281,14 +281,20 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     throw new ConflictError("no_date_cancellable", { bookingId });
   }
 
-  const cancelled = new Set();
+  // When each date was cancelled here, which tells it from another one's.
+  const cancelled = new Map();
   const errors = [];
   for (const [index, ids] of states.entries()) {
     try {
       const current =
         index === 0 ? ids : idsOf(cancellableOf(await reread(ids)));
-      for (const id of await cancelState(tenantId, series, current, fields)) {
-        cancelled.add(id);
+      for (const booking of await cancelState(
+        tenantId,
+        series,
+        current,
+        fields,
+      )) {
+        cancelled.set(booking.id, booking.cancellationRefund.cancelledAt);
       }
     } catch (err) {
       errors.push(err);
@@ -308,11 +314,17 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     .map((id) => now.find(({ booking }) => booking.id === id))
     .filter(Boolean)
     .map((date) => {
-      const reason = beingCancelled(date) ? null : reasonOf(date);
-      if (!reason) return outcomeEntryOf(date, OUTCOME.FAILED);
-      return reason === BLOCKED_REASON.CANCELLED &&
-        cancelled.has(date.booking.id)
-        ? outcomeEntryOf(date, OUTCOME.CANCELLED)
+      const { id, cancellationRefund } = date.booking;
+      const reason = reasonOf(date);
+      if (
+        reason === BLOCKED_REASON.CANCELLED &&
+        cancelled.has(id) &&
+        cancelled.get(id) === cancellationRefund.cancelledAt
+      ) {
+        return outcomeEntryOf(date, OUTCOME.CANCELLED);
+      }
+      return !reason || beingCancelled(date)
+        ? outcomeEntryOf(date, OUTCOME.FAILED)
         : outcomeEntryOf(date, OUTCOME.LEFT_OUT, reason);
     });
 }
@@ -320,21 +332,25 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
 /**
  * Cancels dates of a series' request that share a state.
  *
- * @returns {Promise<string[]>} Those cancelled: a date that left the series
- *   since it was read is not among them
+ * @returns {Promise<Object[]>} The bookings cancelled: a date that left the
+ *   series since it was read is not among them
  */
 async function cancelState(tenantId, { groupBookingId }, bookingIds, fields) {
   if (bookingIds.length === 0) return [];
   if (bookingIds.length === 1) {
-    await bookingLifecycle.cancel(tenantId, bookingIds[0], fields);
-    return bookingIds;
+    const { booking } = await bookingLifecycle.cancel(
+      tenantId,
+      bookingIds[0],
+      fields,
+    );
+    return [booking];
   }
   const outcome = await groupBookingLifecycle.cancelRequested(
     tenantId,
     groupBookingId,
     { ...fields, bookingIds },
   );
-  return outcome.bookingIds;
+  return outcome.bookings;
 }
 
 module.exports = {

@@ -2396,6 +2396,22 @@ describe("group booking lifecycle today: what each state change does at the seam
           ]);
         });
 
+        it("names the dates it cancelled as cancelled where only the last word on it fails", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          BookingManager.settleCancellation = async () => {
+            throw new Error("store.settleCancellation failed");
+          };
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(statesOf(ids)).to.deep.equal(["cancelled", "cancelled"]);
+          expect(res.body.bookings.map(({ outcome }) => outcome)).to.deep.equal(
+            ["cancelled", "cancelled"],
+          );
+        });
+
         it("leaves no trace of the cancellation being written at its dates", async function () {
           const ids = await series(3);
           const link = await requestSeries(ids);
