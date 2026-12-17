@@ -283,6 +283,20 @@ describe("customer uploads: with the checkout", function () {
     });
   });
 
+  it("a checkout whose payment provider is not available keeps no file and asks no scanner", async function () {
+    h.tenant.applications = [
+      { type: "payment", id: "giroCockpit", active: false },
+    ];
+
+    const res = await checkout([{ data: PDF, name: "ausweis.pdf" }]);
+
+    expect(res.body.error.reason).to.equal(
+      "checkout.payment_provider_unavailable",
+    );
+    expectNothingStored();
+    expect(scanner.scans).to.equal(0);
+  });
+
   describe("under the instance's settings", function () {
     it("asks for no file while the instance has customer uploads off, whatever the tenant stores", async function () {
       h.instance.customerUploads = { enabled: false };

@@ -114,6 +114,7 @@ describe("checkout on the access seam", function () {
       sinon.stub(lifecycleMail, "send").resolves([]);
       // The blacklist, empty: the checkout asks it for the address.
       installBlacklistCollection();
+      sinon.stub(PaymentUtils, "isPaymentProviderAvailable").resolves(true);
       sinon.stub(PaymentUtils, "getPaymentService").resolves(null);
       sinon.stub(lifecycleDocuments, "issue").resolves({
         attachment: { type: "receipt" },

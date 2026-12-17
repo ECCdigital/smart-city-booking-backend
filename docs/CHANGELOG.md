@@ -16,6 +16,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 ### Fixed
 
 - The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): the person gets no more mail about new ticket bookings, and their name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
+- A checkout with a payment provider that is not available makes no booking ([ECCdigital/tickets#1731](https://github.com/ECCdigital/tickets/issues/1731)): where a self-booking or series is to be paid at once and its `paymentProvider` is missing, unknown or not active at the tenant, v1 and v2 refuse with `checkout.payment_provider_unavailable` before anything is stored, without `bookingId` or `bookingIds`. Before, the booking stayed unpaid and occupied the period, so a second try with another provider failed. Such a checkout without a provider answered `checkout.bad_request` before, with the invoice switched off `checkout.invoice_payment_not_permitted`
 
 ## [4.6.0] — 2026-12-14
 

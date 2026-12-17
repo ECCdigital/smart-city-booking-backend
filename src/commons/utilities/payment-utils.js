@@ -7,7 +7,38 @@ const {
 const TenantManager = require("../data-managers/tenant-manager");
 const MembershipManager = require("../data-managers/membership-manager");
 
+/** The payment providers by the lower-cased name a booking carries. */
+const PAYMENT_PROVIDERS = {
+  girocockpit: {
+    serviceClass: GiroCockpitPaymentService,
+    name: "giroCockpit",
+  },
+  pmpayment: { serviceClass: PmPaymentService, name: "pmPayment" },
+  invoice: { serviceClass: InvoicePaymentService, name: "invoice" },
+  epaybl: { serviceClass: EPayBLPaymentService, name: "ePayBL" },
+};
+
 class PaymentUtils {
+  /**
+   * Whether the tenant takes payments through the provider: one the backend
+   * knows, whose application is active at the tenant.
+   *
+   * @param {string} tenantId
+   * @param {string|null} [paymentProvider] The provider as the booking names it
+   * @returns {Promise<boolean>}
+   */
+  static async isPaymentProviderAvailable(tenantId, paymentProvider) {
+    if (typeof paymentProvider !== "string") return false;
+    const provider = PAYMENT_PROVIDERS[paymentProvider.toLowerCase()];
+    if (!provider) return false;
+
+    const paymentApp = await TenantManager.getTenantApp(
+      tenantId,
+      provider.name,
+    );
+    return Boolean(paymentApp?.active);
+  }
+
   /**
    * Checks whether a user is permitted to use invoice payment for a given tenant.
    * If the InvoiceApplication has no permittedUsers and no permittedRoles configured,
@@ -52,17 +83,7 @@ class PaymentUtils {
     paymentProvider,
     options,
   ) {
-    const paymentProviders = {
-      girocockpit: {
-        serviceClass: GiroCockpitPaymentService,
-        name: "giroCockpit",
-      },
-      pmpayment: { serviceClass: PmPaymentService, name: "pmPayment" },
-      invoice: { serviceClass: InvoicePaymentService, name: "invoice" },
-      epaybl: { serviceClass: EPayBLPaymentService, name: "ePayBL" },
-    };
-
-    const provider = paymentProviders[paymentProvider.toLowerCase()];
+    const provider = PAYMENT_PROVIDERS[paymentProvider.toLowerCase()];
     if (!provider) return null;
 
     const paymentApp = await TenantManager.getTenantApp(

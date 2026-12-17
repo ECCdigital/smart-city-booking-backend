@@ -29,6 +29,10 @@ const { scopeOf } = require("../../../../commons/services/authorization");
 const { CheckoutError } = require("../../../../errors/CheckoutError");
 const { BaseError } = require("../../../../errors/BaseError");
 const PaymentUtils = require("../../../../commons/utilities/payment-utils");
+const {
+  needsPayment,
+  needsGroupPayment,
+} = require("../../../../commons/services/payment/immediate-payment");
 const AccessService = require("../../../../commons/services/access/access-service");
 const {
   PAYMENT_RESULT,
@@ -232,7 +236,7 @@ class CheckoutControllerV2 {
       });
     }
 
-    if (simulate || !CheckoutControllerV2._needsPayment(booking)) {
+    if (simulate || !needsPayment(booking)) {
       return res.status(200).json({
         success: true,
         data: { booking, payment: null },
@@ -240,7 +244,8 @@ class CheckoutControllerV2 {
     }
 
     // A payment that cannot start is `payment.start` `failed`; the
-    // checkout went through, so the answer names the booking made.
+    // checkout went through, so the answer names the booking made. A
+    // provider that is not available was refused before the booking.
     try {
       const payment = await CheckoutControllerV2._initiatePayment({
         tenantId,
@@ -515,7 +520,7 @@ class CheckoutControllerV2 {
       });
     }
 
-    if (simulate || !CheckoutControllerV2._needsGroupPayment(groupBooking)) {
+    if (simulate || !needsGroupPayment(groupBooking.bookings)) {
       return res.status(200).json({
         success: true,
         data: { groupBooking, payment: null },
@@ -523,7 +528,8 @@ class CheckoutControllerV2 {
     }
 
     // A payment that cannot start is `payment.start` `failed`; the
-    // checkout went through, so the answer names the bookings made.
+    // checkout went through, so the answer names the bookings made. A
+    // provider that is not available was refused before them.
     try {
       const payment = await CheckoutControllerV2._initiateGroupPayment({
         tenantId,
@@ -765,53 +771,6 @@ class CheckoutControllerV2 {
       regularGrossPriceEur: Math.round(totals.regularGrossPriceEur * 100) / 100,
       userGrossPriceEur: Math.round(totals.userGrossPriceEur * 100) / 100,
     };
-  }
-
-  /**
-   * Determines whether the booking still needs to go through the payment
-   * provider. Mirrors the pre-checks the frontend used to perform before
-   * calling `PaymentController.createPayment`.
-   */
-  static _needsPayment(booking) {
-    if (!booking) return false;
-    if (!booking.isCommitted) return false;
-    if (booking.isPayed) return false;
-    if (!booking.priceEur || booking.priceEur === 0) return false;
-    return true;
-  }
-
-  /**
-   * Group-booking variant of `_needsPayment`. Only triggers the payment
-   * provider when every booking inside the group is committed, none of
-   * them are already paid and the aggregated price is greater than 0.
-   */
-  static _needsGroupPayment(groupBooking) {
-    if (!groupBooking) return false;
-    if (
-      !Array.isArray(groupBooking.bookings) ||
-      groupBooking.bookings.length === 0
-    ) {
-      return false;
-    }
-    if (typeof groupBooking.areAllBookingsCommitted === "function") {
-      if (!groupBooking.areAllBookingsCommitted()) return false;
-    } else if (!groupBooking.bookings.every((b) => b.isCommitted)) {
-      return false;
-    }
-    if (typeof groupBooking.areSomeBookingsPaid === "function") {
-      if (groupBooking.areSomeBookingsPaid()) return false;
-    } else if (groupBooking.bookings.some((b) => b.isPayed)) {
-      return false;
-    }
-    const totalPrice =
-      typeof groupBooking.getTotalPrice === "function"
-        ? groupBooking.getTotalPrice()
-        : groupBooking.bookings.reduce(
-            (sum, b) => sum + (b.priceEur || 0) + (b.vatIncludedEur || 0),
-            0,
-          );
-    if (!totalPrice || totalPrice === 0) return false;
-    return true;
   }
 
   /**
