@@ -16,6 +16,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 ### Fixed
 
 - The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): the person gets no more mail about new ticket bookings, and their name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
+- Withdrawal receipt of one date of a series with an aggregated invoice ([ECCdigital/tickets#1730](https://github.com/ECCdigital/tickets/issues/1730)): an unpaid invoice that also covers dates not on the receipt is named as reduced by the amount withdrawn, and as staying in force for the other dates still to be paid by it, instead of „vollständig aufgehoben“ (new template variables `invoiceCoversOtherDates` and `invoiceRemainsForOtherDates`). The migration `17-12-2026-update-unchanged-withdrawal-template` brings unchanged copies of the default template up to it, see the [upgrade notes](migrations/v4.6-upgrade.md#unchanged-default-templates-take-the-new-default); receipts already issued stay as they are
 
 ## [4.6.0] — 2026-12-14
 

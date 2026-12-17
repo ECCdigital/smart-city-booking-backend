@@ -761,19 +761,22 @@ class PdfService {
   /**
    * The withdrawal receipt (glossary "Widerrufbeleg"): the confirmation of a
    * private customer's withdrawal the staff accepted. A withdrawal costs
-   * nothing, so the original invoice is reversed in full - refunded where the
-   * booking was paid, the invoiced amount lapsing otherwise - with no fee
-   * and no tier calculation. Its table is settled like the cancellation
-   * receipt's (`buildWithdrawalSettlement`). Rendered from the tenant's withdrawal template
-   * where it has one, the default otherwise; its cancellation template does
-   * not apply.
+   * nothing, so the booking's share of the original invoice is reversed in
+   * full - refunded where the booking was paid, the invoiced amount lapsing
+   * otherwise - with no fee and no tier calculation. An aggregated invoice
+   * over other dates of the series too is only reduced by that share
+   * (`invoiceCoversOtherDates`), and stays for those still to be paid by it
+   * (`invoiceRemainsForOtherDates`). Its table is settled like the
+   * cancellation receipt's (`buildWithdrawalSettlement`). Rendered from the
+   * tenant's withdrawal template where it has one, the default otherwise;
+   * its cancellation template does not apply.
    *
    * @param {string} tenantId
    * @param {string} bookingId
    * @param {string} withdrawalNumber The full document number
    * @param {string|null} originalInvoiceNumber The invoice or receipt the
    *   withdrawal annuls, `null` where the booking had none
-   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculation?: Object, bankDetails?: Object }} [options]
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, invoiceCoversOtherDates?: boolean, invoiceRemainsForOtherDates?: boolean, refundCalculation?: Object, bankDetails?: Object }} [options]
    * @returns {Promise<{ buffer: Buffer, name: string }>}
    */
   static async generateWithdrawalReceipt(
@@ -786,6 +789,8 @@ class PdfService {
     const {
       alreadyPaid = false,
       originalInvoiceDate,
+      invoiceCoversOtherDates = false,
+      invoiceRemainsForOtherDates = false,
       refundCalculation,
       bankDetails,
     } = options;
@@ -832,6 +837,8 @@ class PdfService {
       title: "Widerrufbeleg",
       withdrawalNumber,
       hasOriginalDocument: Boolean(originalInvoiceNumber),
+      invoiceCoversOtherDates,
+      invoiceRemainsForOtherDates,
       originalInvoiceNumber,
       originalInvoiceDate: originalInvoiceDate
         ? formatters.formatDate(originalInvoiceDate)
@@ -875,7 +882,7 @@ class PdfService {
    * @param {string[]} bookingIds The dates withdrawn
    * @param {string} withdrawalNumber The full document number
    * @param {string|null} originalInvoiceNumber
-   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, refundCalculations?: Object[], bankDetails?: Object, groupBookingId: string }} [options]
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, invoiceCoversOtherDates?: boolean, invoiceRemainsForOtherDates?: boolean, refundCalculations?: Object[], bankDetails?: Object, groupBookingId: string }} [options]
    * @returns {Promise<{ buffer: Buffer, name: string }>}
    */
   static async generateAggregatedWithdrawalReceipt(
@@ -888,6 +895,8 @@ class PdfService {
     const {
       alreadyPaid = false,
       originalInvoiceDate,
+      invoiceCoversOtherDates = false,
+      invoiceRemainsForOtherDates = false,
       refundCalculations = [],
       bankDetails,
       groupBookingId,
@@ -952,6 +961,8 @@ class PdfService {
       title: "Sammel-Widerrufbeleg",
       withdrawalNumber,
       hasOriginalDocument: Boolean(originalInvoiceNumber),
+      invoiceCoversOtherDates,
+      invoiceRemainsForOtherDates,
       originalInvoiceNumber,
       originalInvoiceDate: originalInvoiceDate
         ? formatters.formatDate(originalInvoiceDate)

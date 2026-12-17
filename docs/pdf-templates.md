@@ -41,9 +41,13 @@ The default leaves out what is empty: the payment period, each line of the bank 
 - `bookingId` — the withdrawn booking
 - `withdrawalDate` — date and time the withdrawal was accepted
 - `hasOriginalDocument` — whether the booking had an invoice or receipt; then `originalInvoiceNumber` and `originalInvoiceDate`; for a series the numbers of every date's invoice or receipt, each once, separated by commas, and the date of the first
+- `invoiceCoversOtherDates` — whether that invoice also covers dates of the series that are not on this receipt: it is then reduced by `refundAmount`, not annulled in full
+- `invoiceRemainsForOtherDates` — whether one of those dates is still to be paid by that invoice; false once they are all cancelled, withdrawn or invoiced anew
 - `alreadyPaid` — whether the booking was paid: the amount is refunded in full, otherwise the invoiced amount lapses
 - `originalAmount` — formatted gross amount of the original invoice, as the withdrawal recorded it: a price changed afterwards does not count, and items and totals are scaled to it
 - `refundAmount` / `totalAmount` — formatted amount credited (`totalAmount` negative)
 - `totals` — the totals of the table, negative, for a series the sum of its dates
 - `mainContent` — the settlement table, laid out like the cancellation receipt's (partial `pdfCancellationSettlementTable`): original invoice, its reversal („Widerruf“), the amount paid and the rest, „Verbleibende Erstattung“ where something was paid, „Verbleibender Betrag“ of 0 otherwise; no row for a share kept, a withdrawal costs nothing
 - `settlement` — its rows: `rows[]` and `remaining`, as for the cancellation receipt
+
+The migration `17-12-2026-update-unchanged-withdrawal-template` gives the current default to tenants whose stored copy still equals the default of v4.4.0 to v4.6.0; changed copies stay as they are. A tenant with a template of its own adds the wording for a reduced invoice itself, with `{{#if invoiceCoversOtherDates}}`.

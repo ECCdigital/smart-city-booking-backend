@@ -9,6 +9,7 @@ const {
 } = require("../src/commons/pdf-service/pdf-sample-data");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
+const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
 const {
   BookableManager,
 } = require("../src/commons/data-managers/bookable-manager");
@@ -182,6 +183,9 @@ describe("withdrawal receipt", () => {
     assert.ok(data.mainContent.includes("Ursprünglicher Rechnungsbetrag"));
     assert.ok(data.originalAmount);
     assert.strictEqual(data.settlement.rows[1].label, "Widerruf");
+    // A single booking: its invoice covers no other date.
+    assert.strictEqual(data.invoiceCoversOtherDates, false);
+    assert.strictEqual(data.invoiceRemainsForOtherDates, false);
   });
 });
 
@@ -360,6 +364,9 @@ describe("withdrawal receipt: the edge cases", () => {
       }),
     ];
     sinon.stub(BookingManager, "getBookings").resolves(bookings);
+    sinon
+      .stub(GroupBookingManager, "getGroupBookingByBookingId")
+      .resolves({ id: "G-1", bookings });
 
     const rendered = await WithdrawalService.render({
       tenantId: "tenant-1",
@@ -389,6 +396,9 @@ describe("withdrawal receipt: the edge cases", () => {
       member("booking-2", { attachments: [shared] }),
     ];
     sinon.stub(BookingManager, "getBookings").resolves(bookings);
+    sinon
+      .stub(GroupBookingManager, "getGroupBookingByBookingId")
+      .resolves({ id: "G-1", bookings });
 
     const rendered = await WithdrawalService.render({
       tenantId: "tenant-1",

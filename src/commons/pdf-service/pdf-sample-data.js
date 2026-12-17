@@ -451,6 +451,8 @@ function buildWithdrawalSampleData(
     title: "Widerrufbeleg",
     withdrawalNumber: "WB-1042-1",
     hasOriginalDocument: true,
+    invoiceCoversOtherDates: false,
+    invoiceRemainsForOtherDates: false,
     originalInvoiceNumber: "RE-1042-1",
     originalInvoiceDate: formatters.formatDate(new Date()),
     withdrawalDate: formatters.formatDate(new Date()),

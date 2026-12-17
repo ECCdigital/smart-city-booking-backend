@@ -1,4 +1,7 @@
 const PdfService = require("../../pdf-service/pdf-service");
+const GroupBookingManager = require("../../data-managers/group-booking-manager");
+const { DOMAIN } = require("../authorization/reach");
+const { LIVE_STATUSES } = require("../booking-lifecycle/booking-state");
 const {
   BOOKING_DOCUMENT,
   isStorageFailure,
@@ -19,9 +22,10 @@ class WithdrawalService {
    * Renders the withdrawal receipt under its number against the documents
    * the withdrawal annuls - per booking the latest invoice, else the latest
    * receipt, where there is one; a series names each one once, as a list -
-   * with the refund audit of the withdrawal (`options.refundCalculation`)
-   * and whether the booking was paid (`options.alreadyPaid`). The
-   * attachment's `timeCreated` is the moment of the withdrawal.
+   * with whether they cover other dates of the series too, the refund audit
+   * of the withdrawal (`options.refundCalculation`) and whether the booking
+   * was paid (`options.alreadyPaid`). The attachment's `timeCreated` is the
+   * moment of the withdrawal.
    *
    * @param {import("../documents/document-issuance").RenderInput} input
    * @returns {Promise<import("../documents/document-issuance").Rendered>}
@@ -36,11 +40,7 @@ class WithdrawalService {
   }) {
     // Dates of a series may each have an invoice of their own (ticket 1559).
     const originals = (groupBookingId ? bookings : bookings.slice(0, 1))
-      .map(
-        (booking) =>
-          _findLatestAttachment(booking, "invoice") ||
-          _findLatestAttachment(booking, "receipt"),
-      )
+      .map(_originalDocumentOf)
       .filter(Boolean);
     const numbers = [
       ...new Set(
@@ -51,6 +51,10 @@ class WithdrawalService {
       ),
     ];
     const original = originals[0];
+    const invoiceOptions = {
+      originalInvoiceDate: original?.timeCreated,
+      ...(await _otherDatesOnInvoice(tenantId, bookingIds, originals)),
+    };
     const originalInvoiceNumber = numbers.length ? numbers.join(", ") : null;
 
     const pdf = groupBookingId
@@ -59,18 +63,14 @@ class WithdrawalService {
           bookingIds,
           number,
           originalInvoiceNumber,
-          {
-            ...options,
-            originalInvoiceDate: original?.timeCreated,
-            groupBookingId,
-          },
+          { ...options, ...invoiceOptions, groupBookingId },
         )
       : await PdfService.generateWithdrawalReceipt(
           tenantId,
           bookingIds[0],
           number,
           originalInvoiceNumber,
-          { ...options, originalInvoiceDate: original?.timeCreated },
+          { ...options, ...invoiceOptions },
         );
 
     const withdrawnAt = (
@@ -124,4 +124,56 @@ function _findLatestAttachment(booking, type) {
   if (attachments.length === 0) return null;
 
   return attachments.sort((a, b) => (b.revision || 0) - (a.revision || 0))[0];
+}
+
+/** The document a withdrawal annuls: the latest invoice, else receipt. */
+function _originalDocumentOf(booking) {
+  return (
+    _findLatestAttachment(booking, "invoice") ||
+    _findLatestAttachment(booking, "receipt")
+  );
+}
+
+/**
+ * Whether the documents a withdrawal annuls cover dates of the series it
+ * leaves out, and whether one of those is still to be paid by them: not a
+ * date cancelled or withdrawn before, nor one invoiced anew since
+ * (ticket 1730).
+ */
+async function _otherDatesOnInvoice(tenantId, bookingIds, originals) {
+  const group = originals.length
+    ? await GroupBookingManager.getGroupBookingByBookingId(
+        tenantId,
+        bookingIds[0],
+        true,
+        DOMAIN,
+      )
+    : null;
+  const otherDates = (group?.bookings || []).filter(
+    (booking) => !bookingIds.includes(booking.id),
+  );
+  const isAnnulled = (document) =>
+    Boolean(document) &&
+    originals.some((original) => _isSameDocument(document, original));
+
+  return {
+    invoiceCoversOtherDates: otherDates.some((booking) =>
+      (booking.attachments || []).some(isAnnulled),
+    ),
+    invoiceRemainsForOtherDates: otherDates.some(
+      (booking) =>
+        LIVE_STATUSES.includes(booking.status) &&
+        isAnnulled(_originalDocumentOf(booking)),
+    ),
+  };
+}
+
+/** An aggregated document hangs at every booking with one number and revision. */
+function _isSameDocument(a, b) {
+  return (
+    a.type === b.type &&
+    a.invoiceId === b.invoiceId &&
+    a.receiptId === b.receiptId &&
+    a.revision === b.revision
+  );
 }
