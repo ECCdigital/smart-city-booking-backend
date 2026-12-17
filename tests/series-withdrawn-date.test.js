@@ -390,6 +390,22 @@ describe("the withdrawal receipt of a series with an aggregated invoice", functi
     expect(printed[0]).not.to.include("ohne Rechnung");
   });
 
+  it("of all dates, one of them invoiced anew: both invoices annulled in full, each by the dates it was the latest for", async function () {
+    const { groupId, ids } = await seriesOfThree();
+    await post(`group-bookings/${groupId}/invoice?sendEmail=false`);
+    await post(`bookings/${ids[0]}/invoice?sendEmail=false`);
+
+    await withdrawTogether(groupId, ids);
+
+    expect(printed[0]).to.match(
+      /RG-1-2 vom [\d.]+ wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 40,00 € entfällt\./,
+    );
+    expect(printed[0]).to.match(
+      /RG-1-1 vom [\d.]+ wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 80,00 € entfällt\./,
+    );
+    expect(printed[0]).not.to.include("verringert sich");
+  });
+
   it("of a date with an invoice and one without: names the lapsed amount of the one without on its own", async function () {
     const { groupId, ids } = await seriesOfThree();
     await post(`bookings/${ids[0]}/invoice?sendEmail=false`);

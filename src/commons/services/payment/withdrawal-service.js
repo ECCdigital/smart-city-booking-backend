@@ -159,6 +159,11 @@ function _originalDocumentsOf(bookings) {
  * of the series the withdrawal leaves out, and whether it stays in force for
  * one of those: not for a date cancelled or withdrawn before, nor for one
  * invoiced anew since (ticket 1730).
+ *
+ * @param {string} tenantId
+ * @param {string[]} bookingIds The dates withdrawn
+ * @param {Array<{ document: Object, bookingIds: string[] }>} originals
+ * @returns {Promise<Array<{ number: string, timeCreated: number, bookingIds: string[], coversOtherDates: boolean, remainsForOtherDates: boolean }>>}
  */
 async function _withOtherDates(tenantId, bookingIds, originals) {
   const group = originals.length
