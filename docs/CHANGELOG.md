@@ -15,6 +15,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 
 ### Fixed
 
+- A failing action of a workflow column no longer ends the process ([ECCdigital/tickets#1678](https://github.com/ECCdigital/tickets/issues/1678)): moving a requested booking into a column with „bezahlt“ restarted the backend for every tenant. The actions of a column now run one after the other in their order, so „bestätigt“ and „bezahlt“ side by side confirm the booking and mark it paid; one that fails writes the error line `workflow.action` (`tenant_id`, `booking_id`, `action_type`, `err_code`), and the rest still run. The move answers once they are done
 - The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): the person gets no more mail about new ticket bookings, and their name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
 
 ## [4.6.0] — 2026-12-14
