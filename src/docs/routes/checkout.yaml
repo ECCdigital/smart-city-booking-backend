@@ -19,7 +19,8 @@
       missing, unknown or not active at the tenant, the checkout is refused
       with `checkout.payment_provider_unavailable` before anything is
       stored: no booking, so no `error.params.bookingId`. A simulation does
-      not ask for the provider.
+      not refuse an unknown or inactive provider; without a provider it is
+      `checkout.bad_request`.
 
       Where the payment cannot start after the booking was made
       (`checkout.payment_failed`, `checkout.locker_unavailable`), the booking
@@ -239,6 +240,10 @@ components:
                   description: The bookings made, the same for a group checkout.
                 paymentProvider:
                   type: string
+                  nullable: true
+                  description: |
+                    The provider that failed or is not available; null where
+                    the checkout named none.
                 errors:
                   type: array
                   description: |

@@ -86,11 +86,12 @@ class PaymentUtils {
     const provider = PAYMENT_PROVIDERS[paymentProvider.toLowerCase()];
     if (!provider) return null;
 
-    const paymentApp = await TenantManager.getTenantApp(
-      tenantId,
-      provider.name,
-    );
-    if (!paymentApp || !paymentApp.active) {
+    if (
+      !(await PaymentUtils.isPaymentProviderAvailable(
+        tenantId,
+        paymentProvider,
+      ))
+    ) {
       throw new Error(`${provider.name} payment app not found or inactive.`);
     }
 
