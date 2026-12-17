@@ -16,6 +16,7 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 ### Fixed
 
 - The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): the person gets no more mail about new ticket bookings, and their name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
+- No mail address in the log when group bookings are read or the recipients of booking notices are resolved ([ECCdigital/tickets#1732](https://github.com/ECCdigital/tickets/issues/1732)): the lines of the three `GET /api/:tenant/group-bookings…` routes name who reads as `user_hash`; the warnings about an invalid recipient or one that could not be resolved carry `tenant_id` and `recipient_type` (`email`, `user`, `role`) instead of the entry, and of the error only its code and class. Answers and recipients stay the same
 
 ## [4.6.0] — 2026-12-14
 
