@@ -12,6 +12,7 @@ const { answerMetaValues } = require("./meta-values-answer");
 const {
   scopeOf,
   reachesOf,
+  anyReachIn,
 } = require("../../../commons/services/authorization");
 const {
   assertUploadFieldsStorable,
@@ -41,6 +42,7 @@ const {
 const {
   emptyReview,
 } = require("../../../commons/services/supervision/review-transitions");
+const ApiResponse = require("../../../commons/utilities/api-response");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
@@ -143,7 +145,6 @@ class BookableController {
         scopeOf(request),
       );
       if (!bookable) {
-        logger.warn(`${tenant} -- Bookable with id ${id} not found.`);
         return response.status(404).send(`Bookable with id ${id} not found`);
       }
 
@@ -176,6 +177,36 @@ class BookableController {
       }
       failRequestWith(response, err);
       response.status(500).send(`Could not get bookable`);
+    }
+  }
+
+  /**
+   * `GET /api/bookables/public/:id/tenants?tenantIds=a,b`: in which of the
+   * named tenants `getPublicBookable` delivers the bookable to this caller,
+   * asked once instead of per tenant (ECCdigital/tickets#1703). It names no
+   * tenant for a bookable out of reach, as for an unknown id.
+   */
+  static async getTenantsOfPublicBookable(request, response, next) {
+    try {
+      // Comma-separated or as a repeated parameter.
+      const tenantIds = []
+        .concat(request.query.tenantIds ?? [])
+        .flatMap((ids) => String(ids).split(","))
+        .map((id) => id.trim())
+        .filter(Boolean);
+      if (tenantIds.length === 0) {
+        throw new BadRequestError("tenant_ids_required");
+      }
+
+      ApiResponse.ok(response, {
+        tenantIds: await BookableService.getReachingTenantIds({
+          bookableId: request.params.id,
+          tenantIds,
+          readsWholeIn: anyReachIn(request.user?.id, "bookable", "readPublic"),
+        }),
+      });
+    } catch (err) {
+      next(err);
     }
   }
 
@@ -252,7 +283,6 @@ class BookableController {
         { populate: request.query.populate === "true" },
       );
       if (!bookable) {
-        logger.warn(`${tenant} -- Bookable with id ${id} not found.`);
         return response.status(404).send(`Bookable with id ${id} not found`);
       }
 
@@ -359,7 +389,6 @@ class BookableController {
         scopeOf(request),
       );
       if (!existingBookable) {
-        logger.warn(`${tenant} -- Bookable with id ${bookable.id} not found.`);
         return response
           .status(404)
           .send(`Bookable with id ${bookable.id} not found`);
@@ -560,7 +589,6 @@ class BookableController {
           scopeOf(request),
         );
         if (!bookable) {
-          logger.warn(`${tenant} -- Bookable with id ${id} not found.`);
           return response.status(404).send(`Bookable with id ${id} not found`);
         }
 
@@ -635,7 +663,6 @@ class BookableController {
           scopeOf(request),
         );
         if (!bookable) {
-          logger.warn(`${tenant} -- Bookable with id ${id} not found.`);
           return response.status(404).send(`Bookable with id ${id} not found`);
         }
         const openingHours = await getRelatedOpeningHours(bookable.id, tenant);
@@ -683,7 +710,6 @@ class BookableController {
         scopeOf(request),
       );
       if (!bookable) {
-        logger.warn(`${tenantId} -- Bookable with id ${bookableId} not found.`);
         return response
           .status(404)
           .send(`Bookable with id ${bookableId} not found`);
@@ -783,7 +809,6 @@ class BookableController {
         scopeOf(request),
       );
       if (!bookable) {
-        logger.warn(`${tenantId} -- Bookable with id ${bookableId} not found.`);
         return response
           .status(404)
           .send(`Bookable with id ${bookableId} not found`);

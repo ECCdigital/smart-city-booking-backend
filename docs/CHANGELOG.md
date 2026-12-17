@@ -16,6 +16,8 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 ### Fixed
 
 - The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): the person gets no more mail about new ticket bookings, and their name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
+- A bookable that is not there writes no `warn` line any more ([ECCdigital/tickets#1703](https://github.com/ECCdigital/tickets/issues/1703)): a 404 of a route about one bookable stands in the request line alone
+- A direct link without a tenant no longer needs a request per tenant ([ECCdigital/tickets#1703](https://github.com/ECCdigital/tickets/issues/1703)): the new public route `GET /api/bookables/public/:id/tenants?tenantIds=a,b` answers in which of the named tenants the caller reaches the bookable, with the reach of `GET /api/:tenant/bookables/public/:id`. Out of reach is answered like an unknown id, with an empty list. Storefront 1.5.1 asks it
 
 ## [4.6.0] — 2026-12-14
 

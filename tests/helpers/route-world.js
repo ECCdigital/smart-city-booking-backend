@@ -479,6 +479,15 @@ function installRouteWorld({
           scope,
           reached,
         ),
+      getHoldingTenantIds: async (id, tenantIds, scope) =>
+        Object.values(bookables)
+          .filter(
+            (record) =>
+              record.id === id &&
+              tenantIds.includes(record.tenantId) &&
+              reaches(record, "bookable", undefined, scope),
+          )
+          .map((record) => record.tenantId),
       getMediaUsage: async () => [],
       getBookableStats: async () => ({}),
       getParentBookables: async () => [],
