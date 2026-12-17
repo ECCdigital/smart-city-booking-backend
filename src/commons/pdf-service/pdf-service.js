@@ -765,9 +765,9 @@ class PdfService {
    * full - refunded where the booking was paid, the invoiced amount lapsing
    * otherwise - with no fee and no tier calculation. An aggregated invoice
    * over other dates of the series too is only reduced by that share
-   * (`invoiceCoversOtherDates`), and stays in force where one of those is
-   * live and not invoiced anew (`invoiceRemainsForOtherDates`). Its table is
-   * settled like the cancellation receipt's (`buildWithdrawalSettlement`).
+   * (`coversOtherDates`), and stays in force where one of those is live and
+   * not invoiced anew (`remainsForOtherDates`). Its table is settled like
+   * the cancellation receipt's (`buildWithdrawalSettlement`).
    * Rendered from the tenant's withdrawal template where it has one, the
    * default otherwise; its cancellation template does not apply.
    *
@@ -776,7 +776,7 @@ class PdfService {
    * @param {string} withdrawalNumber The full document number
    * @param {string|null} originalInvoiceNumber The invoice or receipt the
    *   withdrawal annuls, `null` where the booking had none
-   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, invoiceCoversOtherDates?: boolean, invoiceRemainsForOtherDates?: boolean, refundCalculation?: Object, bankDetails?: Object }} [options]
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, originalInvoices?: WithdrawnInvoice[], refundCalculation?: Object, bankDetails?: Object }} [options]
    * @returns {Promise<{ buffer: Buffer, name: string }>}
    */
   static async generateWithdrawalReceipt(
@@ -789,8 +789,7 @@ class PdfService {
     const {
       alreadyPaid = false,
       originalInvoiceDate,
-      invoiceCoversOtherDates = false,
-      invoiceRemainsForOtherDates = false,
+      originalInvoices = [],
       refundCalculation,
       bankDetails,
     } = options;
@@ -837,8 +836,9 @@ class PdfService {
       title: "Widerrufbeleg",
       withdrawalNumber,
       hasOriginalDocument: Boolean(originalInvoiceNumber),
-      invoiceCoversOtherDates,
-      invoiceRemainsForOtherDates,
+      ...PdfService._buildWithdrawnInvoices(originalInvoices, [
+        { booking, amountEur },
+      ]),
       originalInvoiceNumber,
       originalInvoiceDate: originalInvoiceDate
         ? formatters.formatDate(originalInvoiceDate)
@@ -882,7 +882,7 @@ class PdfService {
    * @param {string[]} bookingIds The dates withdrawn
    * @param {string} withdrawalNumber The full document number
    * @param {string|null} originalInvoiceNumber
-   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, invoiceCoversOtherDates?: boolean, invoiceRemainsForOtherDates?: boolean, refundCalculations?: Object[], bankDetails?: Object, groupBookingId: string }} [options]
+   * @param {{ alreadyPaid?: boolean, originalInvoiceDate?: number, originalInvoices?: WithdrawnInvoice[], refundCalculations?: Object[], bankDetails?: Object, groupBookingId: string }} [options]
    * @returns {Promise<{ buffer: Buffer, name: string }>}
    */
   static async generateAggregatedWithdrawalReceipt(
@@ -895,8 +895,7 @@ class PdfService {
     const {
       alreadyPaid = false,
       originalInvoiceDate,
-      invoiceCoversOtherDates = false,
-      invoiceRemainsForOtherDates = false,
+      originalInvoices = [],
       refundCalculations = [],
       bankDetails,
       groupBookingId,
@@ -922,6 +921,7 @@ class PdfService {
         calculationOf.get(booking.id),
       );
       return {
+        booking,
         ...amounts,
         tableTotals: PdfService._buildTableTotals(
           booking,
@@ -961,8 +961,13 @@ class PdfService {
       title: "Sammel-Widerrufbeleg",
       withdrawalNumber,
       hasOriginalDocument: Boolean(originalInvoiceNumber),
-      invoiceCoversOtherDates,
-      invoiceRemainsForOtherDates,
+      ...PdfService._buildWithdrawnInvoices(
+        originalInvoices,
+        members.map((member) => ({
+          booking: member.booking,
+          amountEur: member.documentOptions.targetBruttoEur,
+        })),
+      ),
       originalInvoiceNumber,
       originalInvoiceDate: originalInvoiceDate
         ? formatters.formatDate(originalInvoiceDate)
@@ -1756,6 +1761,67 @@ class PdfService {
         targetBruttoEur: calculation?.refundAmountEur ?? originalEur,
         targetVatEur: PdfService._scaleCurrency(booking.vatIncludedEur, scale),
       },
+    };
+  }
+
+  /**
+   * An invoice (or receipt) a withdrawal annuls, as `WithdrawalService`
+   * finds it.
+   *
+   * @typedef {Object} WithdrawnInvoice
+   * @property {string} number
+   * @property {number} [timeCreated] The moment of issue
+   * @property {string[]} bookingIds The withdrawn dates it was the latest for
+   * @property {boolean} coversOtherDates Whether it covers dates of the
+   *   series not withdrawn here: it is reduced, not annulled in full
+   * @property {boolean} remainsForOtherDates Whether it stays in force for
+   *   one of those
+   */
+
+  /**
+   * What a withdrawal receipt says of the invoices (ticket 1746): each with
+   * the amount of the withdrawn dates it was the latest for, and the amount
+   * of the dates without one, so that together they give the amount credited.
+   *
+   * @param {WithdrawnInvoice[]} invoices
+   * @param {Array<{ booking: Object, amountEur: number }>} members The dates
+   *   withdrawn, each with the amount credited
+   * @returns {{ originalInvoices: Object[], uninvoicedAmount: string|null }}
+   *   `uninvoicedAmount` is `null` where no such amount is left, or where
+   *   there is no invoice at all
+   */
+  static _buildWithdrawnInvoices(invoices, members) {
+    const centsOf = (dates) =>
+      dates.reduce(
+        (total, { amountEur }) => total + Math.round(amountEur * 100),
+        0,
+      );
+    const uninvoicedCents = centsOf(
+      members.filter(
+        ({ booking }) =>
+          !invoices.some(({ bookingIds }) => bookingIds.includes(booking.id)),
+      ),
+    );
+    return {
+      originalInvoices: invoices.map((invoice) => ({
+        number: invoice.number,
+        date: formatters.formatDate(
+          invoice.timeCreated || new Date(members[0].booking.timeCreated),
+        ),
+        amount: formatters.formatCurrency(
+          centsOf(
+            members.filter(({ booking }) =>
+              invoice.bookingIds.includes(booking.id),
+            ),
+          ) / 100,
+        ),
+        coversOtherDates: invoice.coversOtherDates,
+        remainsForOtherDates: invoice.remainsForOtherDates,
+      })),
+      uninvoicedAmount:
+        invoices.length && uninvoicedCents
+          ? formatters.formatCurrency(uninvoicedCents / 100)
+          : null,
     };
   }
 

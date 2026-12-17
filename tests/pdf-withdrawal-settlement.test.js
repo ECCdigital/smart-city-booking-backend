@@ -1,4 +1,6 @@
 const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
 const sinon = require("sinon");
 const PdfService = require("../src/commons/pdf-service/pdf-service");
 const {
@@ -188,8 +190,38 @@ describe("withdrawal receipt", () => {
     assert.ok(data.originalAmount);
     assert.strictEqual(data.settlement.rows[1].label, "Widerruf");
     // A single booking: its invoice covers no other date.
-    assert.strictEqual(data.invoiceCoversOtherDates, false);
-    assert.strictEqual(data.invoiceRemainsForOtherDates, false);
+    assert.strictEqual(data.originalInvoices.length, 1);
+    const [invoice] = data.originalInvoices;
+    assert.strictEqual(invoice.number, data.originalInvoiceNumber);
+    assert.strictEqual(invoice.amount, data.refundAmount);
+    assert.strictEqual(invoice.coversOtherDates, false);
+    assert.strictEqual(invoice.remainsForOtherDates, false);
+    assert.strictEqual(data.uninvoicedAmount, null);
+  });
+
+  it("gives the visual editor the sentence on the invoices the default template renders", () => {
+    // The Admin UI rebuilds a template it opens visually from the block list
+    // in its first line, so a sentence missing there is lost on saving.
+    const [marker, ...body] = fs
+      .readFileSync(
+        path.join(
+          __dirname,
+          "../src/commons/pdf-service/templates/default-withdrawal-receipt.temp.html",
+        ),
+        "utf8",
+      )
+      .split("\n");
+    const blocks = JSON.parse(
+      Buffer.from(
+        marker.match(/^<!--MAILBLOCKS:v=1;b64=([A-Za-z0-9+/=]+)-->$/)[1],
+        "base64",
+      ).toString(),
+    );
+    const refundBlock = blocks[0].columns[0].blocks.find((block) =>
+      block.html?.includes('class="refund-note"'),
+    );
+
+    assert.ok(body.includes(refundBlock.html));
   });
 });
 

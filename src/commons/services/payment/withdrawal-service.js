@@ -21,10 +21,11 @@ class WithdrawalService {
   /**
    * Renders the withdrawal receipt under its number against the documents
    * the withdrawal annuls - per booking the latest invoice, else the latest
-   * receipt, where there is one; a series names each one once, as a list -
-   * with whether they cover other dates of the series too, the refund audit
-   * of the withdrawal (`options.refundCalculation`) and whether the booking
-   * was paid (`options.alreadyPaid`). The attachment's `timeCreated` is the
+   * receipt, where there is one; a series names each one once, as a list,
+   * with the dates it was the latest for and whether it covers other dates
+   * of the series too (`originalInvoices`) - the refund audit of the
+   * withdrawal (`options.refundCalculation`) and whether the booking was
+   * paid (`options.alreadyPaid`). The attachment's `timeCreated` is the
    * moment of the withdrawal.
    *
    * @param {import("../documents/document-issuance").RenderInput} input
@@ -39,23 +40,21 @@ class WithdrawalService {
     options = {},
   }) {
     // Dates of a series may each have an invoice of their own (ticket 1559).
-    const originals = (groupBookingId ? bookings : bookings.slice(0, 1))
-      .map(_originalDocumentOf)
-      .filter(Boolean);
-    const numbers = [
-      ...new Set(
-        originals.map(
-          (original) =>
-            `${original.invoiceId || original.receiptId}-${original.revision}`,
-        ),
-      ),
-    ];
-    const original = originals[0];
+    const originals = _originalDocumentsOf(
+      groupBookingId ? bookings : bookings.slice(0, 1),
+    );
+    const originalInvoices = await _withOtherDates(
+      tenantId,
+      bookingIds,
+      originals,
+    );
     const invoiceOptions = {
-      originalInvoiceDate: original?.timeCreated,
-      ...(await _otherDatesOnInvoice(tenantId, bookingIds, originals)),
+      originalInvoiceDate: originalInvoices[0]?.timeCreated,
+      originalInvoices,
     };
-    const originalInvoiceNumber = numbers.length ? numbers.join(", ") : null;
+    const originalInvoiceNumber =
+      [...new Set(originalInvoices.map(({ number }) => number))].join(", ") ||
+      null;
 
     const pdf = groupBookingId
       ? await PdfService.generateAggregatedWithdrawalReceipt(
@@ -135,12 +134,33 @@ function _originalDocumentOf(booking) {
 }
 
 /**
- * Whether the originals of a withdrawal cover dates of the series it leaves
- * out, and whether they stay in force for one of those: not for a date
- * cancelled or withdrawn before, nor for one invoiced anew since
- * (ticket 1730).
+ * The documents a withdrawal annuls, each once, with the withdrawn dates it
+ * was the latest for (ticket 1746).
+ *
+ * @param {Object[]} bookings The dates withdrawn
+ * @returns {Array<{ document: Object, bookingIds: string[] }>}
  */
-async function _otherDatesOnInvoice(tenantId, bookingIds, originals) {
+function _originalDocumentsOf(bookings) {
+  const originals = [];
+  for (const booking of bookings) {
+    const document = _originalDocumentOf(booking);
+    if (!document) continue;
+    const known = originals.find((original) =>
+      _isSameDocument(document, original.document),
+    );
+    if (known) known.bookingIds.push(booking.id);
+    else originals.push({ document, bookingIds: [booking.id] });
+  }
+  return originals;
+}
+
+/**
+ * The originals as the receipt names them: each with whether it covers dates
+ * of the series the withdrawal leaves out, and whether it stays in force for
+ * one of those: not for a date cancelled or withdrawn before, nor for one
+ * invoiced anew since (ticket 1730).
+ */
+async function _withOtherDates(tenantId, bookingIds, originals) {
   const group = originals.length
     ? await GroupBookingManager.getGroupBookingByBookingId(
         tenantId,
@@ -152,20 +172,24 @@ async function _otherDatesOnInvoice(tenantId, bookingIds, originals) {
   const otherDates = (group?.bookings || []).filter(
     (booking) => !bookingIds.includes(booking.id),
   );
-  const isOriginal = (document) =>
-    Boolean(document) &&
-    originals.some((original) => _isSameDocument(document, original));
 
-  return {
-    invoiceCoversOtherDates: otherDates.some((booking) =>
-      (booking.attachments || []).some(isOriginal),
-    ),
-    invoiceRemainsForOtherDates: otherDates.some(
-      (booking) =>
-        LIVE_STATUSES.includes(booking.status) &&
-        isOriginal(_originalDocumentOf(booking)),
-    ),
-  };
+  return originals.map(({ document, bookingIds: withdrawnIds }) => {
+    const isOriginal = (other) =>
+      Boolean(other) && _isSameDocument(other, document);
+    return {
+      number: `${document.invoiceId || document.receiptId}-${document.revision}`,
+      timeCreated: document.timeCreated,
+      bookingIds: withdrawnIds,
+      coversOtherDates: otherDates.some((booking) =>
+        (booking.attachments || []).some(isOriginal),
+      ),
+      remainsForOtherDates: otherDates.some(
+        (booking) =>
+          LIVE_STATUSES.includes(booking.status) &&
+          isOriginal(_originalDocumentOf(booking)),
+      ),
+    };
+  });
 }
 
 /**

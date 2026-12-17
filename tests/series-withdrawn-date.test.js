@@ -373,6 +373,37 @@ describe("the withdrawal receipt of a series with an aggregated invoice", functi
     expect(printed[0]).not.to.include("übrigen Termine");
   });
 
+  it("of dates with different invoices: says of each invoice what becomes of it, and by how much", async function () {
+    const { groupId, ids } = await seriesOfThree();
+    await post(`group-bookings/${groupId}/invoice?sendEmail=false`);
+    await post(`bookings/${ids[0]}/invoice?sendEmail=false`);
+
+    await withdrawTogether(groupId, ids.slice(0, 2));
+
+    expect(printed).to.have.length(1);
+    expect(printed[0]).to.match(
+      /Rechnung mit der Nummer RG-1-2 vom [\d.]+ wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 40,00 € entfällt\./,
+    );
+    expect(printed[0]).to.match(
+      /Rechnung mit der Nummer RG-1-1 vom [\d.]+ verringert sich damit um 40,00 €\. Für die übrigen Termine bleibt sie bestehen\./,
+    );
+    expect(printed[0]).not.to.include("ohne Rechnung");
+  });
+
+  it("of a date with an invoice and one without: names the lapsed amount of the one without on its own", async function () {
+    const { groupId, ids } = await seriesOfThree();
+    await post(`bookings/${ids[0]}/invoice?sendEmail=false`);
+
+    await withdrawTogether(groupId, ids.slice(0, 2));
+
+    expect(printed[0]).to.match(
+      /Rechnung mit der Nummer RG-1-1 vom [\d.]+ wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 40,00 € entfällt\./,
+    );
+    expect(printed[0]).to.include(
+      "Für die Termine ohne Rechnung entfällt der Betrag in Höhe von 40,00 €.",
+    );
+  });
+
   it("of a paid date: refunded in full, no word on the invoice", async function () {
     const { groupId, ids } = await seriesOfThree();
     await post(`group-bookings/${groupId}/invoice?sendEmail=false`);

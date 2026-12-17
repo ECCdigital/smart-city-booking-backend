@@ -16,7 +16,9 @@ Every release `v<major>.<minor>.<patch>` is tagged on its branch `version/<major
 ### Fixed
 
 - The contact person removed from an event is gone for the outside ([ECCdigital/tickets#1727](https://github.com/ECCdigital/tickets/issues/1727)): the person gets no more mail about new ticket bookings, and their name, phone number, mail address and photo are empty in what the public gets over the REST API and the JSON and HTML interfaces. Before, `addContactPerson: false` was evaluated by the Storefront only. Holds for contact persons removed earlier too, no migration: the details stay stored, and whoever manages the event still sees them
-- Withdrawal receipt of one date of a series with an aggregated invoice ([ECCdigital/tickets#1730](https://github.com/ECCdigital/tickets/issues/1730)): an unpaid invoice that also covers other dates is named as reduced, not as annulled in full (new template variables `invoiceCoversOtherDates`, `invoiceRemainsForOtherDates`); the migration `17-12-2026-update-unchanged-withdrawal-template` brings unchanged copies of the default template up to it
+- Withdrawal receipt of one date of a series with an aggregated invoice ([ECCdigital/tickets#1730](https://github.com/ECCdigital/tickets/issues/1730)): an unpaid invoice that also covers other dates is named as reduced, not as annulled in full (new template variable `originalInvoices`); the migration `17-12-2026-update-unchanged-withdrawal-template` brings unchanged copies of the default template up to it
+- Withdrawal receipt of several dates of an unpaid series with different invoices ([ECCdigital/tickets#1746](https://github.com/ECCdigital/tickets/issues/1746)): it says of each invoice whether it is annulled in full or reduced, and by how much, and names the amount of dates without an invoice on its own (new template variable `uninvoicedAmount`)
+- Default withdrawal template in the visual editor of the Admin UI: it opens with the sentences on refund and invoice the receipt prints; before, saving it there brought older ones back, without the bank details of the refund
 
 ## [4.6.0] — 2026-12-14
 
