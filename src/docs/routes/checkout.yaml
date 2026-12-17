@@ -18,9 +18,9 @@
       Where the booking is to be paid at once and its `paymentProvider` is
       missing, unknown or not active at the tenant, the checkout is refused
       with `checkout.payment_provider_unavailable` before anything is
-      stored: no booking, so no `error.params.bookingId`. A simulation does
-      not refuse an unknown or inactive provider; without a provider it is
-      `checkout.bad_request`.
+      stored: no booking, so no `error.params.bookingId`. A simulation is
+      never refused with this reason, so it may go through where the
+      checkout itself is refused.
 
       Where the payment cannot start after the booking was made
       (`checkout.payment_failed`, `checkout.locker_unavailable`), the booking
