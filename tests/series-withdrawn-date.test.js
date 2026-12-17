@@ -290,6 +290,21 @@ describe("the withdrawal receipt of a series with an aggregated invoice", functi
     expect(printed[2]).not.to.include("vollständig aufgehoben");
   });
 
+  it("of the last date, the others cancelled before: the reduction alone, no date stays", async function () {
+    const { groupId, ids } = await seriesOfThree();
+    await post(`group-bookings/${groupId}/invoice?sendEmail=false`);
+    for (const id of ids.slice(0, 2)) {
+      await post(`bookings/${id}/reject`, { reason: "Halle gesperrt" });
+      expect(h.stored(id).status).to.equal("cancelled");
+    }
+
+    await withdraw(ids[2]);
+
+    expect(printed).to.have.length(1);
+    expect(printed[0]).to.include("verringert sich damit um 40,00 €.");
+    expect(printed[0]).not.to.include("übrigen Termine");
+  });
+
   it("of two dates withdrawn together: the reduction by the sum of both", async function () {
     const { groupId, ids } = await seriesOfThree();
     await post(`group-bookings/${groupId}/invoice?sendEmail=false`);
@@ -340,6 +355,22 @@ describe("the withdrawal receipt of a series with an aggregated invoice", functi
     expect(printed[0]).to.include(
       "wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 40,00 € entfällt.",
     );
+  });
+
+  it("of a date invoiced on its own after the aggregated invoice, as another date: annulled in full", async function () {
+    const { groupId, ids } = await seriesOfThree();
+    await post(`group-bookings/${groupId}/invoice?sendEmail=false`);
+    // Both are issued as RG-1-2: the revision counts per booking.
+    await post(`bookings/${ids[0]}/invoice?sendEmail=false`);
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    await post(`bookings/${ids[1]}/invoice?sendEmail=false`);
+
+    await withdraw(ids[0]);
+
+    expect(printed[0]).to.match(
+      /Rechnung mit der Nummer RG-1-2 vom [\d.]+ wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 40,00 € entfällt\./,
+    );
+    expect(printed[0]).not.to.include("übrigen Termine");
   });
 
   it("of a paid date: refunded in full, no word on the invoice", async function () {

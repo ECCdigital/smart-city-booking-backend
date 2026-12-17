@@ -135,9 +135,9 @@ function _originalDocumentOf(booking) {
 }
 
 /**
- * Whether the documents a withdrawal annuls cover dates of the series it
- * leaves out, and whether one of those is still to be paid by them: not a
- * date cancelled or withdrawn before, nor one invoiced anew since
+ * Whether the originals of a withdrawal cover dates of the series it leaves
+ * out, and whether they stay in force for one of those: not for a date
+ * cancelled or withdrawn before, nor for one invoiced anew since
  * (ticket 1730).
  */
 async function _otherDatesOnInvoice(tenantId, bookingIds, originals) {
@@ -152,28 +152,34 @@ async function _otherDatesOnInvoice(tenantId, bookingIds, originals) {
   const otherDates = (group?.bookings || []).filter(
     (booking) => !bookingIds.includes(booking.id),
   );
-  const isAnnulled = (document) =>
+  const isOriginal = (document) =>
     Boolean(document) &&
     originals.some((original) => _isSameDocument(document, original));
 
   return {
     invoiceCoversOtherDates: otherDates.some((booking) =>
-      (booking.attachments || []).some(isAnnulled),
+      (booking.attachments || []).some(isOriginal),
     ),
     invoiceRemainsForOtherDates: otherDates.some(
       (booking) =>
         LIVE_STATUSES.includes(booking.status) &&
-        isAnnulled(_originalDocumentOf(booking)),
+        isOriginal(_originalDocumentOf(booking)),
     ),
   };
 }
 
-/** An aggregated document hangs at every booking with one number and revision. */
+/**
+ * Whether two bookings carry the same document: an aggregated one hangs at
+ * each of them with one number, revision and moment of issue. Number and
+ * revision alone do not tell: two dates invoiced on their own after an
+ * aggregated invoice both get its number with the next revision.
+ */
 function _isSameDocument(a, b) {
   return (
     a.type === b.type &&
     a.invoiceId === b.invoiceId &&
     a.receiptId === b.receiptId &&
-    a.revision === b.revision
+    a.revision === b.revision &&
+    a.timeCreated === b.timeCreated
   );
 }

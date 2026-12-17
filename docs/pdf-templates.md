@@ -42,7 +42,7 @@ The default leaves out what is empty: the payment period, each line of the bank 
 - `withdrawalDate` — date and time the withdrawal was accepted
 - `hasOriginalDocument` — whether the booking had an invoice or receipt; then `originalInvoiceNumber` and `originalInvoiceDate`; for a series the numbers of every date's invoice or receipt, each once, separated by commas, and the date of the first
 - `invoiceCoversOtherDates` — whether that invoice also covers dates of the series that are not on this receipt: it is then reduced by `refundAmount`, not annulled in full
-- `invoiceRemainsForOtherDates` — whether one of those dates is still to be paid by that invoice; false once they are all cancelled, withdrawn or invoiced anew
+- `invoiceRemainsForOtherDates` — whether that invoice stays in force for one of those dates; false once they are all cancelled, withdrawn or invoiced anew
 - `alreadyPaid` — whether the booking was paid: the amount is refunded in full, otherwise the invoiced amount lapses
 - `originalAmount` — formatted gross amount of the original invoice, as the withdrawal recorded it: a price changed afterwards does not count, and items and totals are scaled to it
 - `refundAmount` / `totalAmount` — formatted amount credited (`totalAmount` negative)
