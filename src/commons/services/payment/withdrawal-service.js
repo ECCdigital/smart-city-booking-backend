@@ -180,6 +180,7 @@ function _isSameDocument(a, b) {
     a.invoiceId === b.invoiceId &&
     a.receiptId === b.receiptId &&
     a.revision === b.revision &&
-    a.timeCreated === b.timeCreated
+    // Stored as Double, so read from the database each is an object.
+    Number(a.timeCreated ?? 0) === Number(b.timeCreated ?? 0)
   );
 }

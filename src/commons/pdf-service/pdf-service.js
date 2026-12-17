@@ -766,10 +766,10 @@ class PdfService {
    * otherwise - with no fee and no tier calculation. An aggregated invoice
    * over other dates of the series too is only reduced by that share
    * (`invoiceCoversOtherDates`), and stays in force where one of those is
-   * live and not invoiced anew (`invoiceRemainsForOtherDates`). Its table is settled like the
-   * cancellation receipt's (`buildWithdrawalSettlement`). Rendered from the
-   * tenant's withdrawal template where it has one, the default otherwise;
-   * its cancellation template does not apply.
+   * live and not invoiced anew (`invoiceRemainsForOtherDates`). Its table is
+   * settled like the cancellation receipt's (`buildWithdrawalSettlement`).
+   * Rendered from the tenant's withdrawal template where it has one, the
+   * default otherwise; its cancellation template does not apply.
    *
    * @param {string} tenantId
    * @param {string} bookingId

@@ -10,6 +10,10 @@ const {
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
+const BookingModel = require("../src/commons/data-managers/models/bookingModel");
+const {
+  GroupBooking,
+} = require("../src/commons/entities/groupBooking/groupBooking");
 const {
   BookableManager,
 } = require("../src/commons/data-managers/bookable-manager");
@@ -412,6 +416,51 @@ describe("withdrawal receipt: the edge cases", () => {
     assert.strictEqual(
       rendered.buffer.toString(),
       "<html><body>RE-2026-0009-1</body></html>",
+    );
+  });
+
+  it("of a series read from the database, knows the aggregated invoice of the other dates", async () => {
+    stubTenant();
+    // As the model hands them over: every booking with values of its own,
+    // `timeCreated` a Double object (ticket 1730).
+    const fromDatabase = (id, status) =>
+      BookingModel.hydrate(
+        member(id, {
+          status,
+          attachments: [
+            {
+              type: "invoice",
+              invoiceId: "RE-2026-0010",
+              revision: 1,
+              timeCreated: Date.parse("2026-07-02T08:00:00+02:00"),
+            },
+          ],
+        }),
+      ).toEntity();
+    const withdrawn = fromDatabase("booking-1", "withdrawn");
+    sinon.stub(BookingManager, "getBooking").resolves(withdrawn);
+    sinon.stub(GroupBookingManager, "getGroupBookingByBookingId").resolves(
+      new GroupBooking({
+        id: "G-1",
+        bookings: [
+          fromDatabase("booking-1", "withdrawn"),
+          fromDatabase("booking-2", "payment_due"),
+        ],
+      }),
+    );
+
+    const rendered = await WithdrawalService.render({
+      tenantId: "tenant-1",
+      bookingIds: ["booking-1"],
+      bookings: [withdrawn],
+      number: "WB-2026-0007-1",
+      groupBookingId: null,
+    });
+
+    const sentence = text(rendered).replace(/<[^>]+>/g, "");
+    assert.match(
+      sentence,
+      /RE-2026-0010-1 vom [\d.]+ verringert sich damit um 119,00 €\. Für die übrigen Termine bleibt sie bestehen\./,
     );
   });
 });
