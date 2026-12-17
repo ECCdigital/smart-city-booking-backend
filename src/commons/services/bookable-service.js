@@ -8,7 +8,6 @@ const ExternalPriceService = require("./external-price-service");
 const { DOMAIN, PUBLIC } = require("./authorization/reach");
 const RateLimiter = require("./rate-limit/rate-limiter");
 const { periodOccupancyPerIp } = require("./rate-limit/limits");
-const { NotFoundError } = require("../../errors/BaseError");
 
 const logger = createComponentLogger("bookable-service");
 
@@ -330,10 +329,8 @@ class BookableService {
       );
       return reached.length > 0;
     } catch (err) {
-      if (err instanceof NotFoundError) {
-        return false;
-      }
-      throw err;
+      if (err?.code !== "tenant_not_found") throw err;
+      return false;
     }
   }
 

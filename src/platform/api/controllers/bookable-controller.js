@@ -43,6 +43,7 @@ const {
   emptyReview,
 } = require("../../../commons/services/supervision/review-transitions");
 const ApiResponse = require("../../../commons/utilities/api-response");
+const { toList } = require("../../../commons/utilities/parser");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
@@ -188,12 +189,7 @@ class BookableController {
    */
   static async getTenantsOfPublicBookable(request, response, next) {
     try {
-      // Comma-separated or as a repeated parameter.
-      const tenantIds = []
-        .concat(request.query.tenantIds ?? [])
-        .flatMap((ids) => String(ids).split(","))
-        .map((id) => id.trim())
-        .filter(Boolean);
+      const tenantIds = toList(request.query.tenantIds);
       if (tenantIds.length === 0) {
         throw new BadRequestError("tenant_ids_required");
       }
