@@ -117,3 +117,5 @@
                     type: string
       "400":
         description: No tenant named (`tenant_ids_required`)
+      "401":
+        description: An expired or invalid token was sent along

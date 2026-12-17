@@ -294,6 +294,8 @@ class BookableService {
    * @return {Promise<string[]>} The tenants, in the order they were named.
    */
   static async getReachingTenantIds({ bookableId, tenantIds, readsWholeIn }) {
+    // The domain only narrows down where to ask; each tenant it names is
+    // then held against the caller's reach there.
     const holding = await BookableManager.getHoldingTenantIds(
       bookableId,
       tenantIds,
