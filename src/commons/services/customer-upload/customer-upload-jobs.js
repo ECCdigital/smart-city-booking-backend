@@ -232,7 +232,8 @@ class CustomerUploadJobs {
   /**
    * One mail of a kind for the fields of a booking not told yet: each field
    * noted at the booking first, the mail for the ones this run noted, and
-   * the notes taken off again where the mail fails.
+   * the notes taken off again where the mail fails or reaches nobody - a
+   * tenant without a role to tell gets it on the run after it names one.
    *
    * @returns {Promise<boolean>} Whether a mail went
    */
@@ -263,22 +264,25 @@ class CustomerUploadJobs {
       type === "CUSTOMER_UPLOAD_OVERDUE"
         ? { tenantId, bookingId: booking.id, fieldLabels }
         : { tenantId, bookingIds: [booking.id], fieldLabels };
+    let outcomes;
     try {
-      await mailService.notify(type, ctx);
-      return true;
+      outcomes = await mailService.notify(type, ctx);
     } catch (error) {
       logger.error(
         { err: error, tenantId, bookingId: booking.id },
         `customer upload job: ${type} could not be sent, next run again`,
       );
-      for (const field of claimed) {
-        await BookingManager.releaseCustomerUploadNotice(tenantId, booking.id, {
-          kind,
-          fieldId: field.fieldId,
-        });
-      }
-      return false;
+      outcomes = [];
     }
+    if (outcomes.length > 0) return true;
+
+    for (const field of claimed) {
+      await BookingManager.releaseCustomerUploadNotice(tenantId, booking.id, {
+        kind,
+        fieldId: field.fieldId,
+      });
+    }
+    return false;
   }
 
   /**
