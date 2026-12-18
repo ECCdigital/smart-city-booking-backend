@@ -599,6 +599,26 @@ class BookableManager {
   }
 
   /**
+   * The tenants of a set that hold a bookable, across tenants: where a
+   * direct link without a tenant has to look
+   * (`BookableService.getReachingTenantIds`).
+   *
+   * @param {string} id Bookable ID
+   * @param {string[]} tenantIds The tenants to look in
+   * @param {{reach: string, userId?: string|null}} scope A reach over
+   *   records (ADR 0002), not `public`: what the public reaches is asked
+   *   per tenant
+   * @returns {Promise<string[]>} The ids of the tenants that hold it
+   */
+  static async getHoldingTenantIds(id, tenantIds, scope) {
+    return BookableModel.distinct("tenantId", {
+      id,
+      tenantId: { $in: tenantIds },
+      ...ownCondition("bookable", scope),
+    });
+  }
+
+  /**
    * How many bookables a tenant has, whatever their publication wish or
    * review status - the offer count of the tenant approval queue.
    *
