@@ -20,6 +20,9 @@ const {
 } = require("../booking-lifecycle/booking-state");
 const { BadRequestError } = require("../../../errors/BaseError");
 const { DOMAIN } = require("../authorization/reach");
+const {
+  CustomerUploadService,
+} = require("../customer-upload/customer-upload-service");
 
 /**
  * Class representing a bundle checkout service.
@@ -339,6 +342,22 @@ class BundleCheckoutService {
     return { freeBookingAllowed, bookingDiscountPercent };
   }
 
+  /**
+   * The snapshots of the offers keep no upload fields while customer
+   * uploads are off for the tenant: a booking made then asks for no proof
+   * once they are on again (ECCdigital/tickets#1764).
+   */
+  async _withoutUploadFieldsWhileOff() {
+    const withFields = this.bookableItems.filter(
+      (item) => item._bookableUsed?.uploadFieldDefinitions?.length > 0,
+    );
+    if (withFields.length === 0) return;
+    if (await CustomerUploadService.enabledFor(this.tenant)) return;
+    for (const item of withFields) {
+      item._bookableUsed.uploadFieldDefinitions = [];
+    }
+  }
+
   async userPriceEur() {
     let total = 0;
     for (const bookableItem of this.bookableItems) {
@@ -568,6 +587,7 @@ class BundleCheckoutService {
    */
   async prepareBooking({ keepExistingId = false, existingId = null } = {}) {
     await this._checkAndEnrichBookableItemPrices();
+    await this._withoutUploadFieldsWhileOff();
 
     const mergedAttachments = mergeAttachments(
       this.attachments,

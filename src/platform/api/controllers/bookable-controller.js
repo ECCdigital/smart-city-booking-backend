@@ -164,9 +164,19 @@ class BookableController {
       const [withDetails] = await withLockerDetails(tenant, [
         bookable.withResolvedMediaUrls(),
       ]);
-      // What the checkout asks for.
+      // What the checkout asks for, and what the status page names before
+      // the release. While customer uploads are off, none of the upload
+      // fields, not the definitions either (ECCdigital/tickets#1764).
       withDetails.checkoutUploadFields =
         await CustomerUploadService.checkoutFieldsOf(bookable);
+      withDetails.releaseUploadFields =
+        await CustomerUploadService.releaseFieldsOf(bookable);
+      if (
+        withDetails.uploadFieldDefinitions?.length > 0 &&
+        !(await CustomerUploadService.enabledFor(bookable.tenantId))
+      ) {
+        delete withDetails.uploadFieldDefinitions;
+      }
       const owner = await TenantManager.getTenant(tenant, scopeOf(request));
       response.status(200).send({
         ...withDetails,

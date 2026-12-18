@@ -1024,6 +1024,42 @@ class CustomerUploadService {
   }
 
   /**
+   * The upload fields "before the release" of the bookable, as the status
+   * page of the storefront names them, while customer uploads hold for
+   * the tenant - by its switch and the instance's: each by its label and
+   * whether it is required, nothing of the rest of the definition.
+   *
+   * @param {Object} bookable
+   * @returns {Promise<Array<{id: string, label: string, required: boolean}>>}
+   */
+  static async releaseFieldsOf(bookable) {
+    const definitions = (bookable?.uploadFieldDefinitions || []).filter(
+      (field) => field?.timing === UPLOAD_FIELD_TIMINGS.BEFORE_RELEASE,
+    );
+    if (definitions.length === 0) return [];
+    if (!(await CustomerUploadService.enabledFor(bookable.tenantId))) {
+      return [];
+    }
+    return definitions.map((field) => ({
+      id: field.id,
+      label: field.label,
+      required: Boolean(field.required),
+    }));
+  }
+
+  /**
+   * Whether customer uploads hold for the tenant: its switch on, and the
+   * instance's.
+   *
+   * @param {string} tenantId
+   * @returns {Promise<boolean>}
+   */
+  static async enabledFor(tenantId) {
+    const tenant = await TenantManager.getTenant(tenantId, DOMAIN);
+    return (await tenantUploads(tenant)).settings.enabled === true;
+  }
+
+  /**
    * The customer uploads of a group checkout, first part:
    * every file of the request passes every check
    * before a booking or a file is stored. Each file names the bookings of
