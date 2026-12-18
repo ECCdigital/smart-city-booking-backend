@@ -156,6 +156,10 @@ Returns a single bookable the public reaches by a direct link (no `isPublic` req
 
 With `?populate=true` the embedded related bookables are a list of the websites (`isPublic`); `&channel=catalog` lists them by `isListedInCatalog`, as the storefront's catalog asks.
 
+### GET /api/bookables/public/:id/tenants
+
+In which of the tenants named in `?tenantIds=a,b` the route above delivers the bookable to the caller: `{ success: true, tenantIds: ["b"] }`, for a direct link that names no tenant (ECCdigital/tickets#1703). Optional auth, the same reach in each tenant as above. A bookable out of reach is answered like an unknown id, `200` with an empty list. `400 tenant_ids_required` without a tenant.
+
 ### GET /api/:tenant/bookables
 
 Returns all bookables (including non-public). **Requires JWT.**

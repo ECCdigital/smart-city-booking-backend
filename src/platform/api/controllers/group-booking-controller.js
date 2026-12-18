@@ -2,6 +2,7 @@ const GroupBookingManager = require("../../../commons/data-managers/group-bookin
 const BookingManager = require("../../../commons/data-managers/booking-manager");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
+const { personHash } = require("../../../middleware/log-hash");
 const { scopeOf } = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
@@ -58,7 +59,7 @@ class GroupBookingController {
       );
 
       logger.info(
-        { tenantId: tenantId, user: user.id },
+        { tenantId: tenantId, userHash: personHash(user.id) },
         "Group bookings retrieved successfully",
       );
 
@@ -90,7 +91,7 @@ class GroupBookingController {
       await withMemberCustomerUploadState(groupBooking, req);
 
       logger.info(
-        { tenantId: tenantId, user: user.id },
+        { tenantId: tenantId, userHash: personHash(user.id) },
         "Group booking retrieved successfully",
       );
       res.status(200).send(groupBooking);
@@ -122,7 +123,7 @@ class GroupBookingController {
       await withMemberCustomerUploadState(groupBooking, req);
 
       logger.info(
-        { tenantId: tenantId, user: user.id },
+        { tenantId: tenantId, userHash: personHash(user.id) },
         "Group booking retrieved successfully",
       );
       res.status(200).send(groupBooking);

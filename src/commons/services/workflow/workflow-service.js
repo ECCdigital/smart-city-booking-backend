@@ -2,6 +2,9 @@ const BookingManager = require("../../data-managers/booking-manager");
 const WorkflowManager = require("../../data-managers/workflow-manager");
 const { EmailAction, BookingStatusAction } = require("./workflow-action");
 const { DOMAIN } = require("../authorization/reach");
+const createComponentLogger = require("../../../middleware/logger");
+
+const logger = createComponentLogger("workflow-service");
 
 class WorkflowService {
   static async updateWorkflow(tenantId, workflow) {
@@ -141,7 +144,7 @@ class WorkflowService {
       moveTask(workflow.states, fromStatus.id, destination, taskId, newIndex);
       await WorkflowManager.updateTasks(tenantId, workflow.id, workflow.states);
       if (fromStatus.id !== destination) {
-        action(
+        await runActions(
           workflow.states,
           fromStatus.id,
           destination,
@@ -162,7 +165,7 @@ class WorkflowService {
         workflow.id,
         taskId,
       );
-      action(
+      await runActions(
         workflow.states,
         fromStatus?.id,
         destination,
@@ -336,7 +339,13 @@ function addTask(statusList, destinationStatusId, taskId, position) {
   });
 }
 
-function action(
+/**
+ * Runs the actions of the column a booking was moved into, one after the
+ * other in their order: a later one may need what an earlier one did
+ * (confirm, then paid). One that fails is recorded in the log and the rest
+ * still run; the move stands either way, so this never throws.
+ */
+async function runActions(
   statusList,
   fromStatusId,
   destinationStatusId,
@@ -354,7 +363,7 @@ function action(
     return;
   }
 
-  destinationStatus.actions.forEach((action) => {
+  for (const action of destinationStatus.actions) {
     let actionClass;
     if (action.type === "email") {
       actionClass = new EmailAction(
@@ -369,10 +378,26 @@ function action(
       actionClass = new BookingStatusAction(action, taskId, tenantId);
     }
 
-    if (actionClass) {
-      actionClass.execute();
+    if (!actionClass) {
+      continue;
     }
-  });
+
+    try {
+      await actionClass.execute();
+    } catch (err) {
+      logger.error(
+        {
+          logEvent: "workflow.action",
+          tenantId,
+          bookingId: taskId,
+          actionType: action.type,
+          result: "failed",
+          err,
+        },
+        `Workflow action ${action.type}: failed`,
+      );
+    }
+  }
 }
 
 function archiveTask(statusList, archive, sourceStatusId, taskId) {
