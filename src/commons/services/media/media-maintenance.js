@@ -24,6 +24,12 @@ const { listLegacyTree } = require("./media-import");
 const { MediaUsageService } = require("./media-usage");
 const { DOMAIN } = require("../authorization/reach");
 const { decryptUpload } = require("../customer-upload/customer-upload-crypto");
+const {
+  withMigrationLock,
+} = require("../../../../migrations/lib/migration-lock");
+
+/** The lease lock a real relocation holds, beside the migration runner's. */
+const RELOCATE_LOCK_KEY = "media-relocate";
 
 /**
  * How a scope reads in a report — `null` is the instance, not a nameless tenant.
@@ -766,6 +772,31 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
 }
 
 /**
+ * Runs {@link relocate} alone: a real run holds the lease lock
+ * `media-relocate` from the first copy through the last deletion, so two runs
+ * never move and delete the same medium in opposite directions. A second run
+ * waits for the first and gives up after the wait timeout of the lock,
+ * without touching anything. A dry run writes nothing and takes no lock.
+ *
+ * @param {Object} lockModel - The mongoose model of the lock collection.
+ * @param {Object} params - The parameters of {@link relocate}.
+ * @param {Object} [lockOptions] - Timing and owner of the lock, see
+ *   `withMigrationLock`.
+ * @returns {Promise<MigrationReport>}
+ */
+async function relocateExclusively(lockModel, params, lockOptions = {}) {
+  if (params?.dryRun) {
+    return relocate(params);
+  }
+
+  return withMigrationLock(
+    lockModel,
+    { ...lockOptions, key: RELOCATE_LOCK_KEY },
+    () => relocate(params),
+  );
+}
+
+/**
  * Empties the legacy tree — deliberately its own command, run only once the
  * import is verified. A file is removed only where a medium answers for its
  * legacy path; anything the import could not take, an unplaced booking document
@@ -840,5 +871,6 @@ module.exports = {
   purgeLegacy,
   regenerate,
   relocate,
+  relocateExclusively,
   verify,
 };

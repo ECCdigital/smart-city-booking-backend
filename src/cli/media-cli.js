@@ -17,11 +17,12 @@ const {
   purgeImported,
   purgeLegacy,
   regenerate,
-  relocate,
+  relocateExclusively,
   verify,
 } = require("../commons/services/media/media-maintenance");
 const { runImport } = require("../commons/services/media/media-import");
 const { STORAGE_PROVIDER } = require("../commons/schemas/mediaSchema");
+const { MigrationLock } = require("../../migrations/migrationsManager");
 
 /**
  * The media CLI (§4.10 of the media spec): the move of the legacy file stock
@@ -166,8 +167,10 @@ yargs(hideBin(process.argv))
         }),
     (argv) =>
       run(
+        // One run at a time, through the last deletion: two runs in
+        // opposite directions could otherwise delete both copies.
         () =>
-          relocate({
+          relocateExclusively(MigrationLock, {
             dryRun: argv.dryRun,
             tenantId: argv.tenant,
             to: argv.to,

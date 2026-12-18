@@ -31,11 +31,15 @@ const DEFAULTS = Object.freeze({
 });
 
 class MigrationLockTimeoutError extends Error {
-  constructor(waitTimeoutMs, holder) {
+  constructor(waitTimeoutMs, holder, key = LOCK_KEY) {
     super(
-      `Migration lock still held by "${holder ?? "unknown"}" after ${waitTimeoutMs} ms - ` +
-        "no migration was run by this process. Another runner is still migrating or died " +
-        "less than a lease ago; check it before starting again.",
+      key === LOCK_KEY
+        ? `Migration lock still held by "${holder ?? "unknown"}" after ${waitTimeoutMs} ms - ` +
+            "no migration was run by this process. Another runner is still migrating or died " +
+            "less than a lease ago; check it before starting again."
+        : `Lock "${key}" still held by "${holder ?? "unknown"}" after ${waitTimeoutMs} ms - ` +
+            "nothing was run by this process. Another run is still at work or died " +
+            "less than a lease ago; check it before starting again.",
     );
     this.name = "MigrationLockTimeoutError";
   }
@@ -87,12 +91,12 @@ function defaultOwnerId() {
 const isDuplicateKey = (error) => error?.code === 11000;
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
-async function tryAcquire(lockModel, owner, leaseMs) {
+async function tryAcquire(lockModel, key, owner, leaseMs) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + leaseMs);
   try {
     const lock = await lockModel.findOneAndUpdate(
-      { _id: LOCK_KEY, expiresAt: { $lte: now } },
+      { _id: key, expiresAt: { $lte: now } },
       { $set: { owner, acquiredAt: now, heartbeatAt: now, expiresAt } },
       { upsert: true, new: true },
     );
@@ -104,19 +108,19 @@ async function tryAcquire(lockModel, owner, leaseMs) {
   }
 }
 
-async function renew(lockModel, owner, leaseMs) {
+async function renew(lockModel, key, owner, leaseMs) {
   const now = new Date();
   const expiresAt = new Date(now.getTime() + leaseMs);
   const lock = await lockModel.findOneAndUpdate(
-    { _id: LOCK_KEY, owner },
+    { _id: key, owner },
     { $set: { heartbeatAt: now, expiresAt } },
     { new: true },
   );
   return lock ? expiresAt.getTime() : null;
 }
 
-async function currentHolder(lockModel) {
-  const lock = await lockModel.findOne({ _id: LOCK_KEY }).lean();
+async function currentHolder(lockModel, key) {
+  const lock = await lockModel.findOne({ _id: key }).lean();
   return lock?.owner;
 }
 
@@ -128,39 +132,49 @@ async function currentHolder(lockModel) {
  * `waitTimeoutMs`. `work` gets `{ assertHeld }`: `assertHeld()` throws once
  * the lease was lost - taken over, or run out without a renewal. The lock is released whether `work` succeeds or throws.
  *
+ * `key` names the lock document, `migrations` by default: another job that
+ * must run alone (a media relocation) holds a lock of its own in the same
+ * collection, so it never holds up the migration runner.
+ *
  * @param {Object} lockModel The mongoose model of the lock collection
- * @param {Object} options `ownerId`, `leaseMs`, `pollMs`, `waitTimeoutMs`, `logger`
+ * @param {Object} options `key`, `ownerId`, `leaseMs`, `pollMs`, `waitTimeoutMs`, `logger`
  * @param {function({assertHeld: function(): void}): Promise<*>} work
  * @returns {Promise<*>} What `work` returns
  */
 async function withMigrationLock(lockModel, options, work) {
+  const key = options.key ?? LOCK_KEY;
   const owner = options.ownerId ?? defaultOwnerId();
   const logger = options.logger ?? defaultLogger;
   const { leaseMs, pollMs, waitTimeoutMs } = lockTiming(options);
 
   const waitingSince = Date.now();
   let announced = false;
-  let leaseUntil = await tryAcquire(lockModel, owner, leaseMs);
+  let leaseUntil = await tryAcquire(lockModel, key, owner, leaseMs);
   while (leaseUntil === null) {
     if (Date.now() - waitingSince >= waitTimeoutMs) {
       throw new MigrationLockTimeoutError(
         waitTimeoutMs,
-        await currentHolder(lockModel),
+        await currentHolder(lockModel, key),
+        key,
       );
     }
     if (!announced) {
-      logger.info("Migration lock is held by another runner, waiting ...");
+      logger.info(
+        key === LOCK_KEY
+          ? "Migration lock is held by another runner, waiting ..."
+          : `Lock "${key}" is held by another run, waiting ...`,
+      );
       announced = true;
     }
     await sleep(pollMs);
-    leaseUntil = await tryAcquire(lockModel, owner, leaseMs);
+    leaseUntil = await tryAcquire(lockModel, key, owner, leaseMs);
   }
 
   let lost = false;
   let renewing = Promise.resolve();
   const heartbeat = setInterval(
     () => {
-      renewing = renew(lockModel, owner, leaseMs).then(
+      renewing = renew(lockModel, key, owner, leaseMs).then(
         (renewedUntil) => {
           if (renewedUntil === null) lost = true;
           else leaseUntil = renewedUntil;
@@ -190,7 +204,7 @@ async function withMigrationLock(lockModel, options, work) {
     clearInterval(heartbeat);
     await renewing;
     try {
-      await lockModel.deleteOne({ _id: LOCK_KEY, owner });
+      await lockModel.deleteOne({ _id: key, owner });
     } catch (error) {
       // The lease runs out by itself; never hide the outcome of `work`.
       logger.error({ err: error }, "Could not release the migration lock");

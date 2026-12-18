@@ -164,6 +164,7 @@ async function rollbackUnderLock(mongoose, name) {
 }
 
 module.exports = {
+  MigrationLock,
   runMigrations,
   rollbackMigrations,
 };
