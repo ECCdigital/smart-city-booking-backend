@@ -70,6 +70,8 @@ Mail tests run over the in-memory transport: `installInMemoryMailTransport()` fr
 
 `captureLogLines()` from `tests/helpers/log-lines.js` catches every line of every logger as an object (`log.lines`), as it would stand on stdout; `log.stop()` in `afterEach` ends it and fails on a line that breaks the field schema (`logLineProblems`: `level` and `log_event`, snake_case, flat, one line, no mail address outside `mail_to`, no IP or user agent, no token or password). Assert on the lines, not on who called the logger.
 
+The harness' app has neither the request context nor the request line. `serveWithRequestLine(h.app)` from `tests/helpers/request-line-server.js` serves it behind both, as `server.js` wires them, so the lines carry `request_id` and the request ends with `http.request`. A body that is to reach the API in more than one read of the socket (an upload) needs a file of some hundred KB: a small one arrives with the first read and hides a lost context.
+
 ## Running
 
 ```bash

@@ -1,4 +1,5 @@
-const fileUpload = require("express-fileupload");
+const { AsyncResource } = require("node:async_hooks");
+const expressFileUpload = require("express-fileupload");
 
 const {
   BadRequestError,
@@ -22,6 +23,22 @@ const RateLimiter = require("../commons/services/rate-limit/rate-limiter");
 const limits = require("../commons/services/rate-limit/limits");
 
 const MEGABYTE = 1024 * 1024;
+
+/**
+ * express-fileupload, handing the request on in the request's context.
+ * It calls `next` from an event of busboy's stream, which runs in the
+ * context of the socket's read once the body spans more than one read, not
+ * in the request's: every line written after it, `http.request` included,
+ * would lack the `request_id` (see `requestContext` in `logger.js`,
+ * ECCdigital/tickets#1765).
+ *
+ * @param {Object} options The options of express-fileupload
+ * @returns {import("express").RequestHandler}
+ */
+function fileUpload(options) {
+  const parse = expressFileUpload(options);
+  return (req, res, next) => parse(req, res, AsyncResource.bind(next));
+}
 
 // The only routes that take files: the upload of the tenant and of the
 // instance media library (`POST /api/v2/:tenant/media`, where `instance` is
