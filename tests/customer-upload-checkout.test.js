@@ -41,6 +41,9 @@ const {
 } = require("../src/commons/services/booking-lifecycle");
 const { captureLogLines } = require("./helpers/log-lines");
 const { serveWithRequestLine } = require("./helpers/request-line-server");
+const {
+  applyTrustedProxies,
+} = require("../src/commons/utilities/trusted-proxies");
 
 const PDF = Buffer.from(
   "%PDF-1.4\n%Vereinsausweis\n1 0 obj<<>>endobj\n%%EOF\n",
@@ -105,6 +108,7 @@ describe("customer uploads: with the checkout", function () {
 
   const ENV = [
     "RATE_LIMIT_CUSTOMER_UPLOAD_PER_IP",
+    "TRUSTED_PROXIES",
     "CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING",
   ];
 
@@ -603,6 +607,50 @@ describe("customer uploads: with the checkout", function () {
       expect(second.status).to.equal(429);
       expect(second.body.code).to.equal("customer_upload_rate_limited");
       expect(h.store.size).to.equal(1);
+    });
+
+    describe("behind the Storefront or the BFF of the Admin UI (ECCdigital/tickets#1763)", function () {
+      // The test client connects over loopback: `127.0.0.1` is the address
+      // of the connection, the Storefront or the BFF when it is trusted.
+      const VISITOR_A = "203.0.113.7";
+      const VISITOR_B = "203.0.113.8";
+
+      /** A checkout with a file, sending `forwardedFor` as `X-Forwarded-For`. */
+      const checkoutFrom = (forwardedFor) =>
+        checkout([{ data: PDF, name: "ausweis.pdf" }]).set(
+          "X-Forwarded-For",
+          forwardedFor,
+        );
+
+      beforeEach(function () {
+        process.env.RATE_LIMIT_CUSTOMER_UPLOAD_PER_IP = "1";
+      });
+
+      it("counts each visitor a trusted proxy names against their own limit", async function () {
+        process.env.TRUSTED_PROXIES = "127.0.0.1";
+        applyTrustedProxies(h.app);
+
+        const first = await checkoutFrom(VISITOR_A);
+        const otherVisitor = await checkoutFrom(VISITOR_B);
+        const sameVisitor = await checkoutFrom(VISITOR_A);
+
+        expect(first.body.success, first.text).to.equal(true);
+        expect(otherVisitor.body.success, otherVisitor.text).to.equal(true);
+        expect(sameVisitor.status).to.equal(429);
+        expect(sameVisitor.body.code).to.equal("customer_upload_rate_limited");
+      });
+
+      it("counts a client that is no trusted proxy by its own address, whatever X-Forwarded-For it sends", async function () {
+        process.env.TRUSTED_PROXIES = "10.0.0.0/8";
+        applyTrustedProxies(h.app);
+
+        const first = await checkoutFrom(VISITOR_A);
+        const forged = await checkoutFrom(VISITOR_B);
+
+        expect(first.body.success, first.text).to.equal(true);
+        expect(forged.status).to.equal(429);
+        expect(forged.body.code).to.equal("customer_upload_rate_limited");
+      });
     });
 
     it("refuses a body that is not JSON", async function () {
