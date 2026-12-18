@@ -29,10 +29,12 @@ const TEMPLATES = {
   },
 };
 
-// Which tenant held which older default, one row per field and default
+// Which tenant's copy `up` replaced, one row per field and older default
 // (`_id` "<field>:<release>", `tenantIds`), so that `down` gives each copy
 // back the default it had: the template alone cannot tell, as the
-// migrations of 4.6.0 wrote the same default.
+// migrations of 4.6.0 wrote the same default, and a tenant may choose
+// today's default itself. Only a tenant whose copy the guarded write did
+// change stays recorded.
 const REPLACED = "migrationreplacedtemplates";
 
 module.exports = {
@@ -49,19 +51,28 @@ module.exports = {
         const tenantIds = (
           await Tenant.find({ [field]: PREVIOUS }, { id: 1 }).lean()
         ).map((tenant) => tenant.id);
-        if (tenantIds.length === 0) continue;
+        const _id = `${field}:${release}`;
 
-        // Recorded first: a run that stops in between finds the same
-        // tenants again.
-        await replaced.updateOne(
-          { _id: `${field}:${release}` },
-          { $addToSet: { tenantIds: { $each: tenantIds } } },
-          { upsert: true },
-        );
-        await Tenant.updateMany(
-          { id: { $in: tenantIds }, [field]: PREVIOUS },
-          { $set: { [field]: CURRENT } },
-        );
+        for (const tenantId of tenantIds) {
+          // Recorded first: a run that stops in between finds the tenant
+          // again. A copy the tenant changed since the selection is left
+          // alone by the guarded write and taken off the record again.
+          await replaced.updateOne(
+            { _id },
+            { $addToSet: { tenantIds: tenantId } },
+            { upsert: true },
+          );
+          const { modifiedCount } = await Tenant.updateOne(
+            { id: tenantId, [field]: PREVIOUS },
+            { $set: { [field]: CURRENT } },
+          );
+          if (modifiedCount === 0) {
+            await replaced.updateOne(
+              { _id },
+              { $pull: { tenantIds: tenantId } },
+            );
+          }
+        }
       }
     }
   },

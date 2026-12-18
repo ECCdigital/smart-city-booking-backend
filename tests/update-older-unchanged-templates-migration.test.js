@@ -56,6 +56,11 @@ function fakeConnection(tenants) {
     updateMany: async (filter, update) => {
       hits(filter).forEach((doc) => Object.assign(doc, update.$set));
     },
+    updateOne: async (filter, update) => {
+      const [doc] = hits(filter);
+      if (doc) Object.assign(doc, update.$set);
+      return { matchedCount: doc ? 1 : 0, modifiedCount: doc ? 1 : 0 };
+    },
   };
 
   const collections = new Map();
@@ -65,8 +70,12 @@ function fakeConnection(tenants) {
     return {
       updateOne: async ({ _id }, update) => {
         const row = rows.get(_id) ?? { _id };
-        for (const [field, { $each }] of Object.entries(update.$addToSet)) {
-          row[field] = [...new Set([...(row[field] ?? []), ...$each])];
+        for (const [field, value] of Object.entries(update.$addToSet ?? {})) {
+          const added = value?.$each ?? [value];
+          row[field] = [...new Set([...(row[field] ?? []), ...added])];
+        }
+        for (const [field, value] of Object.entries(update.$pull ?? {})) {
+          row[field] = (row[field] ?? []).filter((entry) => entry !== value);
         }
         rows.set(_id, row);
       },
@@ -203,6 +212,33 @@ describe("18-12-2026-update-older-unchanged-templates migration", () => {
       tenants.map((t) => t.invoiceTemplate),
       [CURRENT_INVOICE, CURRENT_INVOICE, changed],
     );
+  });
+
+  it("leaves on down a copy the tenant changed while up ran (ECCdigital/tickets#1762)", async () => {
+    const { tenants, connection } = fakeConnection([
+      { invoiceTemplate: INVOICES[0] },
+    ]);
+    // The tenant saves its own template between the selection of `up` and
+    // its write, which therefore leaves the copy alone.
+    const Tenant = connection.model("Tenant");
+    const find = Tenant.find;
+    const own = INVOICES[0].replace("Rechnung", "Unsere Rechnung");
+    Tenant.find = (filter) => ({
+      lean: async () => {
+        const found = await find(filter).lean();
+        if (found.length > 0) tenants[0].invoiceTemplate = own;
+        return found;
+      },
+    });
+
+    await migration.up(connection);
+    assert.strictEqual(tenants[0].invoiceTemplate, own);
+
+    // Later the tenant chooses today's default; a late `down` keeps it.
+    tenants[0].invoiceTemplate = CURRENT_INVOICE;
+    await migration.down(connection);
+
+    assert.strictEqual(tenants[0].invoiceTemplate, CURRENT_INVOICE);
   });
 
   it("is named after its file", () => {
