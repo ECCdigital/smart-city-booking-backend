@@ -599,6 +599,9 @@ async function copyAndVerify({ source, target, file }) {
  * the medium's files removed at the old provider, each one named in the
  * report — otherwise a sensitive proof would outlive its deletion deadline
  * there. A file that cannot be removed is an error of the run, with its key.
+ * Each file goes only while the medium, read afresh, still reads from the
+ * target: a run that overlaps in the opposite direction may have made the old
+ * copy the live one again.
  *
  * Safe to run during operation and safe to abort: before the flip nothing has
  * happened but harmless copies at the target, after the flip the medium has
@@ -723,6 +726,25 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
 
       for (const file of fileEntries(medium)) {
         try {
+          // Another run may have moved the medium on since the flip, back to
+          // the source even: its files there are the live copy again. The old
+          // copy goes only while the medium reads from the target, or once it
+          // is gone altogether.
+          const current = await MediaManager.getMedia(
+            medium.id,
+            medium.tenantId,
+            DOMAIN,
+          );
+          const readsFrom = current && MediaService.providerFor(current).name;
+
+          if (current && readsFrom !== target.name) {
+            report.note(
+              `${source.name}:${file.key} left in place, ` +
+                `media:${medium.id} reads from ${readsFrom} again`,
+            );
+            continue;
+          }
+
           await source.delete({ key: file.key });
           report.note(
             `removed ${source.name}:${file.key} (media:${medium.id})`,

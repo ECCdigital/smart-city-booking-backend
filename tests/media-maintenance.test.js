@@ -563,6 +563,15 @@ describe("media maintenance", () => {
         .stub(MediaManager, "setStorageProvider")
         .resolves();
       MediaManager.getAllMedia.resolves([movableMedium()]);
+      // Read afresh before the old copy goes: the medium as the flip left it.
+      sandbox.stub(MediaManager, "getMedia").callsFake(async () =>
+        movableMedium({
+          storage: {
+            provider: setStorageProvider.lastCall?.args[2],
+            key: ORIGINAL_KEY,
+          },
+        }),
+      );
     });
 
     it("moves a medium as a whole and flips its storage location", async () => {
