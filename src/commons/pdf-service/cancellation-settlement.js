@@ -100,34 +100,25 @@ function buildWithdrawalSettlement({
 
 /**
  * The label of the share kept: "Einbehalt nach Erstattungsstufe" where a
- * tier of the tenant decided it, "Einbehalt" otherwise, with the share in
- * percent where all calculations keep the same.
+ * tier of the tenant decided it, "Einbehalt" otherwise. It names no
+ * percentage: the receipt states the refund in percent, and the share kept
+ * beside it ("100 %" next to "Die Erstattung beträgt 0 %") reads as a
+ * contradiction.
  *
- * @param {Array<{ appliedRefundPercentage: number }>} calculations
  * @param {boolean} byTier Whether every calculation followed a tier
  * @returns {string}
  */
-function retainedLabelOf(calculations, byTier) {
-  const shares = [
-    ...new Set(
-      calculations.map(
-        (calculation) => 100 - Number(calculation.appliedRefundPercentage),
-      ),
-    ),
-  ];
-  const label = byTier ? "Einbehalt nach Erstattungsstufe" : "Einbehalt";
-  return shares.length === 1 && Number.isFinite(shares[0])
-    ? `${label} (${shares[0]} %)`
-    : label;
+function retainedLabelOf(byTier) {
+  return byTier ? "Einbehalt nach Erstattungsstufe" : "Einbehalt";
 }
 
 /**
  * The share a group cancellation keeps, in one part per share kept: one
- * part per tier applied ("Einbehalt nach Erstattungsstufe (x %, n Termine)"),
+ * part per tier applied ("Einbehalt nach Erstattungsstufe (n Termine)"),
  * then one per share set by an admin or kept without a tier
- * ("Einbehalt (x %, n Termine)"), each by the share in percent, the
- * highest first. Where all dates keep alike there is one part, labelled as
- * for a single booking (`retainedLabelOf`).
+ * ("Einbehalt (n Termine)"), each by the share in percent, the highest
+ * first. Like `retainedLabelOf`, a label names no percentage. Where all
+ * dates keep alike there is one part, labelled as for a single booking.
  *
  * Each date keeps its gross amount and VAT less its refund, in cents, so
  * the parts add up to the share the group keeps exactly.
@@ -160,24 +151,15 @@ function retainedPartsOf(dates) {
     (a, b) => Number(b.byTier) - Number(a.byTier) || b.share - a.share,
   );
   return sorted.map((part) => ({
-    label:
-      sorted.length === 1
-        ? retainedLabelOf(
-            [{ appliedRefundPercentage: 100 - part.share }],
-            part.byTier,
-          )
-        : partLabel(part),
+    label: sorted.length === 1 ? retainedLabelOf(part.byTier) : partLabel(part),
     bruttoCents: part.bruttoCents,
     vatCents: part.vatCents,
   }));
 }
 
-function partLabel({ byTier, share, count }) {
-  const label = byTier ? "Einbehalt nach Erstattungsstufe" : "Einbehalt";
+function partLabel({ byTier, count }) {
   const dates = count === 1 ? "1 Termin" : `${count} Termine`;
-  return Number.isFinite(share)
-    ? `${label} (${share} %, ${dates})`
-    : `${label} (${dates})`;
+  return `${retainedLabelOf(byTier)} (${dates})`;
 }
 
 function remainingLabel(bruttoCents) {

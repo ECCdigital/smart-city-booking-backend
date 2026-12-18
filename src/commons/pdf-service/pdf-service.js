@@ -1490,8 +1490,7 @@ class PdfService {
    * every calculation followed one, without an override.
    */
   static _retainedLabel(calculations) {
-    const byTier = calculations.every(PdfService._followsTier);
-    return retainedLabelOf(calculations, byTier);
+    return retainedLabelOf(calculations.every(PdfService._followsTier));
   }
 
   /**
