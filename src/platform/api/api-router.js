@@ -8,6 +8,7 @@ const MembershipController = require("./controllers/membership-controller");
 const RuleController = require("./controllers/rule-controller");
 const FileController = require("./controllers/file-controller");
 const MailTemplateController = require("./controllers/mail-template-controller");
+const BookableController = require("./controllers/bookable-controller");
 const { BookingController } = require("./controllers/booking-controller");
 const AccessController = require("./controllers/access-controller");
 const InstanceController = require("./controllers/instance-controller");
@@ -413,6 +414,18 @@ router.get(
   "/files/get",
   publicRoute("instanceMedia", "file", { also: ["intern"] }),
   FileController.getFile,
+);
+
+// BOOKABLES
+// =========
+
+// A direct link that names no tenant: which of the tenants it asks for
+// deliver the bookable. The tenants stand in the query, so the handler asks
+// the tenant route's question per tenant (`anyReachIn`).
+router.get(
+  "/bookables/public/:id/tenants",
+  publicRoute("bookable", "readPublic"),
+  BookableController.getTenantsOfPublicBookable,
 );
 
 // BOOKINGS

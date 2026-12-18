@@ -140,6 +140,10 @@ const READS = [
     () => BookableManager.getPendingReviewOffers(["t1"]),
   ],
   [
+    "BookableManager.getHoldingTenantIds",
+    () => BookableManager.getHoldingTenantIds("b1", ["t1"]),
+  ],
+  [
     "EventManager.getOffersByReviewStatus",
     () => EventManager.getOffersByReviewStatus("t1", "pending"),
   ],

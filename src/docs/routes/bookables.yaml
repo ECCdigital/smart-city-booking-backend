@@ -71,3 +71,51 @@
         description: >-
           Missing `manageBookables.create`, or the picker right does not
           cover a referenced medium
+
+/api/bookables/public/{id}/tenants:
+  get:
+    tags:
+      - Bookables
+    summary: The tenants in which a direct link reaches a bookable
+    description: |
+      Answers in one request in which of the named tenants
+      `GET /api/{tenant}/bookables/public/{id}` delivers the bookable to the
+      caller. Made for a direct link that names no tenant: the storefront
+      loads the bookable there alone instead of asking every tenant
+      (ECCdigital/tickets#1703).
+
+      Public (`bookable.readPublic`), with the reach of that route in each
+      tenant: the public's, or the whole tenant for a holder of
+      `manageBookables.readAny` there. A bookable the caller cannot reach is
+      answered like an unknown id, with an empty list.
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: tenantIds
+        in: query
+        required: true
+        description: The tenants to look in, comma-separated or repeated
+        schema:
+          type: string
+        example: tenant-a,tenant-b
+    responses:
+      "200":
+        description: The tenants that deliver it, in the order they were named
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                success:
+                  type: boolean
+                tenantIds:
+                  type: array
+                  items:
+                    type: string
+      "400":
+        description: No tenant named (`tenant_ids_required`)
+      "401":
+        description: An expired or invalid token was sent along
