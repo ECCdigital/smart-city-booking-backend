@@ -39,6 +39,8 @@ const {
 const {
   bookingLifecycle,
 } = require("../src/commons/services/booking-lifecycle");
+const { captureLogLines } = require("./helpers/log-lines");
+const { serveWithRequestLine } = require("./helpers/request-line-server");
 
 const PDF = Buffer.from(
   "%PDF-1.4\n%Vereinsausweis\n1 0 obj<<>>endobj\n%%EOF\n",
@@ -47,6 +49,12 @@ const EICAR = Buffer.from(
   "%PDF-1.4\nEICAR-STANDARD-ANTIVIRUS-TEST-FILE\n%%EOF\n",
 );
 const TEXT = Buffer.from("nur ein Text, kein Nachweis");
+/** A PDF of 2 MB: its body reaches the API in many reads of the socket. */
+const LARGE_PDF = Buffer.concat([
+  Buffer.from("%PDF-1.4\n"),
+  Buffer.from(`%${"x".repeat(99)}\n`.repeat(20000)),
+  Buffer.from("%%EOF\n"),
+]);
 
 /** A JPEG with a camera in its EXIF. */
 const jpegWithExif = () =>
@@ -202,10 +210,10 @@ describe("customer uploads: with the checkout", function () {
       bookableId = "proof-room",
       path = `/api/v2/${TENANT}/checkout`,
       body = checkoutBody(bookableId),
+      api = h.api,
     } = {},
   ) {
-    const req = h
-      .api()
+    const req = api()
       .post(`${path}?simulate=false`)
       .set(h.as(CUSTOMER))
       .field("checkout", JSON.stringify(body));
@@ -621,6 +629,31 @@ describe("customer uploads: with the checkout", function () {
       expect(res.status).to.equal(400);
       expect(res.body.code).to.equal("checkout_file_field_invalid");
       expectNothingStored();
+    });
+
+    it("carries its request_id on every line, the request line too (ECCdigital/tickets#1765)", async function () {
+      const served = await serveWithRequestLine(h.app);
+      const log = captureLogLines();
+      try {
+        const res = await checkout([{ data: LARGE_PDF, name: "ausweis.pdf" }], {
+          api: served.api,
+        }).set("x-request-id", "request-1765");
+
+        expect(res.body.success, res.text).to.equal(true);
+        const events = log.lines.map((line) => line.log_event);
+        expect(events).to.include.members([
+          "checkout.complete",
+          "http.request",
+        ]);
+        expect(
+          log.lines.map((line) => [line.log_event, line.msg, line.request_id]),
+        ).to.deep.equal(
+          log.lines.map((line) => [line.log_event, line.msg, "request-1765"]),
+        );
+      } finally {
+        log.stop();
+        await served.close();
+      }
     });
   });
 
