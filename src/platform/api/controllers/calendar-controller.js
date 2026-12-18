@@ -11,6 +11,7 @@ const {
   NotFoundError,
   BadRequestError,
 } = require("../../../errors/BaseError");
+const { toList } = require("../../../commons/utilities/parser");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
@@ -35,11 +36,7 @@ class CalendarController {
       const tenant = request.params.tenant;
       // The ids come comma-separated (`ids=a,b`, as the embed sends them)
       // or as a repeated parameter (`ids=a&ids=b`).
-      const bookableIds = []
-        .concat(request.query.ids ?? [])
-        .flatMap((ids) => String(ids).split(","))
-        .map((id) => id.trim())
-        .filter(Boolean);
+      const bookableIds = toList(request.query.ids);
       const occupancies = [];
 
       const bookables =

@@ -21,6 +21,7 @@ const {
   isSkipped,
   skipReasonOf,
 } = require("../src/commons/services/booking-lifecycle/pipeline");
+const { Event } = require("../src/commons/entities/event/event");
 const { BadRequestError } = require("../src/errors/BaseError");
 const {
   installInMemoryMailTransport,
@@ -40,6 +41,7 @@ const {
   tenant,
   instance,
   booking,
+  ticket,
   concert,
   membership,
   installMailStackStore,
@@ -316,6 +318,73 @@ describe("mail recipients today: who gets which notice", function () {
 
       expect(skipReasonOf(answer)).to.equal("no_recipient");
       expect(sent).to.have.length(0);
+    });
+
+    // ECCdigital/tickets#1727: removing the contact person of an event
+    // switches `addContactPerson` off and keeps the stored address.
+    describe("with the contact person of the event removed", function () {
+      /** The concert as the manager reads it, its organizer overridden. */
+      const concertWith = (eventOrganizer, overrides = {}) =>
+        new Event(
+          concert({
+            eventOrganizer: {
+              contactPersonEmailAddress: ORGANIZER,
+              ...eventOrganizer,
+            },
+            ...overrides,
+          }),
+        );
+
+      it("is skipped, although the address is still stored", async function () {
+        given({
+          bookings: [ticketBooking([{ bookableId: "ticket", amount: 1 }])],
+          events: [concertWith({ addContactPerson: false })],
+        });
+
+        const answer = await mail.send("NEW_BOOKING", single("T-1"));
+
+        expect(skipReasonOf(answer)).to.equal("no_recipient");
+        expect(sent).to.have.length(0);
+      });
+
+      for (const [name, eventOrganizer] of [
+        ["is set", { addContactPerson: true }],
+        ["was never stored", {}],
+      ]) {
+        it(`goes to the contact person where the switch ${name}`, async function () {
+          given({
+            bookings: [ticketBooking([{ bookableId: "ticket", amount: 1 }])],
+            events: [concertWith(eventOrganizer)],
+          });
+
+          await mail.send("NEW_BOOKING", single("T-1"));
+
+          expect(recipients()).to.deep.equal([ORGANIZER]);
+        });
+      }
+
+      it("goes to the contact person of the other event alone, where the booking holds tickets of two", async function () {
+        given({
+          bookings: [
+            ticketBooking([
+              { bookableId: "ticket", amount: 1 },
+              { bookableId: "ticket-2", amount: 1 },
+            ]),
+          ],
+          bookables: [ticket(), ticket({ id: "ticket-2", eventId: "reading" })],
+          events: [
+            concertWith({ addContactPerson: false }),
+            concertWith(
+              { contactPersonEmailAddress: "lesung@example.test" },
+              { id: "reading" },
+            ),
+          ],
+        });
+
+        await mail.send("NEW_BOOKING", single("T-1"));
+
+        expect(recipients()).to.deep.equal(["lesung@example.test"]);
+      });
     });
   });
 

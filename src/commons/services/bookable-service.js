@@ -5,7 +5,7 @@ const {
 } = require("./checkout/item-checkout-service");
 const createComponentLogger = require("../../middleware/logger");
 const ExternalPriceService = require("./external-price-service");
-const { DOMAIN } = require("./authorization/reach");
+const { DOMAIN, PUBLIC } = require("./authorization/reach");
 const RateLimiter = require("./rate-limit/rate-limiter");
 const { periodOccupancyPerIp } = require("./rate-limit/limits");
 
@@ -275,6 +275,64 @@ class BookableService {
     } catch (error) {
       logger.warn(error);
       return null;
+    }
+  }
+
+  /**
+   * In which of the tenants a direct link reaches the bookable: where the
+   * caller reads the tenant's bookables whole, and elsewhere where the
+   * public reaches it (ADR 0003). The answer is the one of
+   * `GET /api/:tenant/bookables/public/:id` asked in every tenant; a
+   * bookable out of reach is left out like an unknown one.
+   *
+   * @param {Object} params
+   * @param {string} params.bookableId
+   * @param {string[]} params.tenantIds - The tenants to look in.
+   * @param {(tenantId: string) => Promise<boolean>} params.readsWholeIn -
+   *   Whether the caller reads the bookables of a tenant whole. The service
+   *   does not ask, the caller hands it in (`anyReachIn`).
+   * @return {Promise<string[]>} The tenants, in the order they were named.
+   */
+  static async getReachingTenantIds({ bookableId, tenantIds, readsWholeIn }) {
+    // The domain only narrows down where to ask; each tenant it names is
+    // then held against the caller's reach there.
+    const holding = await BookableManager.getHoldingTenantIds(
+      bookableId,
+      tenantIds,
+      DOMAIN,
+    );
+    const reaching = await Promise.all(
+      [...new Set(tenantIds)]
+        .filter((tenantId) => holding.includes(tenantId))
+        .map(async (tenantId) =>
+          (await readsWholeIn(tenantId)) ||
+          (await this._isPubliclyReached(bookableId, tenantId))
+            ? tenantId
+            : null,
+        ),
+    );
+    return reaching.filter(Boolean);
+  }
+
+  /**
+   * Whether the public reaches the bookable: in a tenant without a public
+   * projection (`tenant_not_found`) it reaches none.
+   *
+   * @param {string} bookableId
+   * @param {string} tenantId
+   * @return {Promise<boolean>}
+   */
+  static async _isPubliclyReached(bookableId, tenantId) {
+    try {
+      const reached = await BookableManager.getBookablesByIds(
+        tenantId,
+        [bookableId],
+        PUBLIC,
+      );
+      return reached.length > 0;
+    } catch (err) {
+      if (err?.code !== "tenant_not_found") throw err;
+      return false;
     }
   }
 

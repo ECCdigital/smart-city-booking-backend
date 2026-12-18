@@ -326,6 +326,7 @@ describe("locker booking outcomes: what the locker stack leaves at the booking a
     sinon.stub(CouponService, "decrementCouponUsage").resolves();
     sinon.stub(WorkflowService, "handleWorkflowEvent").resolves();
     sinon.stub(PaymentUtils, "checkInvoicePermission").resolves(true);
+    sinon.stub(PaymentUtils, "isPaymentProviderAvailable").resolves(true);
     sinon.stub(AccessLogService, "log").resolves();
     // The admission and the payment run the lifecycle: their mails and
     // the receipt are not this test's business.

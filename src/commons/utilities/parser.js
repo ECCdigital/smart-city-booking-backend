@@ -13,6 +13,21 @@ class Parser {
         return false;
     }
   }
+
+  /**
+   * The values of a query parameter that carries a list, comma-separated
+   * (`ids=a,b`) or repeated (`ids=a&ids=b`), trimmed and without empty ones.
+   *
+   * @param {string|string[]|undefined} val - The parameter as Express reads it
+   * @returns {string[]} The values, none for a missing parameter
+   */
+  static toList(val) {
+    return []
+      .concat(val ?? [])
+      .flatMap((part) => String(part).split(","))
+      .map((part) => part.trim())
+      .filter(Boolean);
+  }
 }
 
 module.exports = Parser;

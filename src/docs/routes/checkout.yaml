@@ -15,11 +15,19 @@
       starts the payment at the provider. JSON, or multipart with the
       customer uploads of the checkout. `?simulate=true` creates nothing.
 
+      Where the booking is to be paid at once and its `paymentProvider` is
+      missing, unknown or not active at the tenant, the checkout is refused
+      with `checkout.payment_provider_unavailable` before anything is
+      stored: no booking, so no `error.params.bookingId`. A simulation is
+      never refused with this reason, so it may go through where the
+      checkout itself is refused.
+
       Where the payment cannot start after the booking was made
-      (`checkout.payment_failed`, `checkout.payment_provider_unavailable`,
-      `checkout.locker_unavailable`), the booking stands unpaid and
-      `error.params.bookingId` names it. The provider's own message stands
-      in the log only.
+      (`checkout.payment_failed`, `checkout.locker_unavailable`), the booking
+      stands unpaid and `error.params.bookingId` names it; so does
+      `checkout.payment_provider_unavailable` in the one case that the
+      provider is switched off while the booking is being made. The
+      provider's own message stands in the log only.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: simulate
@@ -62,8 +70,12 @@
     summary: Complete a group checkout and start its aggregated payment
     description: |
       Creates one booking per booking attempt as a group and starts the
-      aggregated payment. Where the payment cannot start after the bookings
-      were made, `error.params.bookingIds` names them.
+      aggregated payment. Where the group is to be paid at once and its
+      `paymentProvider` is missing, unknown or not active at the tenant, it
+      is refused with `checkout.payment_provider_unavailable` before anything
+      is stored, without `error.params.bookingIds`. Where the payment cannot
+      start after the bookings were made, `error.params.bookingIds` names
+      them.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: simulate
@@ -217,9 +229,10 @@ components:
                 bookingId:
                   type: string
                   description: |
-                    The booking made, for `checkout.payment_failed`,
-                    `checkout.payment_provider_unavailable` and
+                    The booking made, for `checkout.payment_failed` and
                     `checkout.locker_unavailable` of a single checkout.
+                    Missing for `checkout.payment_provider_unavailable`
+                    where the checkout was refused and no booking was made.
                 bookingIds:
                   type: array
                   items:
@@ -227,6 +240,10 @@ components:
                   description: The bookings made, the same for a group checkout.
                 paymentProvider:
                   type: string
+                  nullable: true
+                  description: |
+                    The provider that failed or is not available; null where
+                    the checkout named none.
                 errors:
                   type: array
                   description: |

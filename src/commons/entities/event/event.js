@@ -136,6 +136,18 @@ class Event {
     return this.attendees?.needsRegistration === true;
   }
 
+  /**
+   * Whether the contact person was removed: that switches `addContactPerson`
+   * off and keeps the stored details, which then reach neither the public
+   * nor the organizers' notice (ECCdigital/tickets#1727). An event without
+   * the switch still has its contact person.
+   *
+   * @returns {boolean}
+   */
+  get contactPersonIsRemoved() {
+    return this.eventOrganizer?.addContactPerson === false;
+  }
+
   getStartDateTime() {
     const date = this.information?.startDate;
     if (!date) return null;

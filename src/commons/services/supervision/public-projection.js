@@ -26,9 +26,11 @@
  * reason or a person and asking twice answers the same. It also empties
  * the participation link of an event with registration
  * (ECCdigital/tickets#180): only its bookers see it, in their booking,
- * never the public. Nothing outside this module asks the offer gate - the
- * media rights ask `reached` too: a handler that reads through a manager
- * under `public` inherits the projection without a line of its own.
+ * never the public; and the details of a removed contact person
+ * (ECCdigital/tickets#1727): they stay stored for those who manage the
+ * event. Nothing outside this module asks the offer gate - the media
+ * rights ask `reached` too: a handler that reads through a manager under
+ * `public` inherits the projection without a line of its own.
  *
  * The rules themselves are `offer-gate.js`; this module applies them.
  */
@@ -117,9 +119,10 @@ const hangsOnEvent = (offer) =>
 
 /**
  * The offer as the public gets it: the same entity, without its review
- * and without the member who created it, and an event with registration
- * without its participation link. A copy, so the record the manager read
- * keeps what the review service wrote; the same prototype, so the
+ * and without the member who created it, an event with registration
+ * without its participation link, and an event whose contact person was
+ * removed without that person's details. A copy, so the record the manager
+ * read keeps what the review service wrote; the same prototype, so the
  * handlers' entity methods still work.
  */
 function publicCopy(offer) {
@@ -131,6 +134,15 @@ function publicCopy(offer) {
   delete copy.ownerUserId;
   if (copy instanceof Event && copy.participationLinkIsForBookersOnly) {
     copy.eventLocation = { ...copy.eventLocation, url: "" };
+  }
+  if (copy instanceof Event && copy.contactPersonIsRemoved) {
+    copy.eventOrganizer = {
+      ...copy.eventOrganizer,
+      contactPersonName: "",
+      contactPersonPhoneNumber: "",
+      contactPersonEmailAddress: "",
+      contactPersonImage: null,
+    };
   }
   return copy;
 }
