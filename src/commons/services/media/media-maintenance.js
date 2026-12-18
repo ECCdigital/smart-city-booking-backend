@@ -514,8 +514,10 @@ function fileEntries(media) {
 /**
  * Copies one file of a medium to the target provider and verifies the copy
  * before anyone relies on it: size always (`stat` at the target against what
- * the database claims), checksum where the database has one. The checksum is
- * computed from the very bytes that were copied — one download, no second.
+ * the database claims), checksum where the database has one, computed from
+ * the very bytes that were copied. Last, the copy is read back from the target
+ * and compared byte for byte, because the source copy goes once the medium
+ * has moved.
  *
  * An encrypted file travels as the blob it is; it is decrypted only to check
  * it against the size and checksum of its plain bytes, so a blob that does
@@ -578,6 +580,14 @@ async function copyAndVerify({ source, target, file }) {
   if (file.checksum && file.checksum !== checksum) {
     throw new Error(`checksum mismatch for ${file.key}`);
   }
+
+  // The source copy is removed once the medium has moved, so the target must
+  // hand back exactly the bytes that were put — not merely as many.
+  const copied = await target.getBuffer({ key: file.key });
+
+  if (!copied.equals(data)) {
+    throw new Error(`copy at ${target.name} does not read back: ${file.key}`);
+  }
 }
 
 /**
@@ -585,14 +595,17 @@ async function copyAndVerify({ source, target, file }) {
  * medium whose storage location is not the target yet travels as a whole —
  * original plus all variants, under unchanged keys — or not at all. Only after
  * every file is copied and verified does the medium's `storage.provider` flip;
- * from that moment every delivery path reads from the target. The bytes at the
- * old provider stay where they are — their disposal is the operator's, never
- * this command's.
+ * from that moment every delivery path reads from the target. Only then are
+ * the medium's files removed at the old provider, each one named in the
+ * report — otherwise a sensitive proof would outlive its deletion deadline
+ * there. A file that cannot be removed is an error of the run, with its key.
  *
  * Safe to run during operation and safe to abort: before the flip nothing has
  * happened but harmless copies at the target, after the flip the medium has
  * fully moved. A second run skips everything that already lives at the target
- * and simply overwrites the half-finished copies of media that failed.
+ * and simply overwrites the half-finished copies of media that failed. An
+ * abort between the flip and the removal leaves that medium's old copy behind,
+ * unnamed — a second run no longer sees it.
  *
  * @param {Object} params
  * @param {string} params.to - Target provider, `nextcloud` or `s3`.
@@ -609,11 +622,6 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
   }
 
   const report = new MigrationReport("relocate", dryRun);
-
-  report.note(
-    "the bytes at the old provider stay in place — removing them is the " +
-      "operator's job",
-  );
 
   const filter = { "storage.provider": { $ne: to } };
   if (tenantId !== undefined) {
@@ -674,6 +682,16 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
           continue;
         }
 
+        const source = MediaService.providerFor(medium);
+
+        if (source.name !== target.name) {
+          for (const file of fileEntries(medium)) {
+            report.note(
+              `would remove ${source.name}:${file.key} (media:${medium.id})`,
+            );
+          }
+        }
+
         report.processedOne();
         continue;
       }
@@ -690,6 +708,33 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
       await MediaManager.setStorageProvider(medium.id, medium.tenantId, to);
 
       report.processedOne();
+
+      // Only now, with every file verified at the target and the medium
+      // reading from there, does the old copy go — file by file, each named
+      // in the report, so no proof outlives its deletion deadline at the old
+      // provider. A medium without a recorded provider resolves to the
+      // configured one, which may be the target itself: its only copy stays.
+      if (source.name === target.name) {
+        report.note(
+          `media:${medium.id} already lived at ${target.name}, nothing removed`,
+        );
+        continue;
+      }
+
+      for (const file of fileEntries(medium)) {
+        try {
+          await source.delete({ key: file.key });
+          report.note(
+            `removed ${source.name}:${file.key} (media:${medium.id})`,
+          );
+        } catch (error) {
+          report.failed(
+            `${source.name}:${file.key}`,
+            `old copy of media:${medium.id} left behind, remove it by hand: ` +
+              (error?.message || String(error)),
+          );
+        }
+      }
     } catch (error) {
       report.failed(`media:${medium.id}`, error);
     }

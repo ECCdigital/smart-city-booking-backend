@@ -166,7 +166,7 @@ In either setup:
 - Memory: clamd holds its signatures in memory, about 1 GB whatever the load. While it reloads them after an update it briefly needs about twice that (`ConcurrentDatabaseReload yes`, the default). With `ConcurrentDatabaseReload no` it stays at about 1 GB, but answers no scan during the reload; an upload in that minute is refused with `503`.
 - freshclam keeps the signatures current; the official images run it beside clamd.
 
-The files are stored encrypted (AES-256-GCM) with a key derived from `CRYPTO_SECRET`. Keep that secret off the server as well: without it a restored database and storage hold no readable proof, and `media-cli relocate` cannot verify them. A sensitive proof is deleted after its check and by the deletion deadline; on S3, keep versioning and object lock off for the bucket, or the deleted files stay as older versions.
+The files are stored encrypted (AES-256-GCM) with a key derived from `CRYPTO_SECRET`. Keep that secret off the server as well: without it a restored database and storage hold no readable proof, and `media-cli relocate` cannot verify them. A sensitive proof is deleted after its check and by the deletion deadline, and `media-cli relocate` deletes the copy at the old provider once the new one is verified; on S3, keep versioning and object lock off for the bucket, or the deleted files stay as older versions.
 
 ## Database migrations
 
