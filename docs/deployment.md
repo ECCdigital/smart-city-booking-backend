@@ -45,11 +45,11 @@ LOG_LEVEL=info
 LOG_HASH_SECRET=<openssl rand -hex 32>
 DISABLE_EMAIL_CHECK=false
 PORT=8081
-# The reverse proxy and the Storefront server, as the backend sees them
+# The reverse proxy, the Storefront server and the BFF of the Admin UI, as the backend sees them
 TRUSTED_PROXIES=10.0.1.5, 10.0.2.0/24
 ```
 
-`TRUSTED_PROXIES` names the proxies whose `X-Forwarded-For` the backend believes; without it the per-IP rate limits count the proxy's address. See [docs/migrations/v4.3.1-upgrade.md](migrations/v4.3.1-upgrade.md).
+`TRUSTED_PROXIES` names the proxies whose `X-Forwarded-For` the backend believes: the servers of the Storefront and of the Admin UI's BFF, which name the visitor's address in it, and the reverse proxy in front of the backend. Without one of them the per-IP rate limits (sign-in, registration, customer uploads, …) count that server's address, and all visitors through it share one limit. Where the BFF reaches the backend through the reverse proxy, the proxy has to keep the BFF's `X-Forwarded-For`: Traefik keeps it only from the addresses in `forwardedHeaders.trustedIPs` of its entry point. See [docs/migrations/v4.3.1-upgrade.md](migrations/v4.3.1-upgrade.md).
 
 `LOG_HASH_SECRET` is the key with which the log names a person as `user_hash` or `actor_hash` instead of the mail address; without it the log names no person and the backend writes an error line at boot. See [docs/migrations/v4.6-upgrade.md](migrations/v4.6-upgrade.md#persons-in-the-log-as-a-hash-log_hash_secret).
 
