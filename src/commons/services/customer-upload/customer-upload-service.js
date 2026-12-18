@@ -988,63 +988,85 @@ class CustomerUploadService {
   }
 
   /**
-   * The upload fields a checkout of the bookable shows:
-   * those "in the checkout", while the tenant has customer uploads enabled,
-   * each with the size limit that counts - the field's, at most the
-   * instance's. None of the timing, deadline or category details the
-   * checkout does not need.
+   * The upload fields of the tenant's bookables in a public answer, as
+   * customer uploads hold for the tenant - by its switch and the
+   * instance's. The tenant is read once, and only once a bookable has upload
+   * fields; while customer uploads are off, a public answer names none
+   * (ECCdigital/tickets#1764).
    *
-   * @param {Object} bookable
-   * @returns {Promise<Object[]>}
-   */
-  static async checkoutFieldsOf(bookable) {
-    const definitions = (bookable?.uploadFieldDefinitions || []).filter(
-      (field) => field?.timing === UPLOAD_FIELD_TIMINGS.CHECKOUT,
-    );
-    if (definitions.length === 0) return [];
-
-    const tenant = await TenantManager.getTenant(bookable.tenantId, DOMAIN);
-    const { settings, limits: instance } = await tenantUploads(tenant);
-    if (!settings.enabled) {
-      return [];
-    }
-    return definitions.map((field) => ({
-      id: field.id,
-      label: field.label,
-      hint: field.hint ?? "",
-      consentText: field.consentText ?? "",
-      required: Boolean(field.required),
-      maxFiles: FILES_PER_FIELD,
-      formats: field.formats,
-      maxFileSizeMb: Math.min(
-        field.maxFileSizeMb ?? instance.maxFileSizeMb,
-        instance.maxFileSizeMb,
-      ),
-    }));
-  }
-
-  /**
-   * The upload fields "before the release" of the bookable, as the status
-   * page of the storefront names them, while customer uploads hold for
-   * the tenant - by its switch and the instance's: each by its label and
-   * whether it is required, nothing of the rest of the definition.
+   * - `withoutDefinitionsWhileOff(answer)`: the public answer of a bookable,
+   *   without its `uploadFieldDefinitions` while customer uploads are off
+   * - `checkoutFieldsOf(bookable)`: the fields "in the checkout" a checkout
+   *   shows, each with the size limit that counts - the field's, at most
+   *   the instance's. None of the timing, deadline or category details the
+   *   checkout does not need
+   * - `releaseFieldsOf(bookable)`: the fields "before the release", as the
+   *   status page of the storefront names them: each by its label and
+   *   whether it is required, nothing of the rest of the definition
    *
-   * @param {Object} bookable
-   * @returns {Promise<Array<{id: string, label: string, required: boolean}>>}
+   * @param {string} tenantId
+   * @returns {{
+   *   withoutDefinitionsWhileOff: (answer: Object) => Promise<Object>,
+   *   checkoutFieldsOf: (bookable: Object) => Promise<Object[]>,
+   *   releaseFieldsOf: (bookable: Object) => Promise<Array<{id: string, label: string, required: boolean}>>,
+   * }}
    */
-  static async releaseFieldsOf(bookable) {
-    const definitions = (bookable?.uploadFieldDefinitions || []).filter(
-      (field) => field?.timing === UPLOAD_FIELD_TIMINGS.BEFORE_RELEASE,
-    );
-    if (definitions.length === 0) return [];
-    if (!(await CustomerUploadService.enabledFor(bookable.tenantId))) {
-      return [];
-    }
-    return definitions.map((field) => ({
-      id: field.id,
-      label: field.label,
-      required: Boolean(field.required),
-    }));
+  static publicUploadFields(tenantId) {
+    let held = null;
+    const uploads = () => {
+      held ??= TenantManager.getTenant(tenantId, DOMAIN).then(tenantUploads);
+      return held;
+    };
+    const fieldsOf = async (bookable, timing) => {
+      const definitions = (bookable?.uploadFieldDefinitions || []).filter(
+        (field) => field?.timing === timing,
+      );
+      if (definitions.length === 0) return { definitions };
+      const { settings, limits } = await uploads();
+      return { definitions: settings.enabled ? definitions : [], limits };
+    };
+
+    return {
+      async withoutDefinitionsWhileOff(answer) {
+        if (!(answer?.uploadFieldDefinitions?.length > 0)) return answer;
+        if ((await uploads()).settings.enabled) return answer;
+        // eslint-disable-next-line no-unused-vars
+        const { uploadFieldDefinitions, ...rest } = answer;
+        return rest;
+      },
+
+      async checkoutFieldsOf(bookable) {
+        const { definitions, limits: instance } = await fieldsOf(
+          bookable,
+          UPLOAD_FIELD_TIMINGS.CHECKOUT,
+        );
+        return definitions.map((field) => ({
+          id: field.id,
+          label: field.label,
+          hint: field.hint ?? "",
+          consentText: field.consentText ?? "",
+          required: Boolean(field.required),
+          maxFiles: FILES_PER_FIELD,
+          formats: field.formats,
+          maxFileSizeMb: Math.min(
+            field.maxFileSizeMb ?? instance.maxFileSizeMb,
+            instance.maxFileSizeMb,
+          ),
+        }));
+      },
+
+      async releaseFieldsOf(bookable) {
+        const { definitions } = await fieldsOf(
+          bookable,
+          UPLOAD_FIELD_TIMINGS.BEFORE_RELEASE,
+        );
+        return definitions.map((field) => ({
+          id: field.id,
+          label: field.label,
+          required: Boolean(field.required),
+        }));
+      },
+    };
   }
 
   /**

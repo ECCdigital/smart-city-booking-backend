@@ -29,6 +29,9 @@ const {
 } = require("./helpers/in-memory-rate-limit-events");
 const MediaManager = require("../src/commons/data-managers/media-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
+const {
+  BookableManager,
+} = require("../src/commons/data-managers/bookable-manager");
 const { Booking } = require("../src/commons/entities/booking/booking");
 const storage = require("../src/commons/services/storage");
 const {
@@ -804,6 +807,66 @@ describe("customer uploads: with the checkout", function () {
         expect(res.body.releaseUploadFields).to.deep.equal([]);
       });
     }
+
+    describe("in the lists of offers (ECCdigital/tickets#1764)", function () {
+      // The list of the tenant is the release room, and every offer names
+      // the room with proofs as its related one.
+      beforeEach(function () {
+        const offer = (id, scope) =>
+          BookableManager.getBookable(id, TENANT, scope);
+        sinon
+          .stub(BookableManager, "getBookables")
+          .callsFake(async (tenantId, scope) => [
+            await offer("release-room", scope),
+          ]);
+        BookableManager.getRelatedBookables.callsFake(
+          async (id, tenantId, scope) => [await offer("proof-room", scope)],
+        );
+      });
+
+      it("names the upload field definitions while customer uploads are on", async function () {
+        const res = await h
+          .api()
+          .get(`/api/${TENANT}/bookables/public?populate=true`);
+
+        expect(res.status, res.text).to.equal(200);
+        expect(res.body[0].uploadFieldDefinitions).to.have.length(2);
+        expect(
+          res.body[0]._populated.relatedBookables[0].uploadFieldDefinitions,
+        ).to.have.length(3);
+      });
+
+      for (const [owner, switchOff] of SWITCHES_OFF) {
+        it(`names none in the list while ${owner} has customer uploads off`, async function () {
+          switchOff(h);
+
+          const res = await h
+            .api()
+            .get(`/api/${TENANT}/bookables/public?populate=true`);
+
+          expect(res.status, res.text).to.equal(200);
+          expect(res.body).to.have.length(1);
+          expect(res.body[0]).to.not.have.property("uploadFieldDefinitions");
+          expect(
+            res.body[0]._populated.relatedBookables[0],
+          ).to.not.have.property("uploadFieldDefinitions");
+        });
+
+        it(`names none in the related offers while ${owner} has customer uploads off`, async function () {
+          switchOff(h);
+
+          const res = await h
+            .api()
+            .get(`/api/${TENANT}/bookables/public/release-room?populate=true`);
+
+          expect(res.status, res.text).to.equal(200);
+          expect(res.body._populated.relatedBookables).to.have.length(1);
+          expect(res.body._populated.relatedBookables[0]).to.not.have.property(
+            "uploadFieldDefinitions",
+          );
+        });
+      }
+    });
   });
 
   describe("a booking made while customer uploads are off (ECCdigital/tickets#1764)", function () {
