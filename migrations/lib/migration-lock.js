@@ -18,12 +18,9 @@
 const crypto = require("crypto");
 const os = require("os");
 
-const bunyan = require("bunyan");
+const createComponentLogger = require("../../src/middleware/logger");
 
-const defaultLogger = bunyan.createLogger({
-  name: "migration-lock.js",
-  level: process.env.LOG_LEVEL,
-});
+const defaultLogger = createComponentLogger("migration-lock");
 
 const LOCK_KEY = "migrations";
 

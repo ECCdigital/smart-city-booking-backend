@@ -27,18 +27,15 @@
  * `down` is a no-op on purpose: an ended membership is not restored.
  */
 
-const bunyan = require("bunyan");
 const { v4: uuidv4 } = require("uuid");
+const createComponentLogger = require("../../src/middleware/logger");
 const SupervisionNotificationService = require("../../src/commons/services/supervision/supervision-notification-service");
 const {
   NOTIFICATION_TYPES,
   NOTIFICATION_STATUS,
 } = require("../../src/commons/services/supervision/supervision-constants");
 
-const logger = bunyan.createLogger({
-  name: "23-10-2026-end-suspended-memberships.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger("23-10-2026-end-suspended-memberships");
 
 const SUSPENDED = "suspended";
 const DUPLICATE_KEY = 11000;

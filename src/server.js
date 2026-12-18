@@ -175,7 +175,7 @@ dbm.connect().then(() => {
         await RuleEngine.initEngine();
       }
     } catch (err) {
-      logger.error("Error during application initialization steps", err);
+      logger.error({ err }, "Error during application initialization steps");
       if (migrationState.get() !== MIGRATION_STATES.SUCCEEDED) {
         logger.error(
           "Migrations have not completed - /healthz/ready stays 503 and traffic stays closed. See docs/tenant-supervision-cutover.md.",

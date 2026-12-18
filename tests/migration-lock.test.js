@@ -9,6 +9,7 @@ const { expect } = require("chai");
 
 const { runMigrations } = require("../migrations/migrationsManager");
 const { createFakeMongoose } = require("./helpers/fake-mongoose");
+const { captureLogLines } = require("./helpers/log-lines");
 
 const silent = { info() {}, error() {} };
 
@@ -271,6 +272,60 @@ describe("migration runner: the lock against parallel runs", function () {
     expect(error?.name).to.equal("MigrationLockLostError");
     expect(ran).to.deep.equal(["slow"]);
     expect(w.applied()).to.deep.equal([]);
+  });
+
+  it("writes its lines through the central logger, in the field schema (ECCdigital/tickets#1768)", async function () {
+    // A lock of another runner that runs out shortly: the runner waits,
+    // takes it over and runs the pending migration.
+    const w = world({
+      MigrationLock: [
+        {
+          _id: "migrations",
+          owner: "runner-a",
+          expiresAt: new Date(Date.now() + 20).toISOString(),
+        },
+      ],
+    });
+    const migrations = [{ name: "02-01-2025-next", up: async () => {} }];
+
+    const log = captureLogLines();
+    try {
+      await runMigrations(
+        w.connection,
+        w.options({ migrations, ownerId: "runner-b", logger: undefined }),
+      );
+    } finally {
+      log.stop();
+    }
+
+    expect(
+      log.lines.map(({ component, msg, migration_name }) => ({
+        component,
+        msg,
+        migration_name,
+      })),
+    ).to.deep.equal([
+      {
+        component: "migration-lock",
+        msg: "Migration lock is held by another runner, waiting ...",
+        migration_name: undefined,
+      },
+      {
+        component: "migrations-manager",
+        msg: "Starting migration: 02-01-2025-next",
+        migration_name: "02-01-2025-next",
+      },
+      {
+        component: "migrations-manager",
+        msg: "Migration completed: 02-01-2025-next",
+        migration_name: "02-01-2025-next",
+      },
+      {
+        component: "migrations-manager",
+        msg: "All migrations completed",
+        migration_name: undefined,
+      },
+    ]);
   });
 
   it("reads the lock timing from the environment, with defaults", function () {
