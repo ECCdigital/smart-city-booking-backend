@@ -1,3 +1,5 @@
+const { payMethodLabel } = require("./payment-methods");
+
 const MAIL_BOOKING_PERIOD_FORMATS = [
   "default",
   "fromTo",
@@ -129,40 +131,7 @@ class Formatters {
   static translatePayMethod(value, paymentProvider) {
     const invoice = Formatters.invoicePayMethod(value, paymentProvider);
     if (invoice) return invoice;
-    switch (value) {
-      case "CASH":
-        return "Bar";
-      case "TRANSFER":
-        return "Überweisung";
-      case "CREDIT_CARD":
-        return "Kreditkarte";
-      case "DEBIT_CARD":
-        return "EC-Karte";
-      case "PAYPAL":
-        return "PayPal";
-      case "OTHER":
-        return "Sonstiges";
-      case "GIROPAY":
-        return "Giropay";
-      case "APPLE_PAY":
-        return "Apple Pay";
-      case "GOOGLE_PAY":
-        return "Google Pay";
-      case "EPS":
-        return "EPS";
-      case "IDEAL":
-        return "iDEAL";
-      case "MAESTRO":
-        return "Maestro";
-      case "PAYDIRECT":
-        return "paydirekt";
-      case "SOFORT":
-        return "SOFORT-Überweisung";
-      case "BLUECODE":
-        return "Bluecode";
-      default:
-        return "Unbekannt";
-    }
+    return payMethodLabel(value) || "Unbekannt";
   }
 
   /** The Buchungsweg of a booking in words; a booking without one is "Unbekannt". */

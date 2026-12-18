@@ -22,6 +22,9 @@ const {
 } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const {
+  assertPaymentMethod,
+} = require("../../../commons/utilities/payment-methods");
+const {
   decryptBankDetails,
 } = require("../../../commons/utilities/bank-details");
 const BookingService = require("../../../commons/services/checkout/booking-service");
@@ -556,6 +559,7 @@ class BookingController {
       if (!id) {
         return response.sendStatus(400);
       }
+      assertPaymentMethod(paymentMethod);
 
       const booking = await BookingManager.getBooking(
         id,
