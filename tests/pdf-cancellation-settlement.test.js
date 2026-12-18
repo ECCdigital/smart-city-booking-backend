@@ -20,7 +20,7 @@ const SIXTY_KEPT = {
   originalVatEur: 19,
   refundBruttoEur: 47.6,
   refundVatEur: 7.6,
-  retainedLabel: "Einbehalt nach Erstattungsstufe (60 %)",
+  retainedLabel: "Einbehalt nach Erstattungsstufe",
 };
 const PAID = { paidBruttoEur: 119, paidVatEur: 19 };
 const UNPAID = { paidBruttoEur: 0, paidVatEur: 0 };
@@ -37,7 +37,7 @@ describe("cancellation settlement", () => {
       [
         "Ursprünglicher Rechnungsbetrag: 100,00 € | 19,00 € | 119,00 €",
         "Stornierung: -100,00 € | -19,00 € | -119,00 €",
-        "Einbehalt nach Erstattungsstufe (60 %): 60,00 € | 11,40 € | 71,40 €",
+        "Einbehalt nach Erstattungsstufe: 60,00 € | 11,40 € | 71,40 €",
         "Bezahlter Betrag: -100,00 € | -19,00 € | -119,00 €",
         "Verbleibende Erstattung: -40,00 € | -7,60 € | -47,60 €",
       ],
@@ -65,7 +65,7 @@ describe("cancellation settlement", () => {
       refundVatEur: 19,
       paidBruttoEur: 119,
       paidVatEur: 19,
-      retainedLabel: "Einbehalt nach Erstattungsstufe (50 %)",
+      retainedLabel: "Einbehalt nach Erstattungsstufe",
     });
 
     assert.deepStrictEqual(lines(settlement).slice(3), [
@@ -112,28 +112,15 @@ describe("cancellation settlement", () => {
   });
 
   describe("the label of the share kept", () => {
-    it("names the tier and the share", () => {
+    it("names the tier, without a percentage", () => {
       assert.strictEqual(
-        retainedLabelOf([{ appliedRefundPercentage: 40 }], true),
-        "Einbehalt nach Erstattungsstufe (60 %)",
+        retainedLabelOf(true),
+        "Einbehalt nach Erstattungsstufe",
       );
     });
 
     it("names no tier for an override", () => {
-      assert.strictEqual(
-        retainedLabelOf([{ appliedRefundPercentage: 75 }], false),
-        "Einbehalt (25 %)",
-      );
-    });
-
-    it("names no share where the members of a series keep different ones", () => {
-      assert.strictEqual(
-        retainedLabelOf(
-          [{ appliedRefundPercentage: 100 }, { appliedRefundPercentage: 50 }],
-          true,
-        ),
-        "Einbehalt nach Erstattungsstufe",
-      );
+      assert.strictEqual(retainedLabelOf(false), "Einbehalt");
     });
   });
 });
@@ -163,8 +150,8 @@ describe("the share a group cancellation keeps", () => {
     assert.deepStrictEqual(
       lines(settle([date(50), date(100), date(50)])).slice(2, 4),
       [
-        "Einbehalt nach Erstattungsstufe (50 %, 2 Termine): 100,00 € | 19,00 € | 119,00 €",
-        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin): 0,00 € | 0,00 € | 0,00 €",
+        "Einbehalt nach Erstattungsstufe (2 Termine): 100,00 € | 19,00 € | 119,00 €",
+        "Einbehalt nach Erstattungsstufe (1 Termin): 0,00 € | 0,00 € | 0,00 €",
       ],
     );
   });
@@ -172,14 +159,14 @@ describe("the share a group cancellation keeps", () => {
   it("keeps one row where every date is refunded in full", () => {
     assert.deepStrictEqual(
       retainedPartsOf([date(100), date(100)]).map((part) => part.label),
-      ["Einbehalt nach Erstattungsstufe (0 %)"],
+      ["Einbehalt nach Erstattungsstufe"],
     );
   });
 
   it("keeps one row as today where all dates have the same tier", () => {
     assert.deepStrictEqual(
       retainedPartsOf([date(50), date(50), date(50)]).map((part) => part.label),
-      ["Einbehalt nach Erstattungsstufe (50 %)"],
+      ["Einbehalt nach Erstattungsstufe"],
     );
   });
 
@@ -189,9 +176,9 @@ describe("the share a group cancellation keeps", () => {
         (part) => part.label,
       ),
       [
-        "Einbehalt nach Erstattungsstufe (50 %, 2 Termine)",
-        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
-        "Einbehalt (25 %, 1 Termin)",
+        "Einbehalt nach Erstattungsstufe (2 Termine)",
+        "Einbehalt nach Erstattungsstufe (1 Termin)",
+        "Einbehalt (1 Termin)",
       ],
     );
   });
@@ -418,6 +405,51 @@ describe("cancellation receipt template variables", () => {
       assert.doesNotMatch(html, /2x 50,00 €/);
     });
 
+    it("names the share kept by its tier without a percentage of its own", async () => {
+      // The note above says "Die Erstattung beträgt 0 %": no "100 %" beside it.
+      const html = await table(
+        () =>
+          PdfService.generateSingleCancellationReceipt(
+            "tenant-1",
+            "bk-1",
+            "ST-4",
+            "RE-4",
+            { refundCalculation: calculation("bk-1", 0), alreadyPaid: true },
+          ),
+        "detailed",
+      );
+
+      const labels = [...html.matchAll(/<td class="bi-title">(.*?)<\/td>/g)]
+        .map((match) => match[1])
+        .filter((label) => label.startsWith("Einbehalt"));
+      assert.deepStrictEqual(labels, ["Einbehalt nach Erstattungsstufe"]);
+    });
+
+    it("keeps the amounts of a share kept, only the wording is new", async () => {
+      BookingManager.getBooking.resolves(booking("bk-1"));
+      const html = await table(
+        () =>
+          PdfService.generateSingleCancellationReceipt(
+            "tenant-1",
+            "bk-1",
+            "ST-4",
+            "RE-4",
+            { refundCalculation: calculation("bk-1", 60), alreadyPaid: true },
+          ),
+        "detailed",
+      );
+
+      // 40 % of 119,00 € with 19,00 € VAT kept, 60 % refunded.
+      assert.match(
+        html,
+        /<td class="bi-title">Einbehalt nach Erstattungsstufe<\/td> <td[^>]*>40,00 €<\/td> <td[^>]*>7,60 €<\/td> <td[^>]*>47,60 €/,
+      );
+      assert.match(
+        html,
+        /Verbleibende Erstattung<\/td> <td[^>]*>-60,00 €<\/td> <td[^>]*>-11,40 €<\/td> <td[^>]*>-71,40 €/,
+      );
+    });
+
     it("lists the positions of a withdrawal receipt too", async () => {
       const html = await table(withdrawal, "detailed");
 
@@ -469,9 +501,28 @@ describe("cancellation receipt template variables", () => {
         .map((match) => match[1])
         .filter((label) => label.startsWith("Einbehalt"));
       assert.deepStrictEqual(labels, [
-        "Einbehalt nach Erstattungsstufe (50 %, 1 Termin)",
-        "Einbehalt nach Erstattungsstufe (0 %, 1 Termin)",
-        "Einbehalt (20 %, 1 Termin)",
+        "Einbehalt nach Erstattungsstufe (1 Termin)",
+        "Einbehalt nach Erstattungsstufe (1 Termin)",
+        "Einbehalt (1 Termin)",
+      ]);
+    });
+
+    it("names each tier's row by its dates, without a percentage of its own", async () => {
+      const html = await table([
+        calculation("bk-1", 50),
+        calculation("bk-2", 100),
+        calculation("bk-3", 0),
+      ]);
+
+      const rows = [
+        ...html.matchAll(
+          /<td class="bi-title">(Einbehalt[^<]*)<\/td>(?: <td[^>]*>[^<]*<\/td>){2} <td[^>]*>([^<]*)<\/td>/g,
+        ),
+      ].map((match) => `${match[1]}: ${match[2]}`);
+      assert.deepStrictEqual(rows, [
+        "Einbehalt nach Erstattungsstufe (1 Termin): 119,00 €",
+        "Einbehalt nach Erstattungsstufe (1 Termin): 59,50 €",
+        "Einbehalt nach Erstattungsstufe (1 Termin): 0,00 €",
       ]);
     });
 
@@ -558,7 +609,7 @@ describe("cancellation receipt template variables", () => {
       // Half of 107,10 € with half of its 17,10 € VAT, in cents.
       assert.match(
         html,
-        /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)<\/td> <td[^>]*>45,00 €<\/td> <td[^>]*>8,55 €<\/td> <td[^>]*>53,55 €/,
+        /Einbehalt nach Erstattungsstufe \(1 Termin\)<\/td> <td[^>]*>45,00 €<\/td> <td[^>]*>8,55 €<\/td> <td[^>]*>53,55 €/,
       );
     });
 

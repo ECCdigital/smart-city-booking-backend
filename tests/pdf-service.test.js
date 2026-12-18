@@ -641,7 +641,7 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(!html.includes("Kalendertage"));
     assert.ok(html.includes("Automatisch nach Mandantenregel"));
     assert.ok(html.includes("cancellation-settlement"));
-    assert.match(html, /Einbehalt nach Erstattungsstufe \(50 %\)/);
+    assert.match(html, /Einbehalt nach Erstattungsstufe</);
     assert.match(html, /Verbleibende Erstattung[\s\S]*?-59,50/);
   });
 
@@ -897,7 +897,7 @@ describe("PdfService document generation (rendering only)", () => {
     assert.ok(html.includes("cancellation-settlement"));
     assert.match(
       html,
-      /Einbehalt nach Erstattungsstufe \(50 %, 1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(0 %, 1 Termin\)/,
+      /Einbehalt nach Erstattungsstufe \(1 Termin\)[\s\S]*Einbehalt nach Erstattungsstufe \(1 Termin\)/,
     );
     assert.match(html, /Gruppennummer: group-1/);
     assert.ok(html.includes("Automatisch nach Mandantenregel"));
@@ -958,7 +958,7 @@ describe("PdfService document generation (rendering only)", () => {
     );
 
     const html = result.buffer.toString();
-    assert.match(html, /Einbehalt nach Erstattungsstufe \(50 %\)/);
+    assert.match(html, /Einbehalt nach Erstattungsstufe</);
     assert.match(html, /Bezahlter Betrag[\s\S]*?0,00/);
     assert.match(html, /Verbleibende Zahlung[\s\S]*?119,00/);
     assert.ok(!html.includes("Verbleibende Erstattung"));
@@ -1632,7 +1632,7 @@ describe("pdf sample data", () => {
     );
     assert.match(
       detailed,
-      /Einbehalt nach Erstattungsstufe \(50 %\) 1\.357,15 € 257,85 € 1\.615,00 €/,
+      /Einbehalt nach Erstattungsstufe 1\.357,15 € 257,85 € 1\.615,00 €/,
     );
     assert.match(
       detailed,
