@@ -242,6 +242,27 @@ async function assertSignedInWhereRequired({
 }
 
 /**
+ * A checkout names at least one bookable (ECCdigital/tickets#1767): a
+ * body without a list of them, or with none that names its `bookableId`,
+ * is refused before anything else is asked - as the group checkout does.
+ *
+ * @param {*} bookableItems The `bookableItems` of the request
+ * @throws {CheckoutError} `checkout.invalid_bookable_items` with status 400
+ */
+function assertBookableItemsNamed(bookableItems) {
+  if (
+    Array.isArray(bookableItems) &&
+    bookableItems.some((item) => item?.bookableId)
+  ) {
+    return;
+  }
+  throw new CheckoutError({
+    reason: CHECKOUT_REASONS.INVALID_BOOKABLE_ITEMS,
+    statusCode: 400,
+  });
+}
+
+/**
  * A self-booking refuses an address on the blacklist (glossary
  * „Blacklist“): each address of `mail` is asked
  * for itself, and one hit refuses the whole booking - before anything is
@@ -618,6 +639,8 @@ async function createSingleBooking({
 
   let booking;
   try {
+    assertBookableItemsNamed(bookingAttempt?.bookableItems);
+
     await assertSignedInWhereRequired({
       tenantId,
       user,
