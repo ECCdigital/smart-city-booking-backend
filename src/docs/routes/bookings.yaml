@@ -315,7 +315,26 @@
             properties:
               paymentMethod:
                 type: string
-                description: How the booking was paid, e.g. `TRANSFER` or `CASH`
+                nullable: true
+                enum:
+                  - CASH
+                  - TRANSFER
+                  - CREDIT_CARD
+                  - DEBIT_CARD
+                  - PAYPAL
+                  - OTHER
+                  - GIROPAY
+                  - APPLE_PAY
+                  - GOOGLE_PAY
+                  - EPS
+                  - IDEAL
+                  - MAESTRO
+                  - PAYDIRECT
+                  - SOFORT
+                  - BLUECODE
+                description: >-
+                  How the booking was paid, one of the listed codes, case
+                  counts. Absent, `null` or empty pays it without a method
               timePaid:
                 type: integer
                 description: The moment of the payment as a Unix timestamp in milliseconds; now if omitted
@@ -324,8 +343,10 @@
         description: "Booking paid (`success: true`, `data: null`, `errors: []`)"
       "400":
         description: >-
-          `ValidationError` - the stored booking does not pass the booking
-          schema, so nothing was paid; `details` name field and code
+          `payment_method_invalid` - the payment method is not one of the
+          list (params carry `value` and the `allowed` codes), so nothing was
+          paid. `ValidationError` - the stored booking does not pass the
+          booking schema, so nothing was paid; `details` name field and code
       "401":
         description: Not authenticated
       "403":
