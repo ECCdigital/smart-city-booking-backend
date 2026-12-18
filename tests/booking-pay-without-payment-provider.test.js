@@ -314,9 +314,13 @@ describe("the payment methods of the API docs (ECCdigital/tickets#1760)", functi
       PAYMENT_METHODS,
     } = require("../src/commons/utilities/payment-methods");
 
-    expect(spec.components.schemas.PaymentMethod.enum).to.deep.equal([
-      ...PAYMENT_METHODS,
-    ]);
+    // Without a method (`null`, empty) the booking is paid as well. In
+    // OpenAPI 3.0.3 `nullable` does not widen an enum: both stand in it.
+    const schema = spec.components.schemas.PaymentMethod;
+    expect(schema.enum).to.deep.equal([null, "", ...PAYMENT_METHODS]);
+    expect(schema.nullable).to.equal(true);
+    expect(schema.enum).to.not.include("UNKNOWN");
+    expect(schema.enum).to.not.include("cash");
     const paths = Object.entries(spec.paths).filter(([path]) =>
       /\/(bookings|group-bookings)\/\{\w+\}\/pay$/.test(path),
     );
