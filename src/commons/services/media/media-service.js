@@ -1,5 +1,5 @@
 const crypto = require("crypto");
-const { Readable } = require("stream");
+const { PassThrough, Readable } = require("stream");
 const createComponentLogger = require("../../../middleware/logger");
 const { v4: uuidv4 } = require("uuid");
 
@@ -10,6 +10,8 @@ const {
   CUSTOMER_UPLOAD_TAG,
 } = require("../../schemas/mediaSchema");
 const { BadRequestError } = require("../../../errors/BaseError");
+const { StorageNotFoundError } = require("../../../errors/StorageError");
+const { DOMAIN } = require("../authorization/reach");
 const { CACHE_POLICY, strongEtag } = require("../../utilities/cache-headers");
 const storage = require("../storage");
 const {
@@ -637,9 +639,52 @@ class MediaService {
     if (media.encryption && (!key || key === media.storage.key)) {
       return Readable.from([await MediaService.getBuffer(media)]);
     }
-    return await MediaService.providerFor(media).getStream({
-      key: key || media.storage.key,
+
+    // Keys do not change when a medium moves, so the moved one reads the same.
+    const open = (medium) =>
+      MediaService.providerFor(medium).getStream({
+        key: key || medium.storage.key,
+      });
+
+    let stream;
+    try {
+      stream = await open(media);
+    } catch (error) {
+      const moved = await MediaService._movedOn(media, error);
+      if (!moved) throw error;
+      return await open(moved);
+    }
+
+    // A stream may only find its file missing once it reads (WebDAV): before
+    // the first byte it can still turn to the medium's new provider.
+    const out = new PassThrough();
+    let started = false;
+    stream.once("data", () => {
+      started = true;
     });
+    stream.on("error", async (error) => {
+      if (started) {
+        out.destroy(error);
+        return;
+      }
+      try {
+        const moved = await MediaService._movedOn(media, error);
+        if (!moved) {
+          out.destroy(error);
+          return;
+        }
+        const retry = await open(moved);
+        retry.on("error", (retryError) => out.destroy(retryError));
+        out.on("close", () => retry.destroy());
+        retry.pipe(out);
+      } catch (retryError) {
+        out.destroy(retryError);
+      }
+    });
+    stream.pipe(out, { end: true });
+    out.on("close", () => stream.destroy());
+
+    return out;
   }
 
   /**
@@ -650,10 +695,45 @@ class MediaService {
    * @returns {Promise<Buffer>}
    */
   static async getBuffer(media) {
-    const data = await MediaService.providerFor(media).getBuffer({
-      key: media.storage.key,
-    });
+    const read = (medium) =>
+      MediaService.providerFor(medium).getBuffer({ key: medium.storage.key });
+
+    let data;
+    try {
+      data = await read(media);
+    } catch (error) {
+      const moved = await MediaService._movedOn(media, error);
+      if (!moved) throw error;
+      data = await read(moved);
+    }
     return media.encryption ? decryptUpload(data) : data;
+  }
+
+  /**
+   * The medium as it reads now, when a read of it found its file missing
+   * because a relocation moved it on since it was loaded: the relocation
+   * deletes the old copy once the medium reads from the new provider.
+   *
+   * @param {Object} media - The medium as the read loaded it.
+   * @param {Error} error - What the read failed with.
+   * @returns {Promise<Object|null>} The medium at its new provider, or null
+   *   when the file is missing for another reason.
+   */
+  static async _movedOn(media, error) {
+    const provider = MediaService.providerFor(media);
+    const missing =
+      error instanceof StorageNotFoundError || provider._isMissing?.(error);
+    if (!missing || !media?.id) return null;
+
+    const current = await MediaManager.getMedia(
+      media.id,
+      media.tenantId,
+      DOMAIN,
+    );
+    if (!current || MediaService.providerFor(current).name === provider.name) {
+      return null;
+    }
+    return current;
   }
 
   /**
