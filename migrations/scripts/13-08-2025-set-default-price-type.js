@@ -1,3 +1,7 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("13-08-2025-set-default-price-type");
+
 module.exports = {
   name: "13-08-2025-set-default-price-type",
 
@@ -17,6 +21,6 @@ module.exports = {
   },
 
   down: async function (mongoose) {
-    console.log("No changes to revert");
+    logger.info("No changes to revert");
   },
 };

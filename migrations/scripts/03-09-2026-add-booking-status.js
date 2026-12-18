@@ -28,6 +28,10 @@ const {
   isImpossibleFlagCombination,
 } = require("../../src/commons/services/booking-lifecycle/booking-state");
 
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("03-09-2026-add-booking-status");
+
 function hasOwn(object, key) {
   return Object.prototype.hasOwnProperty.call(object, key);
 }
@@ -64,12 +68,10 @@ module.exports = {
       await Booking.updateOne({ _id: booking._id }, { $set });
     }
 
-    console.log(
-      `03-09-2026-add-booking-status: ${bookings.length} bookings given a status`,
-    );
+    logger.info(`${bookings.length} bookings given a status`);
     if (impossible > 0) {
-      console.warn(
-        `03-09-2026-add-booking-status: ${impossible} bookings were paid but ` +
+      logger.warn(
+        `${impossible} bookings were paid but ` +
           `never confirmed; they read as confirmed`,
       );
     }

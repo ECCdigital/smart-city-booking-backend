@@ -32,6 +32,12 @@
  * them, turns the applications back and removes the locker rows.
  */
 
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger(
+  "02-09-2026-fold-lockers-into-access-points",
+);
+
 const {
   AccessPoint,
 } = require("../../src/commons/entities/access/access-point");
@@ -253,7 +259,8 @@ async function foldBookable(Bookable, bookable, rows) {
   }
 
   if (units.length && !referenced.length) {
-    console.warn(
+    logger.warn(
+      { tenantId: bookable.tenantId, bookableId: bookable.id },
       `${bookable.tenantId} -- bookable ${bookable.id} references no locker system: its lockerDetails were ${details.active === true ? "units that named none" : "switched off"}; the rows exist under /accesspoints`,
     );
   }
@@ -285,7 +292,8 @@ async function foldBookable(Bookable, bookable, rows) {
   }
 
   if (Number.isFinite(amount) && amount !== Number(bookable.amount)) {
-    console.warn(
+    logger.warn(
+      { tenantId: bookable.tenantId, bookableId: bookable.id },
       `${bookable.tenantId} -- bookable ${bookable.id}: amount ${bookable.amount} lowered to ${amount}, the compartments its Pareva unit offered`,
     );
     $set.amount = amount;
