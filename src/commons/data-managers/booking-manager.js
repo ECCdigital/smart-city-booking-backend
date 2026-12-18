@@ -127,25 +127,103 @@ function hookConditionOf(expectHook) {
 }
 
 /**
- * The update pipeline that puts `hooks` in place of every hook of the type:
- * taking the old ones out and putting the new ones in is one operation, so
- * of two requests racing exactly one is left. The hooks stand as literals,
- * no value of them read as an expression.
+ * The update pipeline that puts the hook in place of every hook of its type:
+ * taking the old ones out and putting the new one in is one operation, so
+ * of two requests racing exactly one is left. The hook stands as a literal,
+ * no value of it read as an expression.
  */
-function inPlaceOfType(type, hooks) {
+function inPlaceOfType(hook) {
   const others = {
     $filter: {
       input: { $ifNull: ["$hooks", []] },
       as: "hook",
-      cond: { $ne: ["$$hook.type", type] },
+      cond: { $ne: ["$$hook.type", hook.type] },
     },
   };
-  const literals = hooks.map((hook) => ({ $literal: { ...hook } }));
+  const literals = [{ $literal: { ...hook } }];
   return [{ $set: { hooks: { $concatArrays: [others, literals] } } }];
 }
 
+/**
+ * The update pipeline that takes out the hooks of its type that stood before
+ * the one stored with the id of the hook. One that came in after it is newer
+ * and stays, so of two requests the later one is left, whichever is settled
+ * first.
+ */
+function inPlaceOfOlder(hook) {
+  const at = { $indexOfArray: ["$hooks.id", hook.id] };
+  const kept = {
+    $filter: {
+      input: { $range: [0, { $size: "$hooks" }] },
+      as: "index",
+      cond: {
+        $or: [
+          { $gte: ["$$index", at] },
+          { $ne: [{ $arrayElemAt: ["$hooks.type", "$$index"] }, hook.type] },
+        ],
+      },
+    },
+  };
+  const each = { $arrayElemAt: ["$hooks", "$$index"] };
+  return [
+    { $set: { hooks: { $map: { input: kept, as: "index", in: each } } } },
+  ];
+}
+
+/**
+ * The fields a cancellation writes: the state with its flags, the reason,
+ * the refund audit and the hooks of the requests it ends.
+ */
+const CANCELLATION_FIELDS = Object.freeze([
+  "status",
+  "isCommitted",
+  "isPayed",
+  "isRejected",
+  "rejectionReason",
+  "cancellationRefund",
+  HOOKS_FIELD,
+]);
+
+/**
+ * The update pipeline that takes the write of a cancellation back: its own
+ * fields are as before. Of the others the write, which is of the whole
+ * booking, may have undone a change that came in since the booking was
+ * read: that is back too, unless the field was changed once more since.
+ *
+ * @param {Object} previous The document before the write
+ * @param {Object} written The fields it wrote
+ */
+function cancellationTakenBack(previous, written) {
+  const before = (field) =>
+    previous[field] === undefined ? "$$REMOVE" : { $literal: previous[field] };
+  const asWritten = (field) => ({ $literal: written[field] });
+  const undone = Object.keys(written).filter(
+    (field) =>
+      !["_id", "__v", ...CANCELLATION_FIELDS].includes(field) &&
+      written[field] !== undefined &&
+      JSON.stringify(written[field]) !== JSON.stringify(previous[field]),
+  );
+  return [
+    {
+      $set: Object.fromEntries([
+        ...CANCELLATION_FIELDS.map((field) => [field, before(field)]),
+        ...undone.map((field) => [
+          field,
+          {
+            $cond: [
+              { $eq: [`$${field}`, asWritten(field)] },
+              before(field),
+              `$${field}`,
+            ],
+          },
+        ]),
+      ]),
+    },
+  ];
+}
+
 /** The condition and the change of a write of one hook. */
-function hookWriteOf({ push, pull, replace }) {
+function hookWriteOf({ push, pull, replace, add }) {
   if (push) {
     return {
       condition: { "hooks.type": { $ne: push.type } },
@@ -158,7 +236,10 @@ function hookWriteOf({ push, pull, replace }) {
       change: { $pull: { hooks: { id: pull.id } } },
     };
   }
-  return { condition: {}, change: inPlaceOfType(replace.type, [replace]) };
+  if (add) {
+    return { condition: {}, change: { $push: { hooks: { ...add } } } };
+  }
+  return { condition: {}, change: inPlaceOfType(replace) };
 }
 
 /**
@@ -553,7 +634,8 @@ class BookingManager {
    * of its type yet, `pull` removes the hook it names by its id where the
    * booking still carries that very hook - not one that replaced it
    * meanwhile -, `replace` puts the hook in place of every hook of its
-   * type. So a step that changes only a hook - a withdrawal request, its
+   * type, `add` puts it beside them, until `settleCancellationRequest` takes
+   * them out. So a step that changes only a hook - a withdrawal request, its
    * rejection, a cancellation request - never writes back fields another
    * write changed.
    *
@@ -567,12 +649,17 @@ class BookingManager {
    * A snapshot of a write that left them alone does not carry them, so an
    * abort leaves them alone too.
    *
+   * With `pendingRun` the refund audit it writes names the run of a
+   * cancellation of several bookings that is not through with all of them
+   * yet: until `settleCancellation` it may still be taken back.
+   *
    * @param {Booking|Object} booking The booking to store
    * @param {string} expectStatus The state the stored booking must be in
-   * @param {{ unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object }, expectHook?: { type: string, id: string|null } }} [options]
+   * @param {{ unset?: string[], writeHooks?: boolean, hook?: { push?: Object, pull?: Object, replace?: Object, add?: Object }, expectHook?: { type: string, id: string|null }, pendingRun?: string }} [options]
    *   Fields to remove from the document with the write (`reinstate` drops
    *   the refund audit), or the one hook to add, to remove or to put in place
-   *   of those of its type, or the hook the stored booking must carry
+   *   of those of its type, or the hook the stored booking must carry, or the
+   *   run of the cancellation
    * @returns {Promise<Object|null>} The previous document, or null
    */
   static async storeBookingIfStatus(booking, expectStatus, options = {}) {
@@ -600,6 +687,12 @@ class BookingManager {
     const { rest } = splitForWrite(bookingEntity, {
       withHooks: options.writeHooks === true,
     });
+    if (options.pendingRun) {
+      rest.cancellationRefund = {
+        ...rest.cancellationRefund,
+        pendingRun: options.pendingRun,
+      };
+    }
     const update = { $set: rest, ...unsetOf(unsetFields) };
 
     const previous = await BookingModel.findOneAndUpdate(
@@ -617,9 +710,9 @@ class BookingManager {
 
   /**
    * The write of `storeBookingIfStatus` with `hook`: one hook added where
-   * the booking carries none of its type, one hook put in place of every
-   * hook of its type, or one hook removed by its id where the booking still
-   * carries it; all under the state.
+   * the booking carries none of its type or beside those it carries, one
+   * hook put in place of every hook of its type, or one hook removed by its
+   * id where the booking still carries it; all under the state.
    */
   static async _storeHookIfStatus(bookingEntity, expectStatus, hook) {
     const { condition, change } = hookWriteOf(hook);
@@ -637,24 +730,146 @@ class BookingManager {
   }
 
   /**
-   * Takes back a hook written with `replace`: those of its type the previous
-   * document carried are back in its place, the rest of the booking stays as
-   * it is by now. Only while the booking still carries that very hook, so a
-   * newer one, or a cancellation that took it along, is not undone.
+   * Takes back a hook written with `add`: it goes by its id, those it stood
+   * beside and the rest of the booking stay as they are by now. Where the
+   * booking does not carry it any more - a newer one or a cancellation took
+   * it along - nothing changes.
    *
    * @param {Object} previous What `storeBookingIfStatus` answered
    * @param {Object} hook The hook it wrote
    * @returns {Promise<boolean>} Whether the booking still carried it
    */
   static async takeBackHook(previous, hook) {
-    const replaced = (previous.hooks || []).filter(
-      ({ type }) => type === hook.type,
+    const carriers = await BookingManager._endRequest(
+      previous.tenantId,
+      [previous.id],
+      { id: hook.id, settled: false },
+      { $pull: { hooks: { id: hook.id } } },
     );
-    const { matchedCount } = await BookingModel.updateOne(
-      { id: previous.id, tenantId: previous.tenantId, "hooks.id": hook.id },
-      inPlaceOfType(hook.type, replaced),
+    return carriers > 0;
+  }
+
+  /**
+   * Settles a cancellation request written with `add` at each of its
+   * bookings: there it takes the place of every older one. A booking that
+   * does not carry it any more stays as it is.
+   *
+   * @param {string} tenantId Tenant ID
+   * @param {string[]} bookingIds The bookings it was written at
+   * @param {Object} hook The request
+   * @returns {Promise<void>}
+   */
+  static async settleCancellationRequest(tenantId, bookingIds, hook) {
+    await BookingManager._endRequest(
+      tenantId,
+      bookingIds,
+      { id: hook.id, settled: true },
+      inPlaceOfOlder(hook),
     );
-    return matchedCount > 0;
+  }
+
+  /**
+   * The end of a request written with `add`: the `change` where a booking
+   * carries it. A cancellation that may still be taken back has taken it
+   * along, and brings it back with the booking: how it ended is noted there
+   * for `takeBackCancellation`. Should the booking be back before the note,
+   * it carries the request again, so the change is tried once more.
+   *
+   * @param {string} tenantId Tenant ID
+   * @param {string[]} bookingIds The bookings it was written at
+   * @param {{ id: string, settled: boolean }} ended The request, and whether
+   *   it stands or failed
+   * @param {Object} change What its end changes where it is carried
+   * @returns {Promise<number>} At how many bookings it was carried
+   */
+  static async _endRequest(tenantId, bookingIds, ended, change) {
+    const named = { tenantId, id: { $in: bookingIds } };
+    const end = async () => {
+      const { matchedCount } = await BookingModel.updateMany(
+        { ...named, "hooks.id": ended.id },
+        change,
+      );
+      return matchedCount;
+    };
+    const carriers = await end();
+    if (carriers === bookingIds.length) return carriers;
+    await BookingModel.updateMany(
+      { ...named, "cancellationRefund.pendingRun": { $exists: true } },
+      { $push: { "cancellationRefund.endedRequests": ended } },
+    );
+    return Math.max(carriers, await end());
+  }
+
+  /**
+   * Takes back a cancellation written with `pendingRun`: what it changed is
+   * as before, anything else stays as it is by now. Only while the booking
+   * still carries that very cancellation as it was written: one reinstated,
+   * cancelled again or settled since stays, and where it is still that
+   * cancellation, with its refund or payment state set since, it stands for
+   * good. A cancellation request that came back with it and has ended since
+   * ends here too.
+   *
+   * @param {Object} previous What `storeBookingIfStatus` answered
+   * @param {Booking|Object} written The booking it wrote
+   * @param {string} run The `pendingRun` it wrote
+   * @returns {Promise<boolean>} Whether the cancellation was taken back
+   */
+  static async takeBackCancellation(previous, written, run) {
+    const { id, tenantId } = previous;
+    const { refundState = null, paymentState = null } =
+      written.cancellationRefund;
+    const { rest } = splitForWrite(written, { withHooks: true });
+    const found = await BookingModel.collection.findOneAndUpdate(
+      {
+        id,
+        tenantId,
+        status: written.status,
+        "cancellationRefund.pendingRun": run,
+        "cancellationRefund.refundState": refundState,
+        "cancellationRefund.paymentState": paymentState,
+      },
+      cancellationTakenBack(previous, rest),
+      { returnDocument: "before" },
+    );
+    if (!found) {
+      await BookingManager.settleCancellation(tenantId, [id], run);
+      return false;
+    }
+    for (const ended of found.cancellationRefund.endedRequests ?? []) {
+      const request = previous.hooks.find((hook) => hook.id === ended.id);
+      if (!request) continue;
+      if (ended.settled) {
+        await BookingManager.settleCancellationRequest(tenantId, [id], request);
+      } else {
+        await BookingManager.takeBackHook(previous, request);
+      }
+    }
+    return true;
+  }
+
+  /**
+   * Settles a cancellation of several bookings written with `pendingRun`:
+   * it is through, nothing takes it back any more.
+   *
+   * @param {string} tenantId Tenant ID
+   * @param {string[]} bookingIds The bookings it was written at
+   * @param {string} run The `pendingRun` it wrote
+   * @returns {Promise<void>}
+   */
+  static async settleCancellation(tenantId, bookingIds, run) {
+    await BookingModel.updateMany(
+      {
+        tenantId,
+        id: { $in: bookingIds },
+        "cancellationRefund.pendingRun": run,
+      },
+      {
+        $unset: {
+          "cancellationRefund.pendingRun": "",
+          "cancellationRefund.endedRequests": "",
+        },
+      },
+    );
   }
 
   /**

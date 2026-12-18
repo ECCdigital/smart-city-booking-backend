@@ -27,6 +27,7 @@ const {
   CancellationRefundService,
 } = require("../payment/cancellation-refund-service");
 const {
+  BLOCKED_REASON,
   assertNotBlocked,
   blockedReasonOf,
   bookingViewOf,
@@ -40,7 +41,10 @@ const logger = createComponentLogger("cancellation-confirmation-service");
 /** What the confirmation did with a booking of the request. */
 const OUTCOME = Object.freeze({
   CANCELLED: "cancelled",
-  /** Not cancelled: the same link may confirm it again. */
+  /**
+   * Not cancelled: the same link may confirm it again. Or another
+   * cancellation of the series is not through with it yet.
+   */
   FAILED: "failed",
   /** Not cancelled: there was nothing to confirm, `blockedReason` says why. */
   LEFT_OUT: "left_out",
@@ -104,6 +108,22 @@ async function requestOfLink({ tenantId, bookingId, hookId }) {
     .map((id) => found.find((booking) => booking.id === id))
     .filter(Boolean);
   return { request, series, dates: await datesOf(bookings) };
+}
+
+/**
+ * How long a cancellation marked as being written is taken for one. Its
+ * writes take moments: one older than this broke off without a word, and
+ * stands.
+ */
+const TAKE_BACK_WINDOW_MS = 10 * 60 * 1000;
+
+/**
+ * Whether the booking is cancelled together with others that are not all
+ * written yet: where one fails, its cancellation is taken back.
+ */
+function beingCancelled({ booking }) {
+  const { pendingRun, cancelledAt } = booking.cancellationRefund ?? {};
+  return Boolean(pendingRun) && Date.now() - cancelledAt < TAKE_BACK_WINDOW_MS;
 }
 
 /**
@@ -239,18 +259,18 @@ async function cancelSingle({ tenantId }, date, fields) {
  * the request meanwhile is left out. A date alone in its state is cancelled
  * as a single booking. Where every one fails it is the error of the first.
  * What the dates of a state are is read again before each further state: one
- * may be over by then. A date deleted meanwhile is in no list, as one that
- * was deleted before.
+ * may be over by then.
+ *
+ * The answer names every date as it is at the end, whatever it was before:
+ * one reinstated since it was cancelled is left out as such, one deleted is
+ * in no list. One that another cancellation is still writing has failed, as
+ * the same link confirms it again should it be taken back.
  */
 async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
-  const leftOut = new Map();
-  // Of these dates those confirming cancels; notes why it does not the others.
+  const reasonOf = ({ booking, events }) =>
+    leftOutReasonOf(fields.hookId, booking, events);
   const cancellableOf = (current) =>
-    current.filter(({ booking, events }) => {
-      const reason = leftOutReasonOf(fields.hookId, booking, events);
-      if (reason) leftOut.set(booking.id, reason);
-      return !reason;
-    });
+    current.filter((date) => !beingCancelled(date) && !reasonOf(date));
   const idsOf = (some) => some.map(({ booking }) => booking.id);
   const reread = async (ids) =>
     await datesOf(await BookingManager.getBookings(tenantId, ids, DOMAIN));
@@ -265,14 +285,22 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     throw new ConflictError("no_date_cancellable", { bookingId });
   }
 
-  const cancelled = new Set();
+  // When each date was cancelled here, which tells it from another one's;
+  // a number, as the stored time is read as a `Double` object.
+  const cancelled = new Map();
   const errors = [];
   for (const [index, ids] of states.entries()) {
     try {
       const current =
         index === 0 ? ids : idsOf(cancellableOf(await reread(ids)));
-      for (const id of await cancelState(tenantId, series, current, fields)) {
-        cancelled.add(id);
+      for (const booking of await cancelState(
+        tenantId,
+        series,
+        current,
+        fields,
+      )) {
+        const { cancelledAt } = booking.cancellationRefund;
+        cancelled.set(booking.id, Number(cancelledAt));
       }
     } catch (err) {
       errors.push(err);
@@ -287,44 +315,47 @@ async function cancelDates({ tenantId, bookingId }, series, dates, fields) {
     );
   }
 
-  const failed = new Set(
-    idsOf(dates).filter((id) => !leftOut.has(id) && !cancelled.has(id)),
-  );
-  if (failed.size > 0) {
-    // A second click may have cancelled them meanwhile: as they are by now.
-    const now = await reread([...failed]);
-    failed.clear();
-    idsOf(cancellableOf(now)).forEach((id) => failed.add(id));
-  }
-
-  return dates.flatMap((date) => {
-    const { id } = date.booking;
-    if (cancelled.has(id)) return [outcomeEntryOf(date, OUTCOME.CANCELLED)];
-    if (failed.has(id)) return [outcomeEntryOf(date, OUTCOME.FAILED)];
-    return leftOut.has(id)
-      ? [outcomeEntryOf(date, OUTCOME.LEFT_OUT, leftOut.get(id))]
-      : [];
-  });
+  const now = await reread(idsOf(dates));
+  return idsOf(dates)
+    .map((id) => now.find(({ booking }) => booking.id === id))
+    .filter(Boolean)
+    .map((date) => {
+      const { id, cancellationRefund } = date.booking;
+      const reason = reasonOf(date);
+      if (
+        reason === BLOCKED_REASON.CANCELLED &&
+        cancelled.get(id) === Number(cancellationRefund?.cancelledAt)
+      ) {
+        return outcomeEntryOf(date, OUTCOME.CANCELLED);
+      }
+      return !reason || beingCancelled(date)
+        ? outcomeEntryOf(date, OUTCOME.FAILED)
+        : outcomeEntryOf(date, OUTCOME.LEFT_OUT, reason);
+    });
 }
 
 /**
  * Cancels dates of a series' request that share a state.
  *
- * @returns {Promise<string[]>} Those cancelled: a date that left the series
- *   since it was read is not among them
+ * @returns {Promise<Object[]>} The bookings cancelled: a date that left the
+ *   series since it was read is not among them
  */
 async function cancelState(tenantId, { groupBookingId }, bookingIds, fields) {
   if (bookingIds.length === 0) return [];
   if (bookingIds.length === 1) {
-    await bookingLifecycle.cancel(tenantId, bookingIds[0], fields);
-    return bookingIds;
+    const { booking } = await bookingLifecycle.cancel(
+      tenantId,
+      bookingIds[0],
+      fields,
+    );
+    return [booking];
   }
   const outcome = await groupBookingLifecycle.cancelRequested(
     tenantId,
     groupBookingId,
     { ...fields, bookingIds },
   );
-  return outcome.bookingIds;
+  return outcome.bookings;
 }
 
 module.exports = {

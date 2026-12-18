@@ -314,7 +314,7 @@ What the confirmation of an open cancellation request would cancel now: the cust
 
 Confirms the cancellation request and cancels at the refund of now. Answers the `bookings` with their `outcome`. **No JWT.** `404 booking_hook_not_found`; `409 booking_ended`, `invalid_transition`, `cancellation_request_changed`; `403 booking_user_cancellation_disabled`.
 
-For a series it cancels the dates that still carry the request and can still be cancelled, one cancellation per booking state. `outcome` is `cancelled`, `failed` (not cancelled, the same link confirms it again) or `left_out` with the `blockedReason`. No date left: `409 no_date_cancellable`, in place of `booking_ended` and `booking_user_cancellation_disabled`.
+For a series it cancels the dates that still carry the request and can still be cancelled, one cancellation per booking state. `outcome` is `cancelled`, `failed` (not cancelled, the same link confirms it again, or another cancellation of the series is still writing it) or `left_out` with the `blockedReason`. No date left: `409 no_date_cancellable`, in place of `booking_ended` and `booking_user_cancellation_disabled`.
 
 ### POST /api/:tenant/bookings/:id/reject
 

@@ -17,9 +17,12 @@
  * the guard's `ConflictError invalid_transition` - with the `bookingIds` of
  * the members that deviate from the state of most, where the members differ in
  * state - before any effect; `LifecycleError` when an effect with abort
- * policy failed, the members written before it restored (spec part 2, 4.2).
+ * policy failed, the members written before it restored (spec part 2, 4.2) -
+ * by a cancellation and a cancellation request in their own changes alone.
  */
 
+const { v4: uuidv4 } = require("uuid");
+const createComponentLogger = require("../../../middleware/logger");
 const {
   STATUS,
   TRANSITION,
@@ -91,6 +94,8 @@ const {
 } = require("../../entities/booking/bookingHook");
 const { decryptBankDetails } = require("../../utilities/bank-details");
 
+const logger = createComponentLogger("group-booking-lifecycle");
+
 /**
  * The refund a member's open withdrawal request asks for, in a form two
  * requests compare by: the way and, for a transfer, the account. `null`
@@ -116,6 +121,42 @@ function refundInstructionOf(booking) {
       .trim()
       .toLowerCase(),
   ]);
+}
+
+/**
+ * The persist writes of a run, followed by `settle` once the last one is
+ * through: from then on nothing takes them back. It is no effect of its
+ * own: where it fails that is logged, the writes stand.
+ *
+ * @param {Object[]} writes The persist steps, one per member
+ * @param {function(): Promise<void>} settle
+ * @returns {Object[]} The steps
+ */
+function settledAfter(writes, settle) {
+  const last = writes[writes.length - 1];
+  return [
+    ...writes.slice(0, -1),
+    {
+      ...last,
+      run: async (ctx, outcome) => {
+        const previous = await last.run(ctx, outcome);
+        try {
+          await settle();
+        } catch (err) {
+          logger.error(
+            {
+              err,
+              tenantId: ctx.tenantId,
+              groupId: ctx.groupBookingId,
+              transition: ctx.transition,
+            },
+            "Bookings of a group written, not settled",
+          );
+        }
+        return previous;
+      },
+    },
+  ];
 }
 
 /** Whether the group as a whole has a price. */
@@ -303,9 +344,10 @@ function createGroupBookingLifecycle(adapters) {
 
   /**
    * The persist write of every member, from the state it is in; `options`
-   * as those of `store.save`.
+   * as those of `store.save`, `undoOf(booking)` what takes the write back
+   * where an abort must not restore the member as a whole.
    */
-  function saveEach(bookings, from, transition, options = {}) {
+  function saveEach(bookings, from, transition, options = {}, undoOf = null) {
     return bookings.map((booking) =>
       step(
         PHASE.PERSIST,
@@ -317,18 +359,56 @@ function createGroupBookingLifecycle(adapters) {
             transition,
             ...options,
           }),
-        { bookingId: booking.id },
+        { bookingId: booking.id, ...(undoOf && { undo: undoOf(booking) }) },
       ),
     );
   }
 
   /**
+   * The persist write of every member a cancellation ends. Until the last
+   * one is written an abort may still take the others back, which their
+   * refund audit says (`pendingRun`), so a confirmation does not name them
+   * as cancelled yet; and it takes back this cancellation alone, not what
+   * came in at a member since.
+   */
+  function saveCancelled(tenantId, bookings, from, transition, options) {
+    const run = uuidv4();
+    const writes = saveEach(
+      bookings,
+      from,
+      transition,
+      { ...options, writeHooks: true, pendingRun: run },
+      (booking) => (previous) =>
+        store.restore(previous, { cancellation: { booking, run } }),
+    );
+    const ids = bookings.map((booking) => booking.id);
+    return settledAfter(writes, () =>
+      store.settleCancellation(tenantId, ids, run),
+    );
+  }
+
+  /**
+   * The persist write of a cancellation request at every member, beside an
+   * older one until the last one is written; then it takes the older one's
+   * place everywhere. So an abort takes out this request alone, and what was
+   * there before was never gone - whatever becomes of another request
+   * written at the same time.
+   */
+  function saveRequested(tenantId, bookings, transition, hook) {
+    const ids = bookings.map((booking) => booking.id);
+    return settledAfter(
+      saveHooksEach(bookings, transition, () => ({ add: hook })),
+      () => store.settleCancellationRequest(tenantId, ids, hook),
+    );
+  }
+
+  /**
    * The write of the one hook of every member whose state stays, each
-   * expected in its own state: `hookOf(booking)` names the hook added
-   * (`push`), removed (`pull`) or put in place of those of its type
-   * (`replace`) and the conflict where it does not fit
-   * (`BookingManager.storeBookingIfStatus`). An abort takes a hook put in
-   * place back alone, not what came in at the member since.
+   * expected in its own state: `hookOf(booking)` names the hook added where
+   * there is none of its type (`push`) or in any case (`add`) or removed
+   * (`pull`) and the conflict where it does not fit
+   * (`BookingManager.storeBookingIfStatus`). An abort takes a hook added in
+   * any case back alone, not what came in at the member since.
    */
   function saveHooksEach(bookings, transition, hookOf) {
     return bookings.map((booking) => {
@@ -345,8 +425,8 @@ function createGroupBookingLifecycle(adapters) {
           }),
         {
           bookingId: booking.id,
-          ...(hook.replace && {
-            undo: (previous) => store.takeBackHook(previous, hook.replace),
+          ...(hook.add && {
+            undo: (previous) => store.takeBackHook(previous, hook.add),
           }),
         },
       );
@@ -714,8 +794,7 @@ function createGroupBookingLifecycle(adapters) {
     const pastRequest = () => from !== STATUS.REQUESTED || `state_${from}`;
 
     return runPipeline(ctxOf(run, group, bookings, from), [
-      ...saveEach(bookings, from, transition, {
-        writeHooks: true,
+      ...saveCancelled(tenantId, bookings, from, transition, {
         ...(expectHook && { expectHook }),
       }),
       ...accessEach(bookings, "revoke"),
@@ -824,7 +903,8 @@ function createGroupBookingLifecycle(adapters) {
    * several are cancelled state by state, each call standing for itself.
    * Each is written only while it carries that very request
    * (`ConflictError cancellation_request_changed`); where one write fails,
-   * every date of the call has back what it had, the request too. A date
+   * every date of the call has back what it had, the request too, unless
+   * something else ended this cancellation there meanwhile. A date
    * that left the series since is not in the outcome's `bookingIds`.
    *
    * @param {string} tenantId
@@ -964,8 +1044,8 @@ function createGroupBookingLifecycle(adapters) {
    * all and a later request for one date replaces it there alone. They must
    * share one state, and each is written only while it is in it
    * (`ConflictError invalid_transition`); one withdrawn or deleted since
-   * they were chosen refuses them all the same. Where one write fails, every
-   * date that still carries the request has back the one it replaced, and
+   * they were chosen refuses them all the same. Where one write fails, the
+   * request goes from every date again: each keeps the older one it had, and
    * what else came in meanwhile - a payment, a newer request - stays. The
    * customer gets one mail to confirm, naming those dates and the sum of
    * their refund.
@@ -1031,7 +1111,7 @@ function createGroupBookingLifecycle(adapters) {
     const notice = noticeOf(tenantId, group);
 
     return runPipeline(ctxOf(run, group, bookings, from), [
-      ...saveHooksEach(bookings, transition, () => ({ replace: hook })),
+      ...saveRequested(tenantId, bookings, transition, hook),
       notice("VERIFY_BOOKING_REJECTION", {
         hookId: hook.id,
         reason,

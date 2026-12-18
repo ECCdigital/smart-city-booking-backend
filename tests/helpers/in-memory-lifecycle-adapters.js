@@ -21,7 +21,9 @@ const {
 const {
   carriesHook,
   hooksAfter,
-  hooksAfterTakingBack,
+  endRequest,
+  settleCancellation,
+  cancellationTakenBack,
   snapshotOf,
   restored,
 } = require("./hook-write");
@@ -97,7 +99,7 @@ const DEFAULT_TENANT = Object.freeze({
  * `expectHook` the conflict it names where the row carries another hook;
  * with `hook` it writes that hook alone.
  * `restore` puts a
- * previous row back, `remove` takes a row out. `failOn` takes `save` or `save <bookingId>`. The
+ * previous row back or takes one cancellation back, `remove` takes a row out. `failOn` takes `save` or `save <bookingId>`. The
  * recorded `save` call names the fields a write removes where it does.
  * `groups` are the group bookings the seam knows, by id, handed out as
  * `GroupBooking` entities without their members.
@@ -140,6 +142,7 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
         hook,
         expectHook,
         writeHooks = false,
+        pendingRun,
       } = {},
     ) {
       store.calls.push({
@@ -174,6 +177,7 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
       for (const field of unset) {
         delete next[field];
       }
+      if (pendingRun) next.cancellationRefund.pendingRun = pendingRun;
       rows.set(booking.id, next);
       store.writes.push({ id: booking.id, status: booking.status });
       return previous;
@@ -182,20 +186,34 @@ function inMemoryStore(seed = [], tenant = DEFAULT_TENANT, groups = []) {
       store.calls.push({ op: "remove", args: [tenantId, id] });
       rows.delete(id);
     },
-    async restore(previous) {
+    async restore(previous, { cancellation } = {}) {
       store.calls.push({ op: "restore", args: [previous.id] });
-      rows.set(previous.id, restored(rows.get(previous.id), previous));
+      const row = rows.get(previous.id);
+      const back = cancellation
+        ? cancellationTakenBack(
+            row,
+            previous,
+            toDocument(cancellation.booking),
+            cancellation.run,
+          )
+        : restored(row, previous);
+      if (!back) return false;
+      rows.set(previous.id, back);
       store.writes.push({
         id: previous.id,
         status: previous.status,
         restored: true,
       });
+      return true;
     },
     async takeBackHook(previous, hook) {
-      const row = rows.get(previous.id);
-      const hooks = hooksAfterTakingBack(row, previous, hook);
-      if (hooks) row.hooks = clone(hooks);
-      return Boolean(hooks);
+      return endRequest(rows.get(previous.id), hook, { settled: false });
+    },
+    async settleCancellation(tenantId, ids, run) {
+      for (const id of ids) settleCancellation(rows.get(id), run);
+    },
+    async settleCancellationRequest(tenantId, ids, hook) {
+      for (const id of ids) endRequest(rows.get(id), hook, { settled: true });
     },
     /** The stamp of a payment link sent, on the rows. */
     async stampPaymentLinkSent(tenantId, ids, sentAt) {

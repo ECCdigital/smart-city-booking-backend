@@ -44,6 +44,7 @@ const fs = require("fs");
 const http = require("http");
 const path = require("path");
 const jwt = require("jsonwebtoken");
+const { Double } = require("mongodb");
 const sinon = require("sinon");
 const request = require("supertest");
 
@@ -115,7 +116,9 @@ const {
 const {
   carriesHook,
   hooksAfter,
-  hooksAfterTakingBack,
+  endRequest,
+  settleCancellation,
+  cancellationTakenBack,
   snapshotOf,
   restored,
 } = require("./hook-write");
@@ -233,6 +236,18 @@ function stateOf(booking) {
 
 function clone(value) {
   return JSON.parse(JSON.stringify(value));
+}
+
+/**
+ * The entity of a stored row as `getBookings` reads it, the moment of its
+ * cancellation in the type of the real read: a `Double` object, which no
+ * number is `===` to.
+ */
+function asRead(doc) {
+  const booking = new Booking(clone(doc));
+  const audit = booking.cancellationRefund;
+  if (audit) audit.cancelledAt = new Double(audit.cancelledAt);
+  return booking;
 }
 
 /**
@@ -573,7 +588,7 @@ async function installHarness({
     .callsFake(async (tenantId, ids) =>
       [...store.values()]
         .filter((doc) => ids.includes(doc.id))
-        .map((doc) => new Booking(clone(doc))),
+        .map((doc) => asRead(doc)),
     );
   sinon
     .stub(BookingManager, "getBookingByHookId")
@@ -665,6 +680,9 @@ async function installHarness({
       for (const field of unset) {
         delete merged[field];
       }
+      if (options.pendingRun) {
+        merged.cancellationRefund.pendingRun = options.pendingRun;
+      }
       store.set(entity.id, merged);
       const docs = merged.attachments
         .filter((att) =>
@@ -745,11 +763,36 @@ async function installHarness({
   sinon
     .stub(BookingManager, "takeBackHook")
     .callsFake(async (previous, hook) => {
-      const doc = store.get(previous.id);
-      const hooks = hooksAfterTakingBack(doc, previous, hook);
-      if (!hooks) return false;
-      doc.hooks = clone(hooks);
-      record("store.takeBackHook", label(previous.id));
+      const carried = endRequest(store.get(previous.id), hook, {
+        settled: false,
+      });
+      if (carried) record("store.takeBackHook", label(previous.id));
+      return carried;
+    });
+  // Unrecorded, as the stamp of a payment link: the rows of the writes say it.
+  sinon
+    .stub(BookingManager, "settleCancellationRequest")
+    .callsFake(async (tenantId, ids, hook) => {
+      for (const id of ids) endRequest(store.get(id), hook, { settled: true });
+    });
+  sinon
+    .stub(BookingManager, "settleCancellation")
+    .callsFake(async (tenantId, ids, run) => {
+      for (const id of ids) settleCancellation(store.get(id), run);
+    });
+  sinon
+    .stub(BookingManager, "takeBackCancellation")
+    .callsFake(async (previous, written, run) => {
+      const { id } = previous;
+      const row = cancellationTakenBack(
+        store.get(id),
+        previous,
+        toDocument(written),
+        run,
+      );
+      if (!row) return false;
+      store.set(id, row);
+      record("store.restore", `${label(id)} ${stateOf(row)}`);
       return true;
     });
   sinon

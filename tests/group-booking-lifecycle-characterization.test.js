@@ -1016,6 +1016,44 @@ describe("group booking lifecycle today: what each state change does at the seam
 
     const storedOf = (ids) => JSON.stringify(ids.map((id) => h.stored(id)));
 
+    /**
+     * Holds every write of a date that comes in until the test lets it go:
+     * `arrived(n)` resolves once the n-th such write waits, `go(n)` lets it
+     * through, or fail as the database would with `{ failing: true }`.
+     */
+    function holdWritesOf(id) {
+      const write = BookingManager.storeBookingIfStatus;
+      const slots = [];
+      const slot = (n) => {
+        slots[n] ??= {
+          arrived: Promise.withResolvers(),
+          gate: Promise.withResolvers(),
+        };
+        return slots[n];
+      };
+      let writes = 0;
+      BookingManager.storeBookingIfStatus = async (...args) => {
+        if (args[0].id !== id) return write(...args);
+        const { arrived, gate } = slot((writes += 1));
+        arrived.resolve();
+        const { failing = false } = await gate.promise;
+        if (failing) throw new Error("store.save failed");
+        return write(...args);
+      };
+      return {
+        arrived: (n) => slot(n).arrived.promise,
+        go: (n, how = {}) => slot(n).gate.resolve(how),
+      };
+    }
+
+    const reinstate = async (id) => {
+      const res = await api()
+        .post(`/api/${TENANT}/bookings/${id}/reinstate`)
+        .set(h.as(ADMIN))
+        .send({});
+      expect(res.status).to.equal(200);
+    };
+
     describe("the view of the cancellation page", function () {
       it("names the dates the whole series takes and the sum of their refund, and no id", async function () {
         h.tenant.cancellationRefundTiers = [
@@ -1367,6 +1405,206 @@ describe("group booking lifecycle today: what each state change does at the seam
           expect(h.stored(ids[0]).status).to.equal("cancelled");
           expect(requestIdsOf(ids)).to.deep.equal([undefined, undefined]);
         });
+      });
+
+      describe("where two requests overlap", function () {
+        /**
+         * A series of two with a request open at the first date, and two
+         * requests for the series, both written there and waiting before
+         * the second date: `finish` lets one go on and answers for it.
+         */
+        async function twoRequestsWaiting() {
+          const ids = await series(2);
+          await requestCancellation(ids[0], {
+            scope: "booking",
+            reason: "Alter",
+          });
+          const [older] = requestIdsOf(ids);
+          const writes = holdWritesOf(ids[1]);
+          const answers = [];
+          for (const [index, reason] of ["X", "Y"].entries()) {
+            answers.push(
+              requestCancellation(ids[0], {
+                reason,
+                bankDetails: BANK_DETAILS,
+              }).then((res) => res),
+            );
+            await writes.arrived(index + 1);
+          }
+          const finish = async (which, how) => {
+            writes.go(which, how);
+            return await answers[which - 1];
+          };
+          return { ids, older, finish };
+        }
+
+        const reasonsAt = (id) =>
+          requestsOf(id).map(({ payload }) => payload.reason);
+
+        for (const [what, order] of [
+          ["the first fails first", [1, 2]],
+          ["the second fails first", [2, 1]],
+        ]) {
+          it(`and both fail, the date has back the one before both, its link cancels it: ${what}`, async function () {
+            const { ids, older, finish } = await twoRequestsWaiting();
+
+            for (const which of order) {
+              const res = await finish(which, { failing: true });
+              expect(res.status).to.equal(500);
+            }
+
+            expect(requestIdsOf(ids)).to.deep.equal([older, undefined]);
+            expect(storedOf(ids)).not.to.include("bankDetails");
+            const res = await api().get(
+              `/api/${TENANT}/bookings/${ids[0]}/hooks/${older}/release`,
+            );
+            expect(res.status).to.equal(200);
+            expect(h.stored(ids[0]).status).to.equal("cancelled");
+          });
+        }
+
+        it("and the first alone fails, the second stands at every date", async function () {
+          const { ids, finish } = await twoRequestsWaiting();
+
+          expect((await finish(1, { failing: true })).status).to.equal(500);
+          expect((await finish(2)).status).to.equal(201);
+
+          expect(ids.map(reasonsAt)).to.deep.equal([["Y"], ["Y"]]);
+        });
+
+        for (const [what, order] of [
+          ["the first is through first", [1, 2]],
+          ["the second fails first", [2, 1]],
+        ]) {
+          it(`and the second alone fails, the first stands at every date: ${what}`, async function () {
+            const { ids, finish } = await twoRequestsWaiting();
+
+            for (const which of order) {
+              await finish(which, { failing: which === 2 });
+            }
+
+            expect(ids.map(reasonsAt)).to.deep.equal([["X"], ["X"]]);
+          });
+        }
+
+        it("each holds while it is written what it holds afterwards", async function () {
+          const { ids, finish } = await twoRequestsWaiting();
+          const written = JSON.parse(JSON.stringify(h.stored(ids[0]).hooks));
+
+          await finish(1);
+          await finish(2);
+
+          expect(written.length).to.equal(3);
+          expect(written[2].payload).to.have.all.keys(
+            "reason",
+            "bankDetails",
+            "series",
+          );
+          expect(requestsOf(ids[0])).to.deep.equal([written[2]]);
+        });
+
+        it("and both come through, the later one alone stands", async function () {
+          const { ids, finish } = await twoRequestsWaiting();
+
+          await finish(1);
+          await finish(2);
+
+          expect(ids.map(reasonsAt)).to.deep.equal([["Y"], ["Y"]]);
+        });
+      });
+
+      describe("where it overlaps with a cancellation that is taken back", function () {
+        /**
+         * A series of two with the request „Alter“ at both dates, then the
+         * request „Neuer“ and the cancellation `cancel` starts, both written
+         * at the first date and waiting before the second.
+         */
+        async function requestAndCancellationWaiting(cancel) {
+          const ids = await series(2);
+          await requestCancellation(ids[0], { reason: "Alter" });
+          const [older] = requestIdsOf(ids);
+          const writes = holdWritesOf(ids[1]);
+          const request = requestCancellation(ids[0], {
+            reason: "Neuer",
+            bankDetails: BANK_DETAILS,
+          }).then((res) => res);
+          await writes.arrived(1);
+          const cancellation = cancel(ids, older).then((res) => res);
+          await writes.arrived(2);
+          expect(h.stored(ids[0]).status).to.equal("cancelled");
+          // Whatever comes after the two is not held.
+          writes.go(3);
+          return {
+            ids,
+            finishRequest: (how) => (writes.go(1, how), request),
+            finishCancellation: (how) => (writes.go(2, how), cancellation),
+          };
+        }
+
+        const reasonsAt = (id) =>
+          requestsOf(id).map(({ payload }) => payload.reason);
+
+        const byStaff = () =>
+          reject([...h.groups.keys()][0], { reason: "Defekt" });
+        const byTheOlderLink = (ids, older) =>
+          api().get(`/api/${TENANT}/bookings/${ids[0]}/hooks/${older}/release`);
+
+        for (const [who, cancel] of [
+          ["the administration's", byStaff],
+          ["the confirmation of the older one", byTheOlderLink],
+        ]) {
+          it(`the request that came through meanwhile stands at every date, its link cancels them: ${who}`, async function () {
+            const { ids, finishRequest, finishCancellation } =
+              await requestAndCancellationWaiting(cancel);
+
+            expect((await finishRequest()).status).to.equal(201);
+            const res = await finishCancellation({
+              failing: cancel === byStaff,
+            });
+            expect(res.status).to.equal(cancel === byStaff ? 500 : 409);
+
+            expect(ids.map((id) => h.stored(id).status)).to.deep.equal([
+              "confirmed",
+              "confirmed",
+            ]);
+            expect(ids.map(reasonsAt)).to.deep.equal([["Neuer"], ["Neuer"]]);
+            const [{ id }] = requestsOf(ids[0]);
+            const release = await api().get(
+              `/api/${TENANT}/bookings/${ids[0]}/hooks/${id}/release`,
+            );
+            expect(release.status).to.equal(200);
+            expect(
+              release.body.bookings.map(({ outcome }) => outcome),
+            ).to.deep.equal(["cancelled", "cancelled"]);
+          });
+
+          it(`the request that failed meanwhile does not come back: ${who}`, async function () {
+            const { ids, finishRequest, finishCancellation } =
+              await requestAndCancellationWaiting(cancel);
+
+            expect((await finishRequest({ failing: true })).status).to.equal(
+              500,
+            );
+            await finishCancellation({ failing: true });
+
+            expect(ids.map(reasonsAt)).to.deep.equal([["Alter"], ["Alter"]]);
+          });
+
+          for (const [end, failing, reasons] of [
+            ["fails", true, ["Alter"]],
+            ["comes through", false, ["Neuer"]],
+          ]) {
+            it(`the request that ${end} only afterwards ends as it would have: ${who}`, async function () {
+              const { ids, finishRequest, finishCancellation } =
+                await requestAndCancellationWaiting(cancel);
+
+              await finishCancellation({ failing: true });
+              await finishRequest({ failing });
+
+              expect(ids.map(reasonsAt)).to.deep.equal([reasons, reasons]);
+            });
+          }
+        }
       });
 
       describe("is refused, nothing stored and no mail", function () {
@@ -1908,6 +2146,298 @@ describe("group booking lifecycle today: what each state change does at the seam
           "left_out",
         ]);
         expect(h.stored(ids[2]).status).to.equal("confirmed");
+      });
+
+      describe("where a write fails takes back its own cancellation alone", function () {
+        /** Confirms the link; `change` runs between the two writes. */
+        async function failingAtTheSecond(ids, link, change = () => {}) {
+          const writes = holdWritesOf(ids[1]);
+          const answer = release(link).then((res) => res);
+          await writes.arrived(1);
+          expect(statesOf(ids)).to.deep.equal(["cancelled", "confirmed"]);
+          await change();
+          writes.go(1, { failing: true });
+          const res = await answer;
+          expect(res.status).to.equal(500);
+        }
+
+        it("without another change the date is as it was, its request too", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids, { bankDetails: BANK_DETAILS });
+          const before = storedOf(ids);
+
+          await failingAtTheSecond(ids, link);
+
+          expect(storedOf(ids)).to.equal(before);
+        });
+
+        it("a date reinstated and requested anew meanwhile keeps the new request, whose link cancels it", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          let newer;
+
+          await failingAtTheSecond(ids, link, async () => {
+            await reinstate(ids[0]);
+            await requestCancellation(ids[0], {
+              scope: "booking",
+              reason: "Neuer",
+            });
+            newer = linkToConfirm();
+          });
+
+          expect(statesOf(ids)).to.deep.equal(["confirmed", "confirmed"]);
+          expect(requestIdsOf(ids)).to.deep.equal([newer.hookId, link.hookId]);
+          expect(requestsOf(ids[0])[0].payload.reason).to.equal("Neuer");
+          expect((await release(newer)).status).to.equal(200);
+          expect(h.stored(ids[0]).status).to.equal("cancelled");
+        });
+
+        it("a date reinstated and cancelled again meanwhile stays cancelled", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+
+          await failingAtTheSecond(ids, link, async () => {
+            await reinstate(ids[0]);
+            await cancelByStaff(ids[0]);
+          });
+
+          expect(statesOf(ids)).to.deep.equal(["cancelled", "confirmed"]);
+          expect(h.stored(ids[0]).rejectionReason).to.equal("Defekt");
+        });
+
+        it("a date whose refund was settled meanwhile stays cancelled", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+
+          await failingAtTheSecond(ids, link, () =>
+            BookingManager.setRefundState(
+              TENANT,
+              ids[0],
+              { refundState: "completed", completedAt: 1 },
+              undefined,
+            ),
+          );
+
+          expect(statesOf(ids)).to.deep.equal(["cancelled", "confirmed"]);
+          expect(h.stored(ids[0]).cancellationRefund).to.include({
+            refundState: "completed",
+            refundCompletedAt: 1,
+          });
+        });
+
+        it("what else was changed at the date meanwhile stays, the cancellation is taken back", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+
+          await failingAtTheSecond(ids, link, () => {
+            h.stored(ids[0]).internalComments = "Schlüssel fehlt";
+          });
+
+          expect(h.stored(ids[0])).to.deep.include({
+            status: "confirmed",
+            rejectionReason: "",
+            internalComments: "Schlüssel fehlt",
+          });
+          expect(h.stored(ids[0]).cancellationRefund).to.equal(undefined);
+          expect(requestIdsOf(ids)).to.deep.equal([link.hookId, link.hookId]);
+        });
+      });
+
+      describe("names a date as cancelled only where it stays cancelled", function () {
+        /** How the answer reads for a date: its outcome, or why it is out. */
+        const readOf = ({ body }, id) => {
+          const { outcome, blockedReason } = body.bookings.find(
+            (date) => date.id === id,
+          );
+          return blockedReason ?? outcome;
+        };
+
+        it("of two confirmations overlapping, the second does not name the date the first takes back", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          const writes = holdWritesOf(ids[1]);
+          const first = release(link).then((res) => res);
+          await writes.arrived(1);
+
+          writes.go(2);
+          const second = await release(link);
+          writes.go(1);
+
+          expect((await first).status).to.equal(409);
+          expect(statesOf(ids)).to.deep.equal(["confirmed", "cancelled"]);
+          expect(second.status).to.equal(200);
+          expect(ids.map((id) => readOf(second, id))).to.deep.equal([
+            "failed",
+            "cancelled",
+          ]);
+
+          expect((await release(link)).status).to.equal(200);
+          expect(statesOf(ids)).to.deep.equal(["cancelled", "cancelled"]);
+        });
+
+        it("nor a date the administration's cancellation of the series takes back", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          const writes = holdWritesOf(ids[1]);
+          const first = reject([...h.groups.keys()][0], {
+            reason: "Defekt",
+          }).then((res) => res);
+          await writes.arrived(1);
+
+          writes.go(2);
+          const second = await release(link);
+          writes.go(1);
+
+          expect((await first).status).to.equal(409);
+          expect(statesOf(ids)).to.deep.equal(["confirmed", "cancelled"]);
+          expect(readOf(second, ids[0])).to.equal("failed");
+        });
+
+        it("names a date as cancelled once the other confirmation is through with it", async function () {
+          const ids = await series(4, "payment_due");
+          const link = await requestSeries(ids);
+          await payAlone(ids[0]);
+          await payAlone(ids[1]);
+          const firstState = holdWritesOf(ids[1]);
+          const first = release(link).then((res) => res);
+          await firstState.arrived(1);
+          // The second finds the first date being cancelled, the others left.
+          const lastDate = holdWritesOf(ids[3]);
+          const second = release(link).then((res) => res);
+          await firstState.arrived(2);
+          firstState.go(1);
+          await lastDate.arrived(1);
+          firstState.go(2);
+          await lastDate.arrived(2);
+          lastDate.go(1);
+          lastDate.go(2);
+
+          const answers = await Promise.all([first, second]);
+
+          expect(statesOf(ids)).to.deep.equal(Array(4).fill("cancelled"));
+          for (const res of answers) {
+            if (res.status !== 200) continue;
+            expect(ids.map((id) => readOf(res, id))).to.deep.equal(
+              Array(4).fill("cancelled"),
+            );
+          }
+          expect(answers.map(({ status }) => status)).to.include(200);
+        });
+
+        it("names a date as cancelled whose cancellation broke off long ago, before the others were written", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[0]);
+          const audit = h.stored(ids[0]).cancellationRefund;
+          audit.pendingRun = "broken-off";
+          const atOnce = h.store.get(ids[1]);
+          const before = JSON.parse(JSON.stringify(atOnce));
+
+          const soon = await release(link);
+          expect(readOf(soon, ids[0])).to.equal("failed");
+
+          h.store.set(ids[1], before);
+          audit.cancelledAt -= 60 * 60 * 1000;
+          const later = await release(link);
+          expect(readOf(later, ids[0])).to.equal("cancelled");
+        });
+
+        for (const [what, reason, change] of [
+          ["reinstated", "dropped", () => {}],
+          [
+            "reinstated and requested anew",
+            "replaced",
+            (id) => requestCancellation(id, { scope: "booking" }),
+          ],
+        ]) {
+          it(`nor a date ${what} before the others were written, though they come through`, async function () {
+            const ids = await series(2);
+            const link = await requestSeries(ids);
+            const writes = holdWritesOf(ids[1]);
+            const answer = release(link).then((res) => res);
+            await writes.arrived(1);
+            await reinstate(ids[0]);
+            await change(ids[0]);
+            writes.go(1);
+
+            const res = await answer;
+
+            expect(res.status).to.equal(200);
+            expect(statesOf(ids)).to.deep.equal(["confirmed", "cancelled"]);
+            expect(ids.map((id) => readOf(res, id))).to.deep.equal([
+              reason,
+              "cancelled",
+            ]);
+          });
+        }
+
+        it("nor a date cancelled before the confirmation and reinstated while it runs", async function () {
+          const ids = await series(3);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[0]);
+          const writes = holdWritesOf(ids[2]);
+          const answer = release(link).then((res) => res);
+          await writes.arrived(1);
+          await reinstate(ids[0]);
+          writes.go(1);
+
+          const res = await answer;
+
+          expect(res.status).to.equal(200);
+          expect(statesOf(ids)).to.deep.equal([
+            "confirmed",
+            "cancelled",
+            "cancelled",
+          ]);
+          expect(ids.map((id) => readOf(res, id))).to.deep.equal([
+            "dropped",
+            "cancelled",
+            "cancelled",
+          ]);
+        });
+
+        it("names the dates it cancelled as cancelled where only the last word on it fails", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          BookingManager.settleCancellation = async () => {
+            throw new Error("store.settleCancellation failed");
+          };
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(statesOf(ids)).to.deep.equal(["cancelled", "cancelled"]);
+          expect(res.body.bookings.map(({ outcome }) => outcome)).to.deep.equal(
+            ["cancelled", "cancelled"],
+          );
+        });
+
+        it("names a date cancelled without a refund audit, as old ones are, as left out", async function () {
+          const ids = await series(2);
+          const link = await requestSeries(ids);
+          await cancelByStaff(ids[0]);
+          delete h.stored(ids[0]).cancellationRefund;
+
+          const res = await release(link);
+
+          expect(res.status).to.equal(200);
+          expect(res.body.bookings.map(({ outcome }) => outcome)).to.deep.equal(
+            ["left_out", "cancelled"],
+          );
+        });
+
+        it("leaves no trace of the cancellation being written at its dates", async function () {
+          const ids = await series(3);
+          const link = await requestSeries(ids);
+
+          await release(link);
+
+          for (const id of ids) {
+            expect(h.stored(id).cancellationRefund).not.to.have.property(
+              "pendingRun",
+            );
+          }
+        });
       });
 
       describe("the preview", function () {

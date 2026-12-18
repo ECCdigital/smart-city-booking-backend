@@ -345,6 +345,7 @@ function bookingRequestOf({ booking, events }, input) {
 }
 
 module.exports = {
+  BLOCKED_REASON,
   blockedReasonOf,
   contactHintOf,
   assertNotBlocked,
