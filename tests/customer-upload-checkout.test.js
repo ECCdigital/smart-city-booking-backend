@@ -28,6 +28,8 @@ const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
 const MediaManager = require("../src/commons/data-managers/media-manager");
+const BookingManager = require("../src/commons/data-managers/booking-manager");
+const { Booking } = require("../src/commons/entities/booking/booking");
 const storage = require("../src/commons/services/storage");
 const {
   setVirusScanner,
@@ -97,6 +99,32 @@ const LATER_FIELD = {
   timing: "afterConfirmation",
 };
 
+/** A required field "before the release": the status page names it. */
+const RELEASE_FIELD = {
+  id: "field-release",
+  label: "Sozialpass",
+  hint: "Gültig am Tag der Buchung",
+  required: true,
+  formats: ["pdf"],
+  timing: "beforeRelease",
+};
+
+/** Turns customer uploads off by the tenant's or the instance's switch. */
+const SWITCHES_OFF = [
+  [
+    "the tenant",
+    (h) => {
+      h.tenant.customerUploads.enabled = false;
+    },
+  ],
+  [
+    "the instance",
+    (h) => {
+      h.instance.customerUploads = { enabled: false };
+    },
+  ],
+];
+
 describe("customer uploads: with the checkout", function () {
   this.timeout(20000);
 
@@ -138,6 +166,11 @@ describe("customer uploads: with the checkout", function () {
           title: "Halle mit freiwilligem Nachweis",
           autoCommitBooking: true,
           uploadFieldDefinitions: [OPTIONAL_FIELD],
+        }),
+        "release-room": bookable({
+          id: "release-room",
+          title: "Halle mit Nachweis vor der Freigabe",
+          uploadFieldDefinitions: [OPTIONAL_FIELD, RELEASE_FIELD],
         }),
       },
     });
@@ -745,5 +778,88 @@ describe("customer uploads: with the checkout", function () {
 
       expect(res.body.checkoutUploadFields).to.deep.equal([]);
     });
+
+    it("names the upload fields before the release, without their details (ECCdigital/tickets#1764)", async function () {
+      const res = await h
+        .api()
+        .get(`/api/${TENANT}/bookables/public/release-room`);
+
+      expect(res.status, res.text).to.equal(200);
+      expect(res.body.releaseUploadFields).to.deep.equal([
+        { id: RELEASE_FIELD.id, label: "Sozialpass", required: true },
+      ]);
+    });
+
+    for (const [owner, switchOff] of SWITCHES_OFF) {
+      it(`names no upload field while ${owner} has customer uploads off (ECCdigital/tickets#1764)`, async function () {
+        switchOff(h);
+
+        const res = await h
+          .api()
+          .get(`/api/${TENANT}/bookables/public/release-room`);
+
+        expect(res.status, res.text).to.equal(200);
+        expect(res.body).to.not.have.property("uploadFieldDefinitions");
+        expect(res.body.checkoutUploadFields).to.deep.equal([]);
+        expect(res.body.releaseUploadFields).to.deep.equal([]);
+      });
+    }
+  });
+
+  describe("a booking made while customer uploads are off (ECCdigital/tickets#1764)", function () {
+    // "My bookings", over the harness' store.
+    beforeEach(function () {
+      sinon
+        .stub(BookingManager, "getAssignedBookings")
+        .callsFake(async (userId) =>
+          [...h.store.values()]
+            .filter((doc) => doc.assignedUserId === userId)
+            .map((doc) => new Booking(JSON.parse(JSON.stringify(doc)))),
+        );
+    });
+
+    /** The booking's state of customer uploads, as its booking person sees it. */
+    async function uploadStateOfOwnBooking() {
+      const res = await h
+        .api()
+        .get(`/api/bookings/assigned`)
+        .set(h.as(CUSTOMER));
+      expect(res.status, res.text).to.equal(200);
+      expect(res.body).to.have.length(1);
+      return res.body[0].customerUploadState;
+    }
+
+    async function bookReleaseRoom() {
+      const res = await h
+        .api()
+        .post(`/api/v2/${TENANT}/checkout?simulate=false`)
+        .set(h.as(CUSTOMER))
+        .send(checkoutBody("release-room"));
+      expect(res.status, res.text).to.equal(200);
+    }
+
+    it("wants the proof before the release of a booking made while they are on", async function () {
+      await bookReleaseRoom();
+
+      const state = await uploadStateOfOwnBooking();
+
+      expect(state.state).to.equal("missing");
+      expect(state.fields.map((f) => f.fieldId)).to.include(RELEASE_FIELD.id);
+    });
+
+    for (const [owner, switchOff] of SWITCHES_OFF) {
+      it(`wants no proof once ${owner} switches them on again`, async function () {
+        const instanceBefore = h.instance.customerUploads;
+        switchOff(h);
+        await bookReleaseRoom();
+
+        h.tenant.customerUploads.enabled = true;
+        h.instance.customerUploads = instanceBefore;
+        const state = await uploadStateOfOwnBooking();
+
+        expect(state.state).to.equal(null);
+        expect(state.fields).to.deep.equal([]);
+      });
+    }
   });
 });
