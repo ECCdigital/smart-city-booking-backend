@@ -453,6 +453,16 @@ function buildWithdrawalSampleData(
     hasOriginalDocument: true,
     originalInvoiceNumber: "RE-1042-1",
     originalInvoiceDate: formatters.formatDate(new Date()),
+    originalInvoices: [
+      {
+        number: "RE-1042-1",
+        date: formatters.formatDate(new Date()),
+        amount: formatters.formatCurrency(original.bruttoEur),
+        coversOtherDates: false,
+        remainsForOtherDates: false,
+      },
+    ],
+    uninvoicedAmount: null,
     withdrawalDate: formatters.formatDate(new Date()),
     alreadyPaid: true,
     originalAmount: formatters.formatCurrency(original.bruttoEur),

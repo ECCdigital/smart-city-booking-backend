@@ -14,6 +14,7 @@ const MembershipManager = require("../data-managers/membership-manager");
 const UserManager = require("../data-managers/user-manager");
 const { normalizeUserId } = require("../utilities/user-id-utils");
 const {
+  BOOKING_NOTIFICATION_RECIPIENT_TYPES,
   isValidBookingNotificationRecipient,
 } = require("../utilities/booking-notification-utils");
 const {
@@ -21,6 +22,16 @@ const {
 } = require("../services/customer-upload/customer-upload-rules");
 
 const logger = createComponentLogger("mail-recipients");
+
+/**
+ * The type of a recipient entry for the log, none where it is not a known
+ * one. The entry's value and label name a person and never stand there.
+ */
+function knownType(entry) {
+  return BOOKING_NOTIFICATION_RECIPIENT_TYPES.find(
+    (type) => type === entry?.type,
+  );
+}
 
 /**
  * Resolves the recipient entries of a membership
@@ -55,7 +66,8 @@ async function resolveRecipientEmails(
     try {
       if (!isValidBookingNotificationRecipient(entry)) {
         logger.warn(
-          `${tenantId} -- Skipping invalid booking notification recipient: ${JSON.stringify(entry)}`,
+          { tenantId, recipientType: knownType(entry) },
+          "Skipping invalid booking notification recipient",
         );
         continue;
       }
@@ -88,8 +100,14 @@ async function resolveRecipientEmails(
         activeMemberships.forEach((membership) => addEmail(membership.userId));
       }
     } catch (err) {
+      // The class and code of the error alone: its text may name the address.
       logger.warn(
-        `${tenantId} -- Error resolving booking notification recipient ${JSON.stringify(entry)}: ${err.message}`,
+        {
+          tenantId,
+          recipientType: knownType(entry),
+          err: { code: err?.code, message: err?.name },
+        },
+        "Error resolving booking notification recipient",
       );
     }
   }
@@ -122,15 +140,14 @@ async function supervisorEmails({ tenantId, tenant, bookings }) {
 
 /**
  * The organizers of the events the ticket positions of the bookings belong
- * to, once each.
+ * to, once each; an event whose contact person was removed has none to tell.
  */
 function organizerEmails({ bookables, events }) {
   const addresses = bookables
     .filter((bookable) => bookable.type === "ticket" && bookable.eventId)
-    .map(
-      (bookable) =>
-        events.get(bookable.eventId)?.eventOrganizer?.contactPersonEmailAddress,
-    )
+    .map((bookable) => events.get(bookable.eventId))
+    .filter((event) => event && !event.contactPersonIsRemoved)
+    .map((event) => event.eventOrganizer?.contactPersonEmailAddress)
     .filter((email) => isEmail(email ?? ""));
   return [...new Set(addresses)];
 }

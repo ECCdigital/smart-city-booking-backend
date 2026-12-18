@@ -839,6 +839,14 @@
     "instanceOwner": 400,
     "expiredToken": 401
   },
+  "GET /api/bookables/public/:id/tenants": {
+    "anonymous": 400,
+    "signedIn": 400,
+    "roleHolder": 400,
+    "tenantOwner": 400,
+    "instanceOwner": 400,
+    "expiredToken": 401
+  },
   "GET /api/bookings/assigned": {
     "anonymous": 401,
     "signedIn": 200,

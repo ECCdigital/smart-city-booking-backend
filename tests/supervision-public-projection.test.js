@@ -280,6 +280,54 @@ describe("supervision: the public projection of the offers", function () {
       );
     });
 
+    // ECCdigital/tickets#1727: removing the contact person switches
+    // `addContactPerson` off and keeps the stored details.
+    const organizer = (overrides = {}) => ({
+      name: "Kulturamt",
+      contactPersonName: "Erika Musterfrau",
+      contactPersonPhoneNumber: "+49 431 123456",
+      contactPersonEmailAddress: "erika@example.test",
+      contactPersonImage: { source: "media", mediaId: "portrait" },
+      speakers: [{ name: "Max Muster", image: null }],
+      ...overrides,
+    });
+
+    it("hands an event whose contact person was removed out without the person's details, the record untouched", async function () {
+      const stored = event({
+        isPublic: true,
+        eventOrganizer: organizer({ addContactPerson: false }),
+      });
+      const [listedEvent] = await listed(T, [stored]);
+      const [reachedEvent] = await reached(T, [stored]);
+      for (const answer of [listedEvent, reachedEvent]) {
+        expect(answer.eventOrganizer).to.deep.equal({
+          name: "Kulturamt",
+          addContactPerson: false,
+          contactPersonName: "",
+          contactPersonPhoneNumber: "",
+          contactPersonEmailAddress: "",
+          contactPersonImage: null,
+          speakers: [{ name: "Max Muster", image: null }],
+        });
+      }
+      expect(stored.eventOrganizer).to.deep.equal(
+        organizer({ addContactPerson: false }),
+      );
+    });
+
+    for (const [name, eventOrganizer] of [
+      ["with its contact person", organizer({ addContactPerson: true })],
+      ["that never stored the switch", organizer()],
+    ]) {
+      it(`hands an event ${name} out with the person's details as stored`, async function () {
+        const stored = event({ isPublic: true, eventOrganizer });
+        const [listedEvent] = await listed(T, [stored]);
+        const [reachedEvent] = await reached(T, [stored]);
+        expect(listedEvent.eventOrganizer).to.deep.equal(eventOrganizer);
+        expect(reachedEvent.eventOrganizer).to.deep.equal(eventOrganizer);
+      });
+    }
+
     it("loads the tenant once per call and answers an empty list without asking further", async function () {
       expect(await reached(T, [])).to.deep.equal([]);
       expect(TenantManager.getTenant.callCount).to.equal(1);

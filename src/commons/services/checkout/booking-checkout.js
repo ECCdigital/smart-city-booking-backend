@@ -17,6 +17,10 @@ const BookingManager = require("../../data-managers/booking-manager");
 const GroupBookingManager = require("../../data-managers/group-booking-manager");
 const CouponService = require("../coupon-service");
 const PaymentUtils = require("../../utilities/payment-utils");
+const {
+  needsPayment,
+  needsGroupPayment,
+} = require("../payment/immediate-payment");
 const { BookableManager } = require("../../data-managers/bookable-manager");
 const { Booking } = require("../../entities/booking/booking");
 const { GroupBooking } = require("../../entities/groupBooking/groupBooking");
@@ -159,6 +163,34 @@ async function assertInvoicePermission(
 }
 
 /**
+ * Whether a booking to be paid at once can be paid with the provider: one
+ * the backend knows, active at the tenant. The administration's manual
+ * booking is not asked, it starts no payment.
+ *
+ * @param {{ tenantId: string, paymentProvider?: string, policy: string }} params
+ * @returns {Promise<boolean>}
+ */
+async function isPaymentProviderUsable({ tenantId, paymentProvider, policy }) {
+  return (
+    !checkoutPolicy.requiresAvailablePaymentProvider(policy) ||
+    (await PaymentUtils.isPaymentProviderAvailable(tenantId, paymentProvider))
+  );
+}
+
+/**
+ * The refusal of a checkout to be paid at once whose provider is not
+ * available (ECCdigital/tickets#1731), raised before anything is stored:
+ * stored, the booking would occupy the period unpaid, and the customer
+ * could not book it with another provider.
+ */
+function paymentProviderUnavailable(paymentProvider) {
+  return new CheckoutError({
+    reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
+    params: { paymentProvider: paymentProvider || null },
+  });
+}
+
+/**
  * A self-booking of an offer behind a login (`requiresLogin`) needs a
  * signed-in customer (ECCdigital/tickets#123): without one the checkout
  * refuses with 401 and `checkout.login_required`, as the pre-check names
@@ -239,33 +271,19 @@ async function assertNoAddressBlacklisted({ mail, policy }) {
 }
 
 /**
- * The checkout up to the store write (spec part 1, 5.1): the booking is
- * prepared under the policy, validated, stored in its initial state and
- * the coupon consumed. No effect of the lifecycle runs here; the caller
- * admits the booking. With `simulate`, nothing is stored.
+ * The booking of an attempt as the checkout stores it (`createBooking`):
+ * prepared under the policy, with its price and the state it starts in, not
+ * validated yet. Nothing is stored here.
  *
- * With `customerUploadFiles` the booking person's own checkout hands in the
- * files of the upload fields "in the checkout":
- * they pass every check before anything is stored, their references go
- * into the booking with its store write, and where that write fails the
- * files go again - booking and customer uploads come about together or
- * not at all.
- *
- * A manual booking carries the files the staff hands in instead
- * (`staffUploadFiles`), for any of its upload fields, none required.
- *
- * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{fieldId: string, file: Object}>|null, staffUploadFiles?: Array<{fieldId: string, file: Object}>|null }} params
+ * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, policy?: string, checkoutId?: string }} params
  * @returns {Promise<Booking>} The booking as prepared
  */
-async function createBooking({
+async function prepareBooking({
   tenantId,
   user,
   bookingAttempt,
-  simulate,
   policy = CheckoutPolicy.SELF_SERVICE,
   checkoutId: providedCheckoutId,
-  customerUploadFiles = null,
-  staffUploadFiles = null,
 }) {
   checkoutPolicy.assertCheckoutPolicy(policy);
 
@@ -303,8 +321,6 @@ async function createBooking({
     bookableItems,
     customFieldValues: rawCustomFieldValues,
   });
-
-  await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
   const checkoutItems = checkoutPolicy.resolvesMandatoryAddons(policy)
     ? await resolveCheckoutItems(bookableItems, tenantId)
@@ -367,7 +383,62 @@ async function createBooking({
   // Private or business: the booker's answer, else read off the company.
   booking.isBusiness = isBusinessOf(isBusiness, company);
 
+  return booking;
+}
+
+/**
+ * The checkout up to the store write (spec part 1, 5.1): the booking is
+ * prepared under the policy, validated, stored in its initial state and
+ * the coupon consumed. No effect of the lifecycle runs here; the caller
+ * admits the booking. With `simulate`, nothing is stored.
+ *
+ * With `customerUploadFiles` the booking person's own checkout hands in the
+ * files of the upload fields "in the checkout":
+ * they pass every check before anything is stored, their references go
+ * into the booking with its store write, and where that write fails the
+ * files go again - booking and customer uploads come about together or
+ * not at all.
+ *
+ * A manual booking carries the files the staff hands in instead
+ * (`staffUploadFiles`), for any of its upload fields, none required.
+ *
+ * Where the booking is to be paid at once, its payment provider has to be
+ * available. A member of a group is paid with the group (`paidWithGroup`),
+ * which asks for all its members before the first is stored.
+ *
+ * @param {{ tenantId: string, user?: Object, bookingAttempt: Object, simulate: boolean, policy?: string, checkoutId?: string, customerUploadFiles?: Array<{fieldId: string, file: Object}>|null, staffUploadFiles?: Array<{fieldId: string, file: Object}>|null, paidWithGroup?: boolean }} params
+ * @returns {Promise<Booking>} The booking as prepared
+ */
+async function createBooking({
+  tenantId,
+  user,
+  bookingAttempt,
+  simulate,
+  policy = CheckoutPolicy.SELF_SERVICE,
+  checkoutId,
+  customerUploadFiles = null,
+  staffUploadFiles = null,
+  paidWithGroup = false,
+}) {
+  const booking = await prepareBooking({
+    tenantId,
+    user,
+    bookingAttempt,
+    policy,
+    checkoutId,
+  });
+  const { paymentProvider } = booking;
+
+  if (
+    simulate === false &&
+    !paidWithGroup &&
+    needsPayment(booking) &&
+    !(await isPaymentProviderUsable({ tenantId, paymentProvider, policy }))
+  ) {
+    throw paymentProviderUnavailable(paymentProvider);
+  }
   booking.validate();
+  await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
   if (simulate === false) {
     const references =
@@ -389,7 +460,7 @@ async function createBooking({
       await CustomerUploadService.releaseAll(tenantId, booking.id, references);
       throw err;
     }
-    await CouponService.incrementCouponUsage(couponCode, tenantId);
+    await CouponService.incrementCouponUsage(booking.couponCode, tenantId);
   }
   return booking;
 }
@@ -767,6 +838,55 @@ async function bookGroup(
     policy,
   });
 
+  for (const bookingAttempt of sortedBookingAttempts) {
+    bookingAttempt.mail = contactData.mail;
+    bookingAttempt.name = contactData.name;
+    bookingAttempt.company = contactData.company;
+    bookingAttempt.isBusiness = contactData.isBusiness;
+    bookingAttempt.street = contactData.street;
+    bookingAttempt.zipCode = contactData.zipCode;
+    bookingAttempt.location = contactData.location;
+    bookingAttempt.phone = contactData.phone;
+    bookingAttempt.paymentProvider = paymentProvider;
+    bookingAttempt.comment = contactData.comment || "";
+  }
+
+  /** One attempt after the other; a refused one is logged with its index. */
+  const forEachAttempt = async (book) => {
+    for (const bookingAttempt of sortedBookingAttempts) {
+      try {
+        await book(bookingAttempt);
+      } catch (err) {
+        logCheckoutRefused(
+          {
+            ...checkout,
+            attemptIndex: bookingAttempts.indexOf(bookingAttempt),
+          },
+          err,
+        );
+        throw err;
+      }
+    }
+  };
+
+  // Whether the group is to be paid at once, only all its members say, and
+  // below each is stored before the next is prepared. So where the provider
+  // is not available, they are all prepared once ahead.
+  if (
+    !simulate &&
+    !(await isPaymentProviderUsable({ tenantId, paymentProvider, policy }))
+  ) {
+    const prepared = [];
+    await forEachAttempt(async (bookingAttempt) => {
+      prepared.push(
+        await prepareBooking({ tenantId, user, bookingAttempt, policy }),
+      );
+    });
+    if (needsGroupPayment(prepared)) {
+      throw paymentProviderUnavailable(paymentProvider);
+    }
+  }
+
   await assertInvoicePermission(tenantId, user, paymentProvider, policy);
 
   // The files of the group, every one checked before a member is stored,
@@ -797,38 +917,18 @@ async function bookGroup(
   const allBookings = [];
   const bookingOfAttempt = new Map();
 
-  for (const bookingAttempt of sortedBookingAttempts) {
-    bookingAttempt.mail = contactData.mail;
-    bookingAttempt.name = contactData.name;
-    bookingAttempt.company = contactData.company;
-    bookingAttempt.isBusiness = contactData.isBusiness;
-    bookingAttempt.street = contactData.street;
-    bookingAttempt.zipCode = contactData.zipCode;
-    bookingAttempt.location = contactData.location;
-    bookingAttempt.phone = contactData.phone;
-    bookingAttempt.paymentProvider = paymentProvider;
-    bookingAttempt.comment = contactData.comment || "";
-
-    let booking;
-    try {
-      booking = await createBooking({
-        tenantId,
-        user,
-        bookingAttempt,
-        simulate,
-        policy,
-      });
-    } catch (err) {
-      logCheckoutRefused(
-        { ...checkout, attemptIndex: bookingAttempts.indexOf(bookingAttempt) },
-        err,
-      );
-      throw err;
-    }
-
+  await forEachAttempt(async (bookingAttempt) => {
+    const booking = await createBooking({
+      tenantId,
+      user,
+      bookingAttempt,
+      simulate,
+      policy,
+      paidWithGroup: true,
+    });
     allBookings.push(booking);
     bookingOfAttempt.set(bookingAttempt, booking);
-  }
+  });
 
   if (uploads.length > 0) {
     try {

@@ -1,4 +1,6 @@
 const assert = require("assert");
+const fs = require("fs");
+const path = require("path");
 const sinon = require("sinon");
 const PdfService = require("../src/commons/pdf-service/pdf-service");
 const {
@@ -9,6 +11,11 @@ const {
 } = require("../src/commons/pdf-service/pdf-sample-data");
 const TenantManager = require("../src/commons/data-managers/tenant-manager");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
+const GroupBookingManager = require("../src/commons/data-managers/group-booking-manager");
+const BookingModel = require("../src/commons/data-managers/models/bookingModel");
+const {
+  GroupBooking,
+} = require("../src/commons/entities/groupBooking/groupBooking");
 const {
   BookableManager,
 } = require("../src/commons/data-managers/bookable-manager");
@@ -182,6 +189,39 @@ describe("withdrawal receipt", () => {
     assert.ok(data.mainContent.includes("Ursprünglicher Rechnungsbetrag"));
     assert.ok(data.originalAmount);
     assert.strictEqual(data.settlement.rows[1].label, "Widerruf");
+    // A single booking: its invoice covers no other date.
+    assert.strictEqual(data.originalInvoices.length, 1);
+    const [invoice] = data.originalInvoices;
+    assert.strictEqual(invoice.number, data.originalInvoiceNumber);
+    assert.strictEqual(invoice.amount, data.refundAmount);
+    assert.strictEqual(invoice.coversOtherDates, false);
+    assert.strictEqual(invoice.remainsForOtherDates, false);
+    assert.strictEqual(data.uninvoicedAmount, null);
+  });
+
+  it("gives the visual editor the sentence on the invoices the default template renders", () => {
+    // The Admin UI rebuilds a template it opens visually from the block list
+    // in its first line, so a sentence missing there is lost on saving.
+    const [marker, ...body] = fs
+      .readFileSync(
+        path.join(
+          __dirname,
+          "../src/commons/pdf-service/templates/default-withdrawal-receipt.temp.html",
+        ),
+        "utf8",
+      )
+      .split("\n");
+    const blocks = JSON.parse(
+      Buffer.from(
+        marker.match(/^<!--MAILBLOCKS:v=1;b64=([A-Za-z0-9+/=]+)-->$/)[1],
+        "base64",
+      ).toString(),
+    );
+    const refundBlock = blocks[0].columns[0].blocks.find((block) =>
+      block.html?.includes('class="refund-note"'),
+    );
+
+    assert.ok(body.includes(refundBlock.html));
   });
 });
 
@@ -360,6 +400,9 @@ describe("withdrawal receipt: the edge cases", () => {
       }),
     ];
     sinon.stub(BookingManager, "getBookings").resolves(bookings);
+    sinon
+      .stub(GroupBookingManager, "getGroupBookingByBookingId")
+      .resolves({ id: "G-1", bookings });
 
     const rendered = await WithdrawalService.render({
       tenantId: "tenant-1",
@@ -389,6 +432,9 @@ describe("withdrawal receipt: the edge cases", () => {
       member("booking-2", { attachments: [shared] }),
     ];
     sinon.stub(BookingManager, "getBookings").resolves(bookings);
+    sinon
+      .stub(GroupBookingManager, "getGroupBookingByBookingId")
+      .resolves({ id: "G-1", bookings });
 
     const rendered = await WithdrawalService.render({
       tenantId: "tenant-1",
@@ -402,6 +448,51 @@ describe("withdrawal receipt: the edge cases", () => {
     assert.strictEqual(
       rendered.buffer.toString(),
       "<html><body>RE-2026-0009-1</body></html>",
+    );
+  });
+
+  it("of a series read from the database, knows the aggregated invoice of the other dates", async () => {
+    stubTenant();
+    // As the model hands them over: every booking with values of its own,
+    // `timeCreated` a Double object (ticket 1730).
+    const fromDatabase = (id, status) =>
+      BookingModel.hydrate(
+        member(id, {
+          status,
+          attachments: [
+            {
+              type: "invoice",
+              invoiceId: "RE-2026-0010",
+              revision: 1,
+              timeCreated: Date.parse("2026-07-02T08:00:00+02:00"),
+            },
+          ],
+        }),
+      ).toEntity();
+    const withdrawn = fromDatabase("booking-1", "withdrawn");
+    sinon.stub(BookingManager, "getBooking").resolves(withdrawn);
+    sinon.stub(GroupBookingManager, "getGroupBookingByBookingId").resolves(
+      new GroupBooking({
+        id: "G-1",
+        bookings: [
+          fromDatabase("booking-1", "withdrawn"),
+          fromDatabase("booking-2", "payment_due"),
+        ],
+      }),
+    );
+
+    const rendered = await WithdrawalService.render({
+      tenantId: "tenant-1",
+      bookingIds: ["booking-1"],
+      bookings: [withdrawn],
+      number: "WB-2026-0007-1",
+      groupBookingId: null,
+    });
+
+    const sentence = text(rendered).replace(/<[^>]+>/g, "");
+    assert.match(
+      sentence,
+      /RE-2026-0010-1 vom [\d.]+ verringert sich damit um 119,00 €\. Für die übrigen Termine bleibt sie bestehen\./,
     );
   });
 });

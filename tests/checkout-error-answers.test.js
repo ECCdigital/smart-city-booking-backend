@@ -287,7 +287,27 @@ describe("the answers of a failed v2 checkout", function () {
       expect(JSON.stringify(res.body)).not.to.include(PROVIDER_MESSAGE);
     });
 
-    it("payment_provider_unavailable names the booking", async function () {
+    it("payment_provider_unavailable names no booking where the provider is switched off: none was made", async function () {
+      h.tenant.applications = [
+        { type: "payment", id: "giroCockpit", active: false },
+      ];
+
+      const res = await post(
+        `/api/v2/${TENANT}/checkout`,
+        checkoutBody("auto-room", { checkoutId: "01switched-off" }),
+        CUSTOMER,
+      );
+
+      expect(res.body.checkoutId).to.equal("01switched-off");
+      expect(res.body.error.reason).to.equal(
+        CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
+      );
+      expect(res.body.error.params).not.to.have.property("bookingId");
+      expect(h.store.size).to.equal(0);
+    });
+
+    it("payment_provider_unavailable names the booking where the provider goes only after it was made", async function () {
+      // The tenant's application is active when the checkout asks for it.
       h.payment.available = false;
 
       const res = await post(

@@ -19,6 +19,9 @@ const {
   ADMIN,
   CUSTOMER,
 } = require("./helpers/booking-lifecycle-harness");
+const {
+  printWithdrawalReceipts,
+} = require("./helpers/printed-withdrawal-receipts");
 
 describe("withdrawal receipt", function () {
   let h;
@@ -98,5 +101,32 @@ describe("withdrawal receipt", function () {
       name,
       id,
     ]);
+  });
+
+  it("of an unpaid booking with an invoice of its own annuls the invoice in full", async function () {
+    const printed = printWithdrawalReceipts();
+    const checkout = await api()
+      .post(`/api/v2/${TENANT}/checkout`)
+      .set(h.as(CUSTOMER))
+      .send(
+        checkoutBody("auto-room", { company: "", paymentProvider: "invoice" }),
+      );
+    const id = checkout.body.data.booking.id;
+    const invoiced = await api()
+      .post(`/api/${TENANT}/bookings/${id}/invoice?sendEmail=false`)
+      .set(h.as(ADMIN));
+    expect(invoiced.status).to.equal(200);
+
+    const res = await api()
+      .post(`/api/${TENANT}/bookings/${id}/accept-withdrawal`)
+      .set(h.as(ADMIN))
+      .send({ withdrawalRequestId: null });
+
+    expect(res.status).to.equal(200);
+    expect(printed).to.have.length(1);
+    expect(printed[0]).to.include(
+      "wird damit vollständig aufgehoben; der Rechnungsbetrag in Höhe von 40,00 € entfällt.",
+    );
+    expect(printed[0]).not.to.include("verringert sich");
   });
 });
