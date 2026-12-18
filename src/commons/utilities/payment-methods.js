@@ -51,4 +51,4 @@ function assertPaymentMethod(value) {
   }
 }
 
-module.exports = { payMethodLabel, assertPaymentMethod };
+module.exports = { PAYMENT_METHODS, payMethodLabel, assertPaymentMethod };

@@ -314,24 +314,9 @@
             type: object
             properties:
               paymentMethod:
-                type: string
+                allOf:
+                  - $ref: "#/components/schemas/PaymentMethod"
                 nullable: true
-                enum:
-                  - CASH
-                  - TRANSFER
-                  - CREDIT_CARD
-                  - DEBIT_CARD
-                  - PAYPAL
-                  - OTHER
-                  - GIROPAY
-                  - APPLE_PAY
-                  - GOOGLE_PAY
-                  - EPS
-                  - IDEAL
-                  - MAESTRO
-                  - PAYDIRECT
-                  - SOFORT
-                  - BLUECODE
                 description: >-
                   How the booking was paid, one of the listed codes, case
                   counts. Absent, `null` or empty pays it without a method

@@ -306,3 +306,26 @@ describe("marking a booking paid without a payment provider", function () {
     });
   });
 });
+
+describe("the payment methods of the API docs (ECCdigital/tickets#1760)", function () {
+  it("are the ones marking paid accepts, in one schema for both routes", function () {
+    const spec = require("../src/docs/swagger-config");
+    const {
+      PAYMENT_METHODS,
+    } = require("../src/commons/utilities/payment-methods");
+
+    expect(spec.components.schemas.PaymentMethod.enum).to.deep.equal([
+      ...PAYMENT_METHODS,
+    ]);
+    const paths = Object.entries(spec.paths).filter(([path]) =>
+      /\/(bookings|group-bookings)\/\{\w+\}\/pay$/.test(path),
+    );
+    expect(paths).to.have.length(2);
+    for (const [, operations] of paths) {
+      expect(
+        operations.post.requestBody.content["application/json"].schema
+          .properties.paymentMethod.allOf,
+      ).to.deep.equal([{ $ref: "#/components/schemas/PaymentMethod" }]);
+    }
+  });
+});
