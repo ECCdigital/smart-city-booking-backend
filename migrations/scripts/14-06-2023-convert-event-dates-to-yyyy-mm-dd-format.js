@@ -1,3 +1,9 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger(
+  "14-06-2023-convert-event-dates-to-yyyy-mm-dd-format",
+);
+
 module.exports = {
   name: "14-06-2023-convert-event-dates-to-yyyy-mm-dd-format",
 
@@ -34,8 +40,14 @@ module.exports = {
             { _id: event._id },
             { $set: { information: event.information } },
           );
-          console.log(
-            `Updated event ${event.id}: startDate=${event.information.startDate}, endDate=${event.information.endDate}`,
+          logger.info(
+            {
+              tenantId: event.tenantId,
+              eventId: event.id,
+              startDate: event.information.startDate,
+              endDate: event.information.endDate,
+            },
+            "Updated event dates",
           );
         }
       }
@@ -69,7 +81,7 @@ module.exports = {
       }
 
       if (isNaN(date.getTime())) {
-        console.warn(`Invalid date: ${dateStr}, keeping original value`);
+        logger.warn(`Invalid date: ${dateStr}, keeping original value`);
         return dateStr;
       }
 
@@ -82,7 +94,7 @@ module.exports = {
   },
 
   down: async function (mongoose) {
-    console.log(
+    logger.warn(
       "This migration cannot be reverted as the original date formats are not stored",
     );
   },

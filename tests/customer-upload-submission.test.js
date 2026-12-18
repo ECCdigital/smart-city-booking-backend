@@ -29,6 +29,8 @@ const {
 const {
   installRoleMembers,
 } = require("./helpers/customer-upload-staff-notice");
+const { captureLogLines } = require("./helpers/log-lines");
+const { serveWithRequestLine } = require("./helpers/request-line-server");
 const MailerService = require("../src/commons/mail-service/mail-service");
 const {
   installInMemoryRateLimitEvents,
@@ -62,6 +64,12 @@ const EICAR = Buffer.from(
   "%PDF-1.4\nEICAR-STANDARD-ANTIVIRUS-TEST-FILE\n%%EOF\n",
 );
 const TEXT = Buffer.from("nur ein Text, kein Nachweis");
+/** A PDF of 2 MB: its body reaches the API in many reads of the socket. */
+const LARGE_PDF = Buffer.concat([
+  Buffer.from("%PDF-1.4\n"),
+  Buffer.from(`%${"x".repeat(99)}\n`.repeat(20000)),
+  Buffer.from("%%EOF\n"),
+]);
 
 /** A JPEG with a camera and a GPS position in its EXIF. */
 const jpegWithGps = () =>
@@ -269,10 +277,9 @@ describe("customer uploads: handing in later", function () {
     id,
     data,
     name,
-    { as = CUSTOMER, field = PROOF_FIELD.id } = {},
+    { as = CUSTOMER, field = PROOF_FIELD.id, api = h.api } = {},
   ) =>
-    h
-      .api()
+    api()
       .post(`${base(id)}/${field}`)
       .set(h.as(as))
       .attach("file", data, name);
@@ -971,8 +978,8 @@ describe("customer uploads: handing in later", function () {
     });
 
     /** Files as `{ field, replacing, data, name }`, in one request. */
-    function submitAll(id, files, { as = CUSTOMER } = {}) {
-      const req = h.api().post(base(id)).set(h.as(as));
+    function submitAll(id, files, { as = CUSTOMER, api = h.api } = {}) {
+      const req = api().post(base(id)).set(h.as(as));
       for (const { field = PROOF_FIELD.id, replacing, data, name } of files) {
         req.attach(
           `customerUpload:${field}${replacing ? `:${replacing}` : ""}`,
@@ -1190,6 +1197,84 @@ describe("customer uploads: handing in later", function () {
       expect(res.status).to.equal(404);
       expect(scans).to.deep.equal([]);
       expect(references(id)).to.deep.equal([]);
+    });
+
+    describe("the request_id of its lines (ECCdigital/tickets#1765)", function () {
+      let served;
+      let log;
+
+      beforeEach(async function () {
+        served = await serveWithRequestLine(h.app);
+      });
+
+      afterEach(async function () {
+        // A line that breaks the field schema throws here; the server
+        // closes all the same.
+        try {
+          log?.stop();
+        } finally {
+          log = null;
+          await served.close();
+        }
+      });
+
+      /** Hands in `files` under one request id, every line caught. */
+      async function submitCaught(files) {
+        const id = await booking();
+        log = captureLogLines();
+        const res = await submitAll(id, files, { api: served.api }).set(
+          "x-request-id",
+          "request-1765",
+        );
+        expect(res.status, res.text).to.be.oneOf([200, 201]);
+        return { id, lines: log.lines };
+      }
+
+      /** Every line has the request's id, the request line and `msg` among them. */
+      function expectEveryLineOfTheRequest(lines, msg) {
+        if (msg) expect(lines.map((line) => line.msg)).to.include(msg);
+        expect(lines.map((line) => line.log_event)).to.include("http.request");
+        expect(
+          lines.map((line) => [line.log_event, line.msg, line.request_id]),
+        ).to.deep.equal(
+          lines.map((line) => [line.log_event, line.msg, "request-1765"]),
+        );
+      }
+
+      it("stands on every line where a file is refused, the request line too", async function () {
+        const { id, lines } = await submitCaught([
+          { data: LARGE_PDF, name: "ausweis.pdf" },
+          { field: OPTIONAL_PDF_FIELD.id, data: EICAR, name: "satzung.pdf" },
+        ]);
+
+        expectEveryLineOfTheRequest(
+          lines,
+          `${TENANT} -- 1 customer upload(s) handed in at once for booking ${id}, 1 refused`,
+        );
+      });
+
+      it("stands on every line where no file is refused, the request line too", async function () {
+        const { id, lines } = await submitCaught([
+          { data: LARGE_PDF, name: "ausweis.pdf" },
+        ]);
+
+        expectEveryLineOfTheRequest(
+          lines,
+          `${TENANT} -- 1 customer upload(s) handed in at once for booking ${id}, 0 refused`,
+        );
+      });
+
+      it("stands on every line of a single file handed in, the request line too", async function () {
+        const id = await booking();
+        log = captureLogLines();
+
+        const res = await upload(id, LARGE_PDF, "ausweis.pdf", {
+          api: served.api,
+        }).set("x-request-id", "request-1765");
+
+        expect(res.status, res.text).to.equal(201);
+        expectEveryLineOfTheRequest(log.lines);
+      });
     });
   });
 

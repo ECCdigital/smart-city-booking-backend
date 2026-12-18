@@ -25,6 +25,9 @@ const BookingManager = require("../src/commons/data-managers/booking-manager");
 const CouponManager = require("../src/commons/data-managers/coupon-manager");
 const CouponService = require("../src/commons/services/coupon-service");
 const PaymentUtils = require("../src/commons/utilities/payment-utils");
+const {
+  CustomerUploadService,
+} = require("../src/commons/services/customer-upload/customer-upload-service");
 
 const UNAVAILABLE = "checkout.payment_provider_unavailable";
 
@@ -319,6 +322,35 @@ describe("a checkout with a payment provider that is not available", function ()
       expect(res.body.error).to.deep.equal(withProvider.body.error);
       expect(h.store.size).to.equal(0);
       expect(h.groups.size).to.equal(0);
+    });
+
+    it("whose dates are to be paid at once only after the pre-check is refused, and neither a date nor the series stays (ECCdigital/tickets#1779)", async function () {
+      switchOff("giroCockpit");
+      // The bookable is switched to automatic confirmation between the
+      // pre-check, which finds requests, and the storing of the dates.
+      const checkAtGroupCheckout = CustomerUploadService.checkAtGroupCheckout;
+      sinon
+        .stub(CustomerUploadService, "checkAtGroupCheckout")
+        .callsFake(async (...args) => {
+          h.bookables.room.autoCommitBooking = true;
+          return checkAtGroupCheckout.apply(CustomerUploadService, args);
+        });
+
+      const res = await groupCheckout("room", { checkoutId: "01flip" });
+
+      expect(CustomerUploadService.checkAtGroupCheckout.called).to.equal(true);
+      expect(res.body).to.deep.equal({
+        success: false,
+        checkoutId: "01flip",
+        error: {
+          reason: UNAVAILABLE,
+          checkType: null,
+          params: { paymentProvider: "giroCockpit" },
+        },
+      });
+      expect(h.store.size).to.equal(0);
+      expect(h.groups.size).to.equal(0);
+      expect(linesOf("payment.start")).to.deep.equal([]);
     });
 
     it("the same dates are booked with another provider right after", async function () {

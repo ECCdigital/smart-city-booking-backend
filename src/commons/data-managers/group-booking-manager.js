@@ -186,6 +186,23 @@ class GroupBookingManager {
   }
 
   /**
+   * Delete a group booking only where it has no member left. The condition
+   * is part of the write, so of requests that each took a member out, the
+   * one that sees the series empty deletes it, whatever they read before.
+   * @param {string} tenantId Tenant ID
+   * @param {string} groupBookingId Group booking ID
+   * @returns {Promise<boolean>} Whether the group booking was deleted
+   */
+  static async deleteGroupBookingIfEmpty(tenantId, groupBookingId) {
+    const result = await GroupBookingModel.deleteOne({
+      tenantId: tenantId,
+      id: groupBookingId,
+      bookingIds: { $size: 0 },
+    });
+    return result.deletedCount > 0;
+  }
+
+  /**
    * Add booking ID to group booking
    * @param {string} tenantId Tenant ID
    * @param {string} groupBookingId Group booking ID

@@ -144,7 +144,9 @@ const store = {
 
   /**
    * Takes a booking out of the series it belongs to, and removes the series
-   * once it has no member left (`booking-deletion.js`).
+   * once it has no member left (`booking-deletion.js`). Whether it is empty
+   * is decided by the write, not by the series read before, so the last
+   * members deleted at the same time remove it too.
    *
    * @param {string} tenantId
    * @param {string} bookingId
@@ -163,9 +165,7 @@ const store = {
       group.id,
       bookingId,
     );
-    if (group.bookingIds.every((id) => id === bookingId)) {
-      await GroupBookingManager.deleteGroupBooking(tenantId, group.id);
-    }
+    await GroupBookingManager.deleteGroupBookingIfEmpty(tenantId, group.id);
   },
 
   /**

@@ -8,6 +8,7 @@ const InstanceManager = require("../../data-managers/instance-manager");
 const EventManager = require("../../data-managers/event-manager");
 const MediaService = require("../media/media-service");
 const mailService = require("../../mail-service");
+const { MailType } = require("../../mail-service/mail-types");
 const { DOMAIN } = require("../authorization");
 const {
   CUSTOMER_UPLOAD_NOTICE,
@@ -37,6 +38,14 @@ const DAY = 24 * 60 * 60 * 1000;
 const SCHEDULE = "7 * * * *";
 
 const LIVE = new Set(LIVE_STATUSES);
+
+/**
+ * The notices of the job to the staff, which go to the members of the
+ * roles the tenant named: one that reaches nobody while the tenant wants it
+ * is not noted, so it goes once the tenant names a role
+ * (ECCdigital/tickets#1768). A reminder to the customer stays noted.
+ */
+const STAFF_NOTICES = new Set([CUSTOMER_UPLOAD_NOTICE.OVERDUE]);
 
 const timeOf = (value) => {
   if (value === null || value === undefined) return null;
@@ -232,7 +241,9 @@ class CustomerUploadJobs {
   /**
    * One mail of a kind for the fields of a booking not told yet: each field
    * noted at the booking first, the mail for the ones this run noted, and
-   * the notes taken off again where the mail fails.
+   * the notes taken off again where the mail fails, or where a notice to
+   * the staff reaches nobody while the tenant wants it - a tenant without a
+   * role to tell gets it on the run after it names one.
    *
    * @returns {Promise<boolean>} Whether a mail went
    */
@@ -264,21 +275,36 @@ class CustomerUploadJobs {
         ? { tenantId, bookingId: booking.id, fieldLabels }
         : { tenantId, bookingIds: [booking.id], fieldLabels };
     try {
-      await mailService.notify(type, ctx);
-      return true;
+      const outcomes = await mailService.notify(type, ctx);
+      if (outcomes.length > 0) return true;
+      if (!(await CustomerUploadJobs._wantedByStaff(kind, type, tenantId))) {
+        return false;
+      }
     } catch (error) {
       logger.error(
         { err: error, tenantId, bookingId: booking.id },
         `customer upload job: ${type} could not be sent, next run again`,
       );
-      for (const field of claimed) {
-        await BookingManager.releaseCustomerUploadNotice(tenantId, booking.id, {
-          kind,
-          fieldId: field.fieldId,
-        });
-      }
-      return false;
     }
+
+    for (const field of claimed) {
+      await BookingManager.releaseCustomerUploadNotice(tenantId, booking.id, {
+        kind,
+        fieldId: field.fieldId,
+      });
+    }
+    return false;
+  }
+
+  /**
+   * Whether a notice of the kind is one to the staff that the tenant
+   * wants, by the switch its mail type asks: one that went to nobody then
+   * found no one in the roles the tenant named.
+   */
+  static async _wantedByStaff(kind, type, tenantId) {
+    if (!STAFF_NOTICES.has(kind)) return false;
+    const tenant = await TenantManager.getTenant(tenantId, DOMAIN);
+    return Boolean(tenant) && (MailType[type].gate?.({ tenant }) ?? true);
   }
 
   /**

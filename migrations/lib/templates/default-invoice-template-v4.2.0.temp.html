@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="de">
+  <head>
+    <meta charset="utf-8" />
+    <title>{{ title }}</title>
+    <style>
+      body {
+        margin: 0;
+      }
+      .invoice-box {
+        font-size: 12px;
+        line-height: 16px;
+        font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+        padding-bottom: 20px;
+      }
+      .invoice-box table {
+        width: 100%;
+        line-height: inherit;
+        text-align: left;
+        border-collapse: collapse;
+      }
+      .invoice-box table td,
+      .invoice-box table th {
+        padding: 5px;
+        vertical-align: top;
+      }
+      .invoice-box table tr.heading td {
+        background: #eee;
+        border-bottom: 1px solid #ddd;
+        font-weight: bold;
+      }
+      /* Position tables ({{{mainContent}}}) use table.pdf-items styling from PRINT_CSS */
+      .header {
+        font-weight: bold;
+        font-size: x-large;
+        padding-bottom: 20px;
+      }
+      .header-address {
+        text-align: left;
+        padding-bottom: 20px;
+      }
+      .details {
+        line-height: 14px;
+        font-size: 10px;
+        text-align: right;
+      }
+      .information {
+        padding-top: 10px;
+        padding-bottom: 10px;
+        line-height: 20px;
+        font-size: 12px;
+        text-align: left;
+      }
+    </style>
+  </head>
+  <body>
+    <template data-pdf-footer>
+      <div style="display: flex; justify-content: space-between; width: 100%">
+        <span>{{ title }} {{ invoiceNumber }}</span>
+        <span>{{> pdfPageNumbers }}</span>
+      </div>
+    </template>
+
+    <div class="invoice-box">
+      <table>
+        <tr>
+          <td>
+            <div class="header">Smart City Booking</div>
+            <div class="header-address">{{{invoiceAddress}}}</div>
+          </td>
+          <td>
+            <div class="details">
+              Rechnungsnummer: {{invoiceNumber}} <br />
+              <br />
+              {{location}}, {{invoiceDate}}
+            </div>
+          </td>
+        </tr>
+      </table>
+      <div class="information">
+        <span style="font-size: larger; font-weight: bolder">{{ title }}</span>
+        <p>
+          Sehr geehrte Damen und Herren,<br /><br />
+          vielen Dank für Ihre Buchung. Bitte überweisen Sie den genannten
+          Betrag innerhalb von {{ daysUntilPaymentDue }} Tagen mit dem
+          Verwendungszweck {{ purposeOfPayment }} auf folgendes Konto:<br /><br />
+          {{ bank }} <br />
+          IBAN: {{ iban }} <br />
+          BIC: {{ bic }} <br />
+        </p>
+      </div>
+      {{{ mainContent }}}
+      <div class="information">
+        Dieses Schreiben wurde maschinell erstellt und ist ohne Unterschrift
+        gültig.
+      </div>
+    </div>
+  </body>
+</html>

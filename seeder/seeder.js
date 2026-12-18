@@ -1,5 +1,8 @@
 require("dotenv").config();
 const { User: UserEntity } = require("../src/commons/entities/user/user");
+const createComponentLogger = require("../src/middleware/logger");
+
+const logger = createComponentLogger("seeder");
 
 /**
  * The Portal Name of an instance catalog the seeder creates. The instance
@@ -20,7 +23,7 @@ async function ensureInstanceCatalog(CatalogModel) {
   const catalog = await CatalogModel.findOne({ type: "instance" });
   if (!catalog) {
     await CatalogModel.create({ type: "instance", name: DEFAULT_PORTAL_NAME });
-    console.log("Instance catalog created.");
+    logger.info("Instance catalog created.");
   }
 }
 
@@ -64,14 +67,14 @@ async function seed(mongoose) {
         isInitialized: true,
         ownerUserIds: [adminUser.id],
       });
-      console.log("Seeding complete.");
+      logger.info("Seeding complete.");
     } else if (!instance.isInitialized) {
       if (!instance.ownerUserIds.includes(adminUser.id)) {
         instance.ownerUserIds.push(adminUser.id);
       }
       instance.isInitialized = true;
       await instance.save();
-      console.log("Seeding complete.");
+      logger.info("Seeding complete.");
     }
 
     await ensureInstanceCatalog(CatalogModel);

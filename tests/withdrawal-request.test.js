@@ -401,6 +401,7 @@ describe("withdrawal request", function () {
           paid: true,
           paidCount: 1,
           amountEur: 40,
+          priceEur: 40,
         },
         paid: true,
         amountEur: 40,
@@ -429,6 +430,38 @@ describe("withdrawal request", function () {
         NOW,
       );
       expect(view).to.include({ paid: false, amountEur: null });
+      expect(view.booking.priceEur).to.equal(40);
+    });
+
+    it("names the price of a free booking and of its series' open dates, so the form can tell free from unpaid", function () {
+      const free = booking({ status: "payment_due", priceEur: 0 });
+      const view = formView(
+        {
+          booking: free,
+          group: { id: GROUP },
+          bookings: [free, booking({ id: "B-2", priceEur: 0 })],
+        },
+        TENANT_ROW,
+        NOW,
+      );
+      expect(view).to.include({ paid: false, amountEur: null });
+      expect(view.booking.priceEur).to.equal(0);
+      expect(view.group).to.include({ paid: false, priceEur: 0 });
+    });
+
+    it("leaves a price it does not know unknown", function () {
+      const unknown = booking({ status: "payment_due", priceEur: null });
+      const view = formView(
+        {
+          booking: unknown,
+          group: { id: GROUP },
+          bookings: [unknown, booking({ id: "B-2", priceEur: 0 })],
+        },
+        TENANT_ROW,
+        NOW,
+      );
+      expect(view.booking.priceEur).to.equal(null);
+      expect(view.group.priceEur).to.equal(null);
     });
   });
 

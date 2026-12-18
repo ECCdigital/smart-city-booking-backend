@@ -1,3 +1,9 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger(
+  "01-08-2023-convert-user-ids-to-lowercase",
+);
+
 module.exports = {
   name: "01-08-2023-convert-user-ids-to-lowercase",
 
@@ -194,7 +200,7 @@ module.exports = {
   },
 
   down: async function (mongoose) {
-    console.log(
+    logger.warn(
       "This migration cannot be reverted as the original case of the IDs is not stored",
     );
   },

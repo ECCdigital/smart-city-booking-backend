@@ -314,8 +314,12 @@
             type: object
             properties:
               paymentMethod:
-                type: string
-                description: How the booking was paid, e.g. `TRANSFER` or `CASH`
+                allOf:
+                  - $ref: "#/components/schemas/PaymentMethod"
+                nullable: true
+                description: >-
+                  How the booking was paid, one of the listed codes, case
+                  counts. Absent, `null` or empty pays it without a method
               timePaid:
                 type: integer
                 description: The moment of the payment as a Unix timestamp in milliseconds; now if omitted
@@ -324,8 +328,10 @@
         description: "Booking paid (`success: true`, `data: null`, `errors: []`)"
       "400":
         description: >-
-          `ValidationError` - the stored booking does not pass the booking
-          schema, so nothing was paid; `details` name field and code
+          `payment_method_invalid` - the payment method is not one of the
+          list (params carry `value` and the `allowed` codes), so nothing was
+          paid. `ValidationError` - the stored booking does not pass the
+          booking schema, so nothing was paid; `details` name field and code
       "401":
         description: Not authenticated
       "403":
@@ -503,6 +509,10 @@
                       items: { type: string }
                     timeBegin: { type: number, nullable: true }
                     timeEnd: { type: number, nullable: true }
+                    priceEur:
+                      type: number
+                      nullable: true
+                      description: What the booking costs, 0 for a free one; `null` where no price is recorded
                 tenantName: { type: string }
                 group:
                   type: object
@@ -515,6 +525,10 @@
                     paid: { type: boolean }
                     paidCount: { type: integer }
                     amountEur: { type: number, nullable: true }
+                    priceEur:
+                      type: number
+                      nullable: true
+                      description: What the dates still open cost together, 0 where all are free; `null` where one has no price recorded
                 paid: { type: boolean }
                 amountEur: { type: number, nullable: true }
                 withdrawalOffered: { type: boolean }

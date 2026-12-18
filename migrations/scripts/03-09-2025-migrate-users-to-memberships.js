@@ -1,8 +1,13 @@
+const createComponentLogger = require("../../src/middleware/logger");
+const { personHash } = require("../../src/middleware/log-hash");
+
+const logger = createComponentLogger("03-09-2025-migrate-users-to-memberships");
+
 module.exports = {
   name: "03-09-2025-migrate-users-to-memberships",
 
   up: async function (mongoose) {
-    console.log("Starting migration of users to memberships...");
+    logger.info("Starting migration of users to memberships...");
 
     // Get Tenant model
     const Tenant = mongoose.model("Tenant");
@@ -10,7 +15,7 @@ module.exports = {
 
     // Get all tenants
     const tenants = await Tenant.find({}).lean();
-    console.log(`Found ${tenants.length} tenants to process`);
+    logger.info(`Found ${tenants.length} tenants to process`);
 
     let totalUsers = 0;
     let migratedUsers = 0;
@@ -21,12 +26,15 @@ module.exports = {
 
     // Process each tenant
     for (const tenant of tenants) {
-      console.log(`Processing tenant: ${tenant.id} (${tenant.name})`);
+      logger.info({ tenantId: tenant.id }, "Processing tenant");
 
       // Process regular users if they exist
       if (tenant.users && tenant.users.length > 0) {
         totalUsers += tenant.users.length;
-        console.log(`  Found ${tenant.users.length} users to migrate`);
+        logger.info(
+          { tenantId: tenant.id },
+          `Found ${tenant.users.length} users to migrate`,
+        );
 
         // Process each user in the tenant
         for (const user of tenant.users) {
@@ -38,8 +46,9 @@ module.exports = {
             });
 
             if (existingMembership) {
-              console.log(
-                `  Membership already exists for user ${user.userId} in tenant ${tenant.id}, skipping`,
+              logger.info(
+                { tenantId: tenant.id, userHash: personHash(user.userId) },
+                "Membership already exists, skipping",
               );
               skippedUsers++;
               continue;
@@ -56,25 +65,31 @@ module.exports = {
 
             await membership.save();
             migratedUsers++;
-            console.log(
-              `  Created membership for user ${user.userId} in tenant ${tenant.id}`,
+            logger.info(
+              { tenantId: tenant.id, userHash: personHash(user.userId) },
+              "Created membership",
             );
           } catch (error) {
-            console.error(
-              `  Error migrating user ${user.userId} in tenant ${tenant.id}:`,
-              error.message,
+            logger.error(
+              {
+                err: error,
+                tenantId: tenant.id,
+                userHash: personHash(user.userId),
+              },
+              "Error migrating user",
             );
           }
         }
       } else {
-        console.log(`  No regular users found for tenant ${tenant.id}`);
+        logger.info({ tenantId: tenant.id }, "No regular users found");
       }
 
       // Process owner user IDs
       if (tenant.ownerUserIds && tenant.ownerUserIds.length > 0) {
         totalOwners += tenant.ownerUserIds.length;
-        console.log(
-          `  Found ${tenant.ownerUserIds.length} owner users to process for tenant ${tenant.id}`,
+        logger.info(
+          { tenantId: tenant.id },
+          `Found ${tenant.ownerUserIds.length} owner users to process`,
         );
 
         for (const ownerId of tenant.ownerUserIds) {
@@ -93,12 +108,14 @@ module.exports = {
                   { $set: { owner: true } },
                 );
                 updatedOwners++;
-                console.log(
-                  `  Updated existing membership for owner ${ownerId} in tenant ${tenant.id}`,
+                logger.info(
+                  { tenantId: tenant.id, userHash: personHash(ownerId) },
+                  "Updated existing membership for owner",
                 );
               } else {
-                console.log(
-                  `  Membership for owner ${ownerId} in tenant ${tenant.id} already has owner=true`,
+                logger.info(
+                  { tenantId: tenant.id, userHash: personHash(ownerId) },
+                  "Membership for owner already has owner=true",
                 );
               }
             } else {
@@ -114,19 +131,24 @@ module.exports = {
 
               await membership.save();
               migratedOwners++;
-              console.log(
-                `  Created membership for owner ${ownerId} in tenant ${tenant.id} with owner=true`,
+              logger.info(
+                { tenantId: tenant.id, userHash: personHash(ownerId) },
+                "Created membership for owner with owner=true",
               );
             }
           } catch (error) {
-            console.error(
-              `  Error processing owner ${ownerId} in tenant ${tenant.id}:`,
-              error.message,
+            logger.error(
+              {
+                err: error,
+                tenantId: tenant.id,
+                userHash: personHash(ownerId),
+              },
+              "Error processing owner",
             );
           }
         }
       } else {
-        console.log(`  No owner users found for tenant ${tenant.id}`);
+        logger.info({ tenantId: tenant.id }, "No owner users found");
       }
     }
 
@@ -135,19 +157,22 @@ module.exports = {
       { $unset: { users: 1, ownerUserIds: 1 } },
       { runValidators: false, strict: false },
     );
-    console.log("\nMigration summary:");
-    console.log(`Total tenants processed: ${tenants.length}`);
-    console.log(`Total users found: ${totalUsers}`);
-    console.log(`Users migrated: ${migratedUsers}`);
-    console.log(`Users skipped (already had membership): ${skippedUsers}`);
-    console.log(`Total owner users processed: ${totalOwners}`);
-    console.log(`Owner memberships created: ${migratedOwners}`);
-    console.log(`Owner memberships updated: ${updatedOwners}`);
-    console.log("Migration completed successfully");
+    logger.info(
+      {
+        tenantsProcessed: tenants.length,
+        usersFound: totalUsers,
+        usersMigrated: migratedUsers,
+        usersSkipped: skippedUsers,
+        ownersProcessed: totalOwners,
+        ownerMembershipsCreated: migratedOwners,
+        ownerMembershipsUpdated: updatedOwners,
+      },
+      "Migration of users to memberships completed",
+    );
   },
 
   down: async function (mongoose) {
-    console.log(
+    logger.info(
       "Reverting migration: removing memberships created from tenant users and resetting owner flags",
     );
 
@@ -171,8 +196,9 @@ module.exports = {
 
           if (result.deletedCount > 0) {
             removedCount++;
-            console.log(
-              `Removed membership for user ${user.userId} in tenant ${tenant.id}`,
+            logger.info(
+              { tenantId: tenant.id, userHash: personHash(user.userId) },
+              "Removed membership",
             );
           }
         }
@@ -195,8 +221,9 @@ module.exports = {
 
             if (result.modifiedCount > 0) {
               resetOwnerCount++;
-              console.log(
-                `Reset owner flag for user ${ownerId} in tenant ${tenant.id}`,
+              logger.info(
+                { tenantId: tenant.id, userHash: personHash(ownerId) },
+                "Reset owner flag",
               );
             }
           } else {
@@ -208,8 +235,9 @@ module.exports = {
 
             if (result.deletedCount > 0) {
               removedCount++;
-              console.log(
-                `Removed membership for owner ${ownerId} in tenant ${tenant.id}`,
+              logger.info(
+                { tenantId: tenant.id, userHash: personHash(ownerId) },
+                "Removed membership for owner",
               );
             }
           }
@@ -217,7 +245,9 @@ module.exports = {
       }
     }
 
-    console.log(`Total memberships removed: ${removedCount}`);
-    console.log(`Total owner flags reset: ${resetOwnerCount}`);
+    logger.info(
+      { membershipsRemoved: removedCount, ownerFlagsReset: resetOwnerCount },
+      "Reverting the migration of users to memberships completed",
+    );
   },
 };
