@@ -524,6 +524,10 @@
                       items: { type: string }
                     timeBegin: { type: number, nullable: true }
                     timeEnd: { type: number, nullable: true }
+                    priceEur:
+                      type: number
+                      nullable: true
+                      description: What the booking costs, 0 for a free one; `null` where no price is recorded
                 tenantName: { type: string }
                 group:
                   type: object
@@ -536,6 +540,10 @@
                     paid: { type: boolean }
                     paidCount: { type: integer }
                     amountEur: { type: number, nullable: true }
+                    priceEur:
+                      type: number
+                      nullable: true
+                      description: What the dates still open cost together, 0 where all are free; `null` where one has no price recorded
                 paid: { type: boolean }
                 amountEur: { type: number, nullable: true }
                 withdrawalOffered: { type: boolean }
