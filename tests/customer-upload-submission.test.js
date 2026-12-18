@@ -1208,9 +1208,14 @@ describe("customer uploads: handing in later", function () {
       });
 
       afterEach(async function () {
-        log?.stop();
-        log = null;
-        await served.close();
+        // A line that breaks the field schema throws here; the server
+        // closes all the same.
+        try {
+          log?.stop();
+        } finally {
+          log = null;
+          await served.close();
+        }
       });
 
       /** Hands in `files` under one request id, every line caught. */

@@ -735,8 +735,13 @@ describe("customer uploads: with the checkout", function () {
           log.lines.map((line) => [line.log_event, line.msg, "request-1765"]),
         );
       } finally {
-        log.stop();
-        await served.close();
+        // A line that breaks the field schema throws here; the server
+        // closes all the same.
+        try {
+          log.stop();
+        } finally {
+          await served.close();
+        }
       }
     });
   });
