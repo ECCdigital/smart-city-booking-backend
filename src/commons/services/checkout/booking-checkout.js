@@ -181,7 +181,9 @@ async function isPaymentProviderUsable({ tenantId, paymentProvider, policy }) {
  * The refusal of a checkout to be paid at once whose provider is not
  * available (ECCdigital/tickets#1731), raised before anything is stored:
  * stored, the booking would occupy the period unpaid, and the customer
- * could not book it with another provider.
+ * could not book it with another provider. A series found to be paid at
+ * once only after its members are stored takes them back first
+ * (ECCdigital/tickets#1779).
  */
 function paymentProviderUnavailable(paymentProvider) {
   return new CheckoutError({
@@ -895,10 +897,10 @@ async function bookGroup(
   // Whether the group is to be paid at once, only all its members say, and
   // below each is stored before the next is prepared. So where the provider
   // is not available, they are all prepared once ahead.
-  if (
-    !simulate &&
-    !(await isPaymentProviderUsable({ tenantId, paymentProvider, policy }))
-  ) {
+  const providerUsable =
+    simulate ||
+    (await isPaymentProviderUsable({ tenantId, paymentProvider, policy }));
+  if (!providerUsable) {
     const prepared = [];
     await forEachAttempt(async (bookingAttempt) => {
       prepared.push(
@@ -953,6 +955,22 @@ async function bookGroup(
     bookingOfAttempt.set(bookingAttempt, booking);
   });
 
+  /** Every member and its files back, where the group does not come about. */
+  const rollbackMembers = async () => {
+    if (simulate) return;
+    for (const booking of allBookings) {
+      await rollback(tenantId, booking);
+    }
+  };
+
+  // The pre-check's decision again, on the members as stored: whether they
+  // are to be paid at once may have changed since, as a bookable switched
+  // to automatic confirmation (ECCdigital/tickets#1779).
+  if (!providerUsable && needsGroupPayment(allBookings)) {
+    await rollbackMembers();
+    throw paymentProviderUnavailable(paymentProvider);
+  }
+
   if (uploads.length > 0) {
     try {
       const references = await CustomerUploadService.storeAtGroupCheckout({
@@ -974,14 +992,6 @@ async function bookGroup(
       throw err;
     }
   }
-
-  /** Every member and its files back, where the group does not come about. */
-  const rollbackMembers = async () => {
-    if (simulate) return;
-    for (const booking of allBookings) {
-      await rollback(tenantId, booking);
-    }
-  };
 
   let uniqueId;
   try {
