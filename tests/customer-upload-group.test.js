@@ -436,6 +436,25 @@ describe("customer uploads: one proof for several bookings of a group", function
       }
     });
 
+    it("keeps no file where the payment provider is not available", async function () {
+      h.tenant.applications = [
+        { type: "payment", id: "giroCockpit", active: false },
+      ];
+
+      const res = await groupCheckout([
+        {
+          key: "card",
+          targets: [
+            { attempt: 0, fieldId: CHECKOUT_FIELD.id },
+            { attempt: 1, fieldId: CHECKOUT_FIELD.id },
+          ],
+        },
+      ]);
+
+      expectRefused(res, "checkout.payment_provider_unavailable");
+      expectNothingStored();
+    });
+
     it("lets the file count for another field of another booking", async function () {
       const res = await groupCheckout([
         {

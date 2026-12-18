@@ -58,6 +58,14 @@ function requiresInvoicePermission(policy) {
 }
 
 /**
+ * Whether a booking to be paid at once requires a payment provider that is
+ * available. The administration's booking starts no payment.
+ */
+function requiresAvailablePaymentProvider(policy) {
+  return policy === CheckoutPolicy.SELF_SERVICE;
+}
+
+/**
  * Whether admin overrides (booking status, payment method, internal comments,
  * provisioned locker/access info, cancellation-policy override) are accepted.
  */
@@ -81,6 +89,7 @@ module.exports = {
   bookWithoutDiscount,
   resolvesMandatoryAddons,
   requiresInvoicePermission,
+  requiresAvailablePaymentProvider,
   acceptsAdminOverrides,
   acceptsManualPrice,
 };
