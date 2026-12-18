@@ -525,6 +525,9 @@ describe("media maintenance", () => {
           }
           return sourceBytes.get(key);
         }),
+        delete: sandbox.stub().callsFake(async ({ key }) => {
+          sourceBytes.delete(key);
+        }),
       };
 
       target = {
@@ -538,6 +541,17 @@ describe("media maintenance", () => {
             throw new StorageNotFoundError({ provider: "s3", key });
           }
           return { size: targetBytes.get(key).length };
+        }),
+        getBuffer: sandbox.stub().callsFake(async ({ key }) => {
+          if (!targetBytes.has(key)) {
+            throw new StorageNotFoundError({ provider: "s3", key });
+          }
+          return targetBytes.get(key);
+        }),
+        deletePrefix: sandbox.stub().callsFake(async ({ prefix }) => {
+          for (const key of [...targetBytes.keys()]) {
+            if (key.startsWith(`${prefix}/`)) targetBytes.delete(key);
+          }
         }),
       };
 
@@ -577,6 +591,119 @@ describe("media maintenance", () => {
       ]);
     });
 
+    it("removes the old copy at the source once the medium has moved", async () => {
+      const report = await relocate({ to: "s3" });
+
+      assert.strictEqual(report.errors.length, 0, report.errors[0]?.message);
+      assert.strictEqual(sourceBytes.size, 0);
+      assert.ok(
+        source.delete.firstCall.calledAfter(setStorageProvider.lastCall),
+      );
+
+      // The report names every file it removed, and where from.
+      for (const key of [ORIGINAL_KEY, THUMB_KEY]) {
+        assert.ok(
+          report.notes.some((note) =>
+            note.includes(`removed nextcloud:${key} (media:media-1)`),
+          ),
+          `no note for ${key}: ${report.notes.join(" | ")}`,
+        );
+      }
+    });
+
+    it("leaves the source untouched when copying to the target fails", async () => {
+      target.put.callsFake(async ({ key }) => {
+        throw new Error(`s3 refused ${key}`);
+      });
+
+      const report = await relocate({ to: "s3" });
+
+      assert.strictEqual(report.processed, 0);
+      assert.strictEqual(report.errors.length, 1);
+      assert.match(report.errors[0].message, /s3 refused/);
+      assert.strictEqual(setStorageProvider.callCount, 0);
+      assert.strictEqual(source.delete.callCount, 0);
+      assert.deepStrictEqual(sourceBytes.get(ORIGINAL_KEY), ORIGINAL);
+      assert.deepStrictEqual(sourceBytes.get(THUMB_KEY), THUMB);
+    });
+
+    it("keeps the source when the target does not hand back the copied bytes", async () => {
+      // Same size, other bytes — only reading the copy back catches it.
+      target.getBuffer.callsFake(async ({ key }) =>
+        Buffer.alloc(targetBytes.get(key).length),
+      );
+
+      const report = await relocate({ to: "s3" });
+
+      assert.strictEqual(report.processed, 0);
+      assert.strictEqual(report.errors.length, 1);
+      assert.match(report.errors[0].message, /does not read back/);
+      assert.strictEqual(setStorageProvider.callCount, 0);
+      assert.strictEqual(source.delete.callCount, 0);
+    });
+
+    it("keeps the source when the flip fails", async () => {
+      setStorageProvider.rejects(new Error("Media not found for update."));
+
+      const report = await relocate({ to: "s3" });
+
+      assert.strictEqual(report.processed, 0);
+      assert.strictEqual(report.errors.length, 1);
+      assert.strictEqual(source.delete.callCount, 0);
+      assert.strictEqual(sourceBytes.size, 2);
+    });
+
+    it("names every file of the old copy it could not remove", async () => {
+      source.delete.callsFake(async ({ key }) => {
+        if (key === ORIGINAL_KEY) throw new Error("nextcloud is down");
+        sourceBytes.delete(key);
+      });
+
+      const report = await relocate({ to: "s3" });
+
+      // The medium has moved; what is left behind is an error to act on.
+      assert.strictEqual(setStorageProvider.callCount, 1);
+      assert.strictEqual(report.processed, 1);
+      assert.strictEqual(report.errors.length, 1);
+      assert.strictEqual(report.errors[0].subject, `nextcloud:${ORIGINAL_KEY}`);
+      assert.match(
+        report.errors[0].message,
+        /media:media-1.*nextcloud is down/,
+      );
+      assert.ok(
+        report.notes.some((note) =>
+          note.includes(`removed nextcloud:${THUMB_KEY}`),
+        ),
+      );
+      assert.ok(sourceBytes.has(ORIGINAL_KEY));
+      assert.ok(!sourceBytes.has(THUMB_KEY));
+    });
+
+    it("never removes anything when the source is the target", async () => {
+      // A medium without a recorded provider resolves to the configured one —
+      // which may be the very target.
+      storage.getStorageProvider.callsFake((name) =>
+        name === "nextcloud" ? source : target,
+      );
+      target.delete = sandbox.stub().resolves();
+      targetBytes = new Map(sourceBytes);
+      MediaManager.getAllMedia.resolves([
+        movableMedium({ storage: { key: ORIGINAL_KEY } }),
+      ]);
+
+      const report = await relocate({ to: "s3" });
+
+      assert.strictEqual(target.delete.callCount, 0);
+      assert.strictEqual(source.delete.callCount, 0);
+      assert.strictEqual(report.errors.length, 0, report.errors[0]?.message);
+      assert.deepStrictEqual(targetBytes.get(ORIGINAL_KEY), ORIGINAL);
+      assert.deepStrictEqual(targetBytes.get(THUMB_KEY), THUMB);
+      assert.ok(
+        report.notes.some((note) => /media:media-1.*already.*s3/.test(note)),
+        report.notes.join(" | "),
+      );
+    });
+
     it("only fetches media that are not at the target yet", async () => {
       await relocate({ to: "s3" });
 
@@ -611,6 +738,36 @@ describe("media maintenance", () => {
       assert.strictEqual(report.processed, 1);
       assert.strictEqual(target.put.callCount, 0);
       assert.strictEqual(setStorageProvider.callCount, 0);
+      assert.strictEqual(source.delete.callCount, 0);
+    });
+
+    it("names every file a real run would remove in a dry run", async () => {
+      const report = await relocate({ to: "s3", dryRun: true });
+
+      for (const key of [ORIGINAL_KEY, THUMB_KEY]) {
+        assert.ok(
+          report.notes.some((note) =>
+            note.includes(`would remove nextcloud:${key} (media:media-1)`),
+          ),
+          `no note for ${key}: ${report.notes.join(" | ")}`,
+        );
+      }
+    });
+
+    it("leaves no copy on any provider once a moved medium is deleted", async () => {
+      const medium = movableMedium();
+      MediaManager.getAllMedia.resolves([medium]);
+      sandbox.stub(MediaManager, "removeMedia").resolves(true);
+
+      await relocate({ to: "s3" });
+      // The deletion deadline deletes the medium as it now reads: at s3.
+      await MediaService.deleteMedia({
+        ...medium,
+        storage: { ...medium.storage, provider: "s3" },
+      });
+
+      assert.strictEqual(sourceBytes.size, 0);
+      assert.strictEqual(targetBytes.size, 0);
     });
 
     it("reports missing source bytes in a dry run", async () => {
@@ -735,6 +892,7 @@ describe("media maintenance", () => {
         assert.strictEqual(report.errors.length, 0, report.errors[0]?.message);
         assert.strictEqual(report.processed, 1);
         assert.deepStrictEqual(targetBytes.get(UPLOAD_KEY), blob);
+        assert.ok(!sourceBytes.has(UPLOAD_KEY));
         assert.strictEqual(
           target.put.firstCall.args[0].contentType,
           "application/octet-stream",
