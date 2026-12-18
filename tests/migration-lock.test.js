@@ -275,17 +275,30 @@ describe("migration runner: the lock against parallel runs", function () {
   });
 
   it("writes its lines through the central logger, in the field schema (ECCdigital/tickets#1768)", async function () {
-    // A lock of another runner that runs out shortly: the runner waits,
-    // takes it over and runs the pending migration.
+    // A lock of another runner, valid for long: the runner finds it held
+    // and waits. Only then does the other runner give it back, so the
+    // runner takes it over and runs the pending migration - however slow
+    // the process is.
     const w = world({
       MigrationLock: [
         {
           _id: "migrations",
           owner: "runner-a",
-          expiresAt: new Date(Date.now() + 20).toISOString(),
+          expiresAt: new Date(Date.now() + 60 * 1000).toISOString(),
         },
       ],
     });
+    const lockModel = w.connection.model("MigrationLock");
+    const acquire = lockModel.findOneAndUpdate;
+    let attempts = 0;
+    lockModel.findOneAndUpdate = async (...args) => {
+      try {
+        return await acquire.apply(lockModel, args);
+      } finally {
+        attempts += 1;
+        if (attempts === 1) w.locks.splice(0);
+      }
+    };
     const migrations = [{ name: "02-01-2025-next", up: async () => {} }];
 
     const log = captureLogLines();
