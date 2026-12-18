@@ -17,6 +17,7 @@ const MediaManager = require("../src/commons/data-managers/media-manager");
 const {
   installInMemoryMailTransport,
 } = require("./helpers/in-memory-mail-transport");
+const { captureLogLines } = require("./helpers/log-lines");
 const {
   TENANT,
   GROUP,
@@ -163,6 +164,116 @@ describe("mail: customer uploads to the staff", function () {
       await notice();
 
       expect(sent).to.have.length(1);
+    });
+  });
+
+  describe("the log lines name the booking (ECCdigital/tickets#1768)", function () {
+    let log;
+
+    beforeEach(function () {
+      log = captureLogLines();
+    });
+
+    afterEach(function () {
+      log.stop();
+    });
+
+    const withUploads = (settings = {}) =>
+      tenant({
+        customerUploads: {
+          enabled: true,
+          notifyRoleIds: ["role-pruefung"],
+          ...settings,
+        },
+      });
+
+    const sendLines = () =>
+      log.lines
+        .filter((line) => line.log_event === "mail.send")
+        .map(({ mail_type, booking_id, group_id, result }) => ({
+          mail_type,
+          booking_id,
+          group_id,
+          result,
+        }));
+
+    it("CUSTOMER_UPLOAD_OVERDUE writes its mail.send with the booking", async function () {
+      given({ theTenant: withUploads() });
+
+      await mailService.notify("CUSTOMER_UPLOAD_OVERDUE", {
+        tenantId: TENANT,
+        bookingId: "B-1",
+        fieldLabels: ["Vereinsausweis"],
+      });
+
+      expect(sendLines()).to.deep.equal([
+        {
+          mail_type: "CUSTOMER_UPLOAD_OVERDUE",
+          booking_id: "B-1",
+          group_id: undefined,
+          result: "ok",
+        },
+      ]);
+    });
+
+    it("CUSTOMER_UPLOAD_SUBMITTED writes its mail.send with the booking", async function () {
+      given({ theTenant: withUploads() });
+
+      await mailService.notify("CUSTOMER_UPLOAD_SUBMITTED", {
+        tenantId: TENANT,
+        bookingId: "B-1",
+        fieldLabels: ["Vereinsausweis"],
+      });
+
+      expect(sendLines()).to.deep.equal([
+        {
+          mail_type: "CUSTOMER_UPLOAD_SUBMITTED",
+          booking_id: "B-1",
+          group_id: undefined,
+          result: "ok",
+        },
+      ]);
+    });
+
+    it("CUSTOMER_UPLOAD_SUBMITTED of a group writes one mail.send per booking, each with the group", async function () {
+      given({ theTenant: withUploads() });
+
+      await mailService.notify("CUSTOMER_UPLOAD_SUBMITTED", {
+        tenantId: TENANT,
+        bookingId: "G-1",
+        groupBookingId: GROUP,
+        bookingIds: ["G-1", "G-2"],
+        fieldLabels: ["Vereinsausweis"],
+      });
+
+      expect(sendLines()).to.deep.equal(
+        ["G-1", "G-2"].map((id) => ({
+          mail_type: "CUSTOMER_UPLOAD_SUBMITTED",
+          booking_id: id,
+          group_id: GROUP,
+          result: "ok",
+        })),
+      );
+    });
+
+    it("a notice to nobody names the tenant, the type and the booking", async function () {
+      given({ theTenant: withUploads({ notifyRoleIds: [] }) });
+
+      await mailService.notify("CUSTOMER_UPLOAD_OVERDUE", {
+        tenantId: TENANT,
+        bookingId: "B-1",
+        fieldLabels: ["Vereinsausweis"],
+      });
+
+      const nobody = log.lines.filter((line) =>
+        /nobody to tell/.test(line.msg),
+      );
+      expect(nobody).to.have.length(1);
+      expect(nobody[0]).to.include({
+        tenant_id: TENANT,
+        mail_type: "CUSTOMER_UPLOAD_OVERDUE",
+        booking_id: "B-1",
+      });
     });
   });
 

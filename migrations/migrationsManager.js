@@ -1,15 +1,12 @@
 const fs = require("fs");
 const path = require("path");
 
-const bunyan = require("bunyan");
 const mongoose = require("mongoose");
 
+const createComponentLogger = require("../src/middleware/logger");
 const { withMigrationLock } = require("./lib/migration-lock");
 
-const defaultLogger = bunyan.createLogger({
-  name: "migrationsManager.js",
-  level: process.env.LOG_LEVEL,
-});
+const defaultLogger = createComponentLogger("migrations-manager");
 
 const migrationSchema = new mongoose.Schema({
   name: {
@@ -97,14 +94,20 @@ async function runMigrations(mongoose, options = {}) {
     for (const migration of allMigrations) {
       if (!executedNames.includes(migration.name)) {
         assertHeld();
-        logger.info(`Starting migration: ${migration.name}`);
+        logger.info(
+          { migrationName: migration.name },
+          `Starting migration: ${migration.name}`,
+        );
         await migration.up(mongoose);
 
         // Never record under a lock another runner may hold by now; the
         // migrations are repeatable, so the next run picks this one up again.
         assertHeld();
         await migrationModel.create({ name: migration.name });
-        logger.info(`Migration completed : ${migration.name}`);
+        logger.info(
+          { migrationName: migration.name },
+          `Migration completed: ${migration.name}`,
+        );
       }
     }
   });
@@ -130,9 +133,15 @@ async function rollbackUnderLock(mongoose, name) {
     if (migration && migration.down) {
       await migration.down(mongoose);
       await Migration.deleteOne({ name: migration.name });
-      console.log(`Migration restored ${migration.name}`);
+      defaultLogger.info(
+        { migrationName: migration.name },
+        `Migration restored ${migration.name}`,
+      );
     } else {
-      console.log(`Migration not found: ${name}`);
+      defaultLogger.warn(
+        { migrationName: name },
+        `Migration not found: ${name}`,
+      );
     }
     return;
   }
@@ -140,10 +149,16 @@ async function rollbackUnderLock(mongoose, name) {
   for (const migration of allMigrations) {
     const executed = await Migration.findOne({ name: migration.name });
     if (executed && migration.down) {
-      console.log(`Reset migration ${migration.name}`);
+      defaultLogger.info(
+        { migrationName: migration.name },
+        `Reset migration ${migration.name}`,
+      );
       await migration.down(mongoose);
       await Migration.deleteOne({ name: migration.name });
-      console.log(`Migration rested: ${migration.name}`);
+      defaultLogger.info(
+        { migrationName: migration.name },
+        `Migration reset: ${migration.name}`,
+      );
     }
   }
 }
