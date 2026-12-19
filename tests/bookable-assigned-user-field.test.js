@@ -23,6 +23,7 @@ const {
   BookableManager,
 } = require("../src/commons/data-managers/bookable-manager");
 const BookableModel = require("../src/commons/data-managers/models/bookableModel");
+const { Bookable } = require("../src/commons/entities/bookable/bookable");
 
 const ASSIGNEE = "hallenwart@example.test";
 const OTHER_ASSIGNEE = "platzwart@example.test";
@@ -45,6 +46,7 @@ describe("the assigned user of a bookable is set with the bookable", function ()
 
   let h;
   let written;
+  let options;
 
   before(async function () {
     h = await installHarness({ bookables: bookables() });
@@ -55,8 +57,10 @@ describe("the assigned user of a bookable is set with the bookable", function ()
       bookables: h.bookables,
     });
     BookableManager.storeBookable.restore();
-    sinon.stub(BookableManager, "storeBookable").callsFake(async (entity) => {
+    sinon.stub(BookableManager, "storeBookable").callsFake(async (...args) => {
+      const [entity] = args;
       written.push({ ...entity });
+      options.push(args[2]);
       h.bookables[entity.id] = bookable({ ...entity });
       return entity;
     });
@@ -69,6 +73,7 @@ describe("the assigned user of a bookable is set with the bookable", function ()
 
   beforeEach(function () {
     written = [];
+    options = [];
     Object.assign(h.bookables, bookables());
   });
 
@@ -103,6 +108,23 @@ describe("the assigned user of a bookable is set with the bookable", function ()
     expect(written.map((b) => b.assignedUserId)).to.deep.equal(["", ASSIGNEE]);
   });
 
+  it("is stored in the form of the account ids, whatever case the body names", async function () {
+    const named = ASSIGNEE.toUpperCase();
+    const created = await call("post", `/api/${TENANT}/bookables`, OWNER, {
+      title: "Neu",
+      type: "room",
+      assignedUserId: named,
+    });
+    expect(created.body.assignedUserId).to.equal(ASSIGNEE);
+    const updated = await call(
+      "put",
+      `/api/${TENANT}/bookables`,
+      OWNER,
+      stored({ assignedUserId: named }),
+    );
+    expect(updated.body.assignedUserId).to.equal(ASSIGNEE);
+  });
+
   it("is changed by whoever may update the bookable: the administration and the member with updateOwn on their own", async function () {
     for (const userId of [OWNER, CREATOR]) {
       const res = await call(
@@ -123,6 +145,7 @@ describe("the assigned user of a bookable is set with the bookable", function ()
     const kept = await call("put", `/api/${TENANT}/bookables`, OWNER, body);
     expect(kept.status).to.equal(201);
     expect(kept.body.assignedUserId).to.equal(ASSIGNEE);
+    expect(options).to.deep.equal([{ keepAssignedUser: true }]);
 
     for (const none of [null, "", "  ", 7]) {
       h.bookables.hall = bookables().hall;
@@ -134,6 +157,7 @@ describe("the assigned user of a bookable is set with the bookable", function ()
       );
       expect(res.status, String(none)).to.equal(201);
       expect(res.body.assignedUserId, String(none)).to.equal("");
+      expect(options.at(-1)).to.deep.equal({ keepAssignedUser: false });
     }
   });
 
@@ -171,6 +195,22 @@ describe("the assigned user of a bookable follows a changed user id", function (
     ]);
   });
 
+  it("finds the assignments of an account whose own id is in another case", async function () {
+    const distinct = sinon.stub(BookableModel, "distinct").resolves(["hall"]);
+    const update = sinon.stub(BookableModel, "updateMany").resolves();
+    const older = "Hallenwart@Example.test";
+
+    await BookableManager.getBookableIdsNaming(TENANT, "assignedUserId", older);
+    expect(distinct.firstCall.args[1]).to.deep.equal({
+      tenantId: TENANT,
+      assignedUserId: ASSIGNEE,
+    });
+    await BookableManager.reassignAssignedUserId(older, OTHER_ASSIGNEE);
+    expect(update.firstCall.args[0]).to.deep.equal({
+      assignedUserId: ASSIGNEE,
+    });
+  });
+
   it("an empty field names nobody: no user, no bookable", async function () {
     const distinct = sinon.stub(BookableModel, "distinct").resolves(["x"]);
     for (const nobody of ["", null, undefined]) {
@@ -183,5 +223,42 @@ describe("the assigned user of a bookable follows a changed user id", function (
       ).to.deep.equal([]);
     }
     expect(distinct.called).to.equal(false);
+  });
+});
+
+describe("an edit that names no assigned user writes none", function () {
+  afterEach(function () {
+    sinon.restore();
+  });
+
+  const writeOf = async (existing, ...options) => {
+    sinon
+      .stub(BookableModel, "findOne")
+      .returns({ lean: async () => existing });
+    const updateOne = sinon.stub(BookableModel, "updateOne").resolves({});
+    await BookableManager.storeBookable(
+      new Bookable({
+        id: "hall",
+        tenantId: TENANT,
+        title: "Halle",
+        type: "room",
+        assignedUserId: ASSIGNEE,
+      }),
+      ...options,
+    );
+    return updateOne.firstCall.args[1];
+  };
+
+  it("so one changed or taken away since the edit was read stands", async function () {
+    const update = await writeOf({}, true, { keepAssignedUser: true });
+    expect(update).to.not.have.property("assignedUserId");
+    expect(update.title).to.equal("Halle");
+  });
+
+  it("while an edit that names one, and a new bookable, carry it", async function () {
+    expect((await writeOf({})).assignedUserId).to.equal(ASSIGNEE);
+    sinon.restore();
+    const inserted = await writeOf(null, true, { keepAssignedUser: true });
+    expect(inserted.assignedUserId).to.equal(ASSIGNEE);
   });
 });

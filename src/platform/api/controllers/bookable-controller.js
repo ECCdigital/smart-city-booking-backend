@@ -44,6 +44,7 @@ const {
 } = require("../../../commons/services/supervision/review-transitions");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const { toList } = require("../../../commons/utilities/parser");
+const { normalizeUserId } = require("../../../commons/utilities/user-id-utils");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
@@ -292,7 +293,8 @@ class BookableController {
 
   /**
    * The assigned user (glossary "Zugewiesener User") a body names for a
-   * bookable: the trimmed id, or none for `null` and an empty value. A
+   * bookable: in the form of the account ids (`normalizeUserId`), or none
+   * for `null` and an empty value. A
    * body that leaves the field out keeps the stored one, so a client that
    * does not know the field never takes the assignment away.
    *
@@ -305,7 +307,7 @@ class BookableController {
     if (named === undefined) {
       return existingBookable?.assignedUserId ?? "";
     }
-    return typeof named === "string" ? named.trim() : "";
+    return typeof named === "string" ? normalizeUserId(named) : "";
   }
 
   /**
@@ -453,7 +455,11 @@ class BookableController {
         bookable,
         reachesOf(request),
       );
-      await BookableManager.storeBookable(bookable);
+      // Not named, not written: an assignment changed since the read above
+      // stands.
+      await BookableManager.storeBookable(bookable, true, {
+        keepAssignedUser: request.body.assignedUserId === undefined,
+      });
       await BookableController._submitPublicationWish(request, bookable);
       logger.info(`${tenant} -- Bookable ${bookable.id} updated`);
       response.status(201).send(bookable);

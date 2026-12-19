@@ -184,7 +184,7 @@ Create and update take `sortPriority` (glossary „Sortierpriorität“, ADR 000
 
 ### The assigned user of a bookable
 
-A bookable may name one **assigned user** in `assignedUserId` (a user id, empty by default): the person who decides the requests for this bookable without managing the bookings of the tenant, such as the club or the caretaker a room belongs to. Whoever may create or update the bookable sets it with `POST` / `PUT /api/:tenant/bookables`; a `PUT` that leaves the field out keeps the stored one, `null` or an empty value takes it away. The id is not checked against the users: an id nobody signs in with assigns nobody. Public answers and the bookable a booker finds in their booking never carry the field.
+A bookable may name one **assigned user** in `assignedUserId` (a user id, empty by default): the person who decides the requests for this bookable without managing the bookings of the tenant, such as the club or the caretaker a room belongs to. Whoever may create or update the bookable sets it with `POST` / `PUT /api/:tenant/bookables`; a `PUT` that leaves the field out keeps the stored one, `null` or an empty value takes it away. The id is stored trimmed and in lower case, as the account ids are, and is not checked against the users: an id nobody signs in with assigns nobody. Public answers and the bookable a booker finds in their booking never carry the field.
 
 The assigned user, a member of the tenant without any role:
 

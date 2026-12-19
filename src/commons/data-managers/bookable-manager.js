@@ -20,6 +20,7 @@ const {
 const {
   REVIEW_STATUS,
 } = require("../services/supervision/supervision-constants");
+const { normalizeUserId } = require("../utilities/user-id-utils");
 
 /**
  * Data Manager for Bookable objects.
@@ -478,9 +479,17 @@ class BookableManager {
    * Store a bookable (create or update)
    * @param {Bookable|Object} bookable Bookable to store
    * @param {boolean} upsert Whether to create if not exists
+   * @param {Object} [options]
+   * @param {boolean} [options.keepAssignedUser=false] The write names no
+   *   assigned user (glossary "Zugewiesener User"): the one stored stands,
+   *   also where it changed since the bookable was read
    * @returns {Promise<Bookable>} The stored bookable
    */
-  static async storeBookable(bookable, upsert = true) {
+  static async storeBookable(
+    bookable,
+    upsert = true,
+    { keepAssignedUser = false } = {},
+  ) {
     const bookableEntity =
       bookable instanceof Bookable ? bookable : new Bookable(bookable);
 
@@ -501,6 +510,9 @@ class BookableManager {
     const update = { ...bookableEntity };
     if (existingBookable) {
       delete update.review;
+      if (keepAssignedUser) {
+        delete update.assignedUserId;
+      }
     }
 
     await BookableModel.updateOne(
@@ -776,8 +788,8 @@ class BookableManager {
   ) {
     const options = session ? { session } : {};
     await BookableModel.updateMany(
-      { assignedUserId: previousUserId },
-      { $set: { assignedUserId: newUserId } },
+      { assignedUserId: normalizeUserId(previousUserId) },
+      { $set: { assignedUserId: normalizeUserId(newUserId) } },
       options,
     );
   }
@@ -787,7 +799,8 @@ class BookableManager {
    * the bookables assigned to them (`assignedUserId`, glossary
    * "Zugewiesener User"). The domain's read behind an owner key that goes
    * over the bookables (`OWNER_KEY` in the rights table): it answers ids
-   * alone and no record, so no reach narrows it.
+   * alone and no record, so no reach narrows it. Such a field holds the
+   * normalized id; an older account may still carry another case.
    *
    * @param {string} tenantId
    * @param {string} field - The field of the bookable that names the user.
@@ -802,7 +815,7 @@ class BookableManager {
     }
     return BookableModel.distinct("id", {
       tenantId,
-      [field]: userId,
+      [field]: normalizeUserId(userId),
       ...(ids && { id: { $in: ids } }),
     });
   }

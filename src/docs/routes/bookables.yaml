@@ -49,6 +49,17 @@
               isListedInCatalog:
                 type: boolean
                 description: „Im Katalog anzeigen“; without it, as `isPublic`
+              assignedUserId:
+                type: string
+                nullable: true
+                default: ""
+                description: >-
+                  The assigned user (glossary „Zugewiesener User“): the id of
+                  the member who decides the requests for this bookable
+                  without a booking role. Stored trimmed and in lower case,
+                  not checked against the users. An update
+                  (`PUT /api/{tenant}/bookables`) takes it too: left out, the
+                  stored one stays; `null` or an empty value takes it away
               location:
                 type: object
     responses:
