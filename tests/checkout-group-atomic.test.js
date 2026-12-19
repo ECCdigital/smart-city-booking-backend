@@ -148,8 +148,8 @@ describe("group checkout: booked as a whole or not at all", function () {
     expect([...h.store.keys()]).to.deep.equal([foreign]);
     expect(h.groups.size).to.equal(0);
     expect(mails()).to.deep.equal([]);
-    // Stored first to last, taken back last to first; no effect of the
-    // lifecycle ran in between.
+    // Stored first to last, taken back in the same order; no effect of
+    // the lifecycle ran in between.
     expect(h.takeEffects()).to.deep.equal([
       "store.save B2 requested",
       "store.save B3 requested",
@@ -336,5 +336,99 @@ describe("group checkout: booked as a whole or not at all", function () {
     expect(h.store.size).to.equal(1);
     expect(h.takeEffects()).to.deep.equal([]);
     expect(CouponService.decrementCouponUsage.callCount).to.equal(0);
+  });
+
+  describe("where the database fails in between", function () {
+    /** How often the coupon counts as used, by the real coupon service. */
+    let used;
+
+    beforeEach(function () {
+      used = 0;
+      CouponService.incrementCouponUsage.restore();
+      CouponService.decrementCouponUsage.restore();
+      sinon
+        .stub(CouponManager, "exists")
+        .callsFake(async (code) => code === COUPON);
+      sinon.stub(CouponManager, "incrementCouponUsage").callsFake(async () => {
+        used += 1;
+        return { id: COUPON };
+      });
+      sinon.stub(CouponManager, "decrementCouponUsage").callsFake(async () => {
+        used -= 1;
+        return { id: COUPON };
+      });
+    });
+
+    /** A slot of somebody else, booked without a coupon. */
+    const takenByNeighbour = async (day) => {
+      const booking = await h.manualBooking(
+        "single-room",
+        {},
+        { ...slot(day), name: "Norbert Nachbar", mail: NEIGHBOUR },
+      );
+      h.clearEffects();
+      return booking.id;
+    };
+
+    it("a member whose coupon cannot be counted is taken back with the earlier ones", async function () {
+      CouponManager.incrementCouponUsage
+        .onSecondCall()
+        .rejects(new Error("db gone"));
+
+      const res = await series("single-room", [0, 1, 2], {
+        couponCode: COUPON,
+      });
+
+      expect(res.body.success).to.equal(false);
+      expect(h.store.size).to.equal(0);
+      expect(h.groups.size).to.equal(0);
+      expect(mails()).to.deep.equal([]);
+      expect(used).to.equal(0);
+    });
+
+    it("a single booking whose coupon cannot be counted is taken back", async function () {
+      CouponManager.incrementCouponUsage.rejects(new Error("db gone"));
+
+      const res = await h
+        .api()
+        .post(`/api/v2/${TENANT}/checkout`)
+        .set(h.as(CUSTOMER))
+        .send(checkoutBody("single-room", { ...slot(0), couponCode: COUPON }));
+
+      expect(res.body.success).to.equal(false);
+      expect(h.store.size).to.equal(0);
+      expect(mails()).to.deep.equal([]);
+      expect(CouponManager.decrementCouponUsage.callCount).to.equal(0);
+    });
+
+    it("a coupon use that was not counted is not given back", async function () {
+      const foreign = await takenByNeighbour(2);
+      // The first member's coupon cannot be looked up: it stays uncounted.
+      CouponManager.exists.resetHistory();
+      CouponManager.exists.onFirstCall().rejects(new Error("db gone"));
+
+      const res = await series("single-room", [0, 1, 2], {
+        couponCode: COUPON,
+      });
+
+      expectRefused(res);
+      expect([...h.store.keys()]).to.deep.equal([foreign]);
+      expect(CouponManager.incrementCouponUsage.callCount).to.equal(1);
+      expect(used).to.equal(0);
+    });
+
+    it("a member that cannot be removed keeps its coupon use", async function () {
+      const foreign = await takenByNeighbour(2);
+      BookingManager.removeBooking.onFirstCall().rejects(new Error("db gone"));
+
+      const res = await series("single-room", [0, 1, 2], {
+        couponCode: COUPON,
+      });
+
+      expectRefused(res);
+      const left = [...h.store.keys()].filter((id) => id !== foreign);
+      expect(left).to.have.length(1);
+      expect(used).to.equal(1);
+    });
   });
 });

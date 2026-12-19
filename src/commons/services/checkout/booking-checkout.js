@@ -493,9 +493,36 @@ async function createBooking({
       await CustomerUploadService.releaseAll(tenantId, booking.id, references);
       throw err;
     }
-    await CouponService.incrementCouponUsage(booking.couponCode, tenantId);
+    await countCouponUse(tenantId, booking);
   }
   return booking;
+}
+
+/**
+ * The stored bookings whose coupon use was not counted: none was given, it
+ * could not be looked up, or the count failed. A rollback gives back only
+ * what was counted.
+ */
+const couponNotCounted = new WeakSet();
+
+/**
+ * Counts the coupon use of a booking just stored. Where that fails, the
+ * checkout is refused, so the booking is taken back: the caller never
+ * learns of it and could not do so.
+ */
+async function countCouponUse(tenantId, booking) {
+  try {
+    const counted = await CouponService.incrementCouponUsage(
+      booking.couponCode,
+      tenantId,
+    );
+    // The coupon service answers null where it counted nothing.
+    if (counted === null) couponNotCounted.add(booking);
+  } catch (err) {
+    couponNotCounted.add(booking);
+    await rollback(tenantId, booking);
+    throw err;
+  }
 }
 
 /**
@@ -576,23 +603,28 @@ const isCustomerUploadCode = (code) =>
   Object.values(CUSTOMER_UPLOAD_REASONS).includes(code);
 
 /**
- * Takes a stored booking back after an admission that aborted: the
+ * Takes a stored booking back where its checkout does not come about: the
  * booking is removed, its coupon given back, the customer uploads of its
- * checkout deleted. A step that fails writes the error line
- * `booking.rollback` with the step; the admission's error is the one the
- * caller sees.
+ * checkout deleted. The coupon is given back only where its use was counted
+ * and the booking is gone; one that stays stored keeps it. A step that
+ * fails writes the error line `booking.rollback` with the step; the error
+ * that led here is the one the caller sees.
  *
  * @returns {Promise<boolean>} Whether the booking itself is gone - false
  *   where it stays stored and still occupies its period.
  */
 async function rollback(tenantId, booking) {
+  let removed = true;
   // Each step on its own: a coupon that cannot be given back keeps no
   // proof of a booking that is gone.
   const steps = [
     ["booking", () => BookingManager.removeBooking(booking.id, tenantId)],
     [
       "coupon",
-      () => CouponService.decrementCouponUsage(booking.couponCode, tenantId),
+      async () => {
+        if (!removed || couponNotCounted.has(booking)) return;
+        await CouponService.decrementCouponUsage(booking.couponCode, tenantId);
+      },
     ],
     [
       "customer uploads",
@@ -604,7 +636,6 @@ async function rollback(tenantId, booking) {
         ),
     ],
   ];
-  let removed = true;
   for (const [what, step] of steps) {
     try {
       await step();
@@ -623,7 +654,7 @@ async function rollback(tenantId, booking) {
     }
   }
   logger.info(
-    `${tenantId} -- booking ${booking.id} rolled back after its admission aborted`,
+    `${tenantId} -- booking ${booking.id} rolled back as its checkout did not come about`,
   );
   return removed;
 }
