@@ -148,15 +148,17 @@ const TRANSITION_TABLE = Object.freeze({
  * @param {string} transition One of TRANSITIONS
  * @param {{ id?: string, priceEur?: number, cancellationRefund?: { cancelledFrom?: string }, cancellationPolicy?: { userCancellable?: boolean } }} [booking]
  *   The booking, read for what the transition depends on
+ * @param {{ onlyFrom?: string|null }} [options] `onlyFrom` allows the
+ *   transition from this one state, for a caller who may end nothing else
  * @returns {string} The state the transition lands on
  * @throws {ConflictError} `invalid_transition` with `{ bookingId, status, transition }`
  */
-function nextState(status, transition, booking = {}) {
+function nextState(status, transition, booking = {}, { onlyFrom = null } = {}) {
   const row = TRANSITION_TABLE[transition];
   if (!row) {
     throw new Error(`booking-state: unknown transition ${transition}`);
   }
-  if (!row.from.includes(status)) {
+  if (!row.from.includes(status) || (onlyFrom && status !== onlyFrom)) {
     throw invalidTransition(status, transition, booking);
   }
 

@@ -178,8 +178,9 @@
           booking that is no request for bookables assigned to them
       "409":
         description: >-
-          `invalid_transition` - the booking is cancelled or rejected already
-          (params carry `status` and `transition`)
+          `invalid_transition` - the booking is cancelled or rejected already,
+          or it was confirmed while its assigned user rejected it (params carry
+          `status` and `transition`)
 
 /api/{tenant}/bookings/{bookingId}/request-reject:
   get:
@@ -477,8 +478,9 @@
           for bookables assigned to them
       "409":
         description: >-
-          `invalid_transition` - the group is cancelled or rejected already, or
-          its members differ in state (params carry `groupBookingId`, `status`,
+          `invalid_transition` - the group is cancelled or rejected already, it
+          was confirmed while the assigned user rejected it, or its members
+          differ in state (params carry `groupBookingId`, `status`,
           `transition` and the `bookingIds` concerned)
 
 components:

@@ -230,6 +230,8 @@ const group = await GroupBookingManager.getGroupBookingToDecide(
 );
 ```
 
+The cancellation behind a rejection reads the booking again, so the handler hands the state on as well: `onlyFrom: decidableStatusOf(scopeOf(request))` is `requested` under `own`, and a request confirmed in between is refused (`409 invalid_transition`) instead of cancelled.
+
 Under `any` and `domain` both read as `getBooking` does; under `own` the booking manager loads the ids of the bookables assigned to the user and queries the requests whose items all lie among them. A route marked with one of these four entries must not read through `getBooking` with its scope: under `own` that would be the booker's own. `tests/bookable-assigned-user.test.js` holds the routes, `tests/authorization-managers-reach.test.js` the conditions.
 
 A bookable that names the principal in `assignedUserId` is theirs for reading its bookings too. That is a second question of the route, with a plain field key on the bookable:

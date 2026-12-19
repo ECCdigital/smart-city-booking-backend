@@ -46,6 +46,7 @@ const {
   reachesOf,
   PUBLIC,
   REACH,
+  decidableStatusOf,
 } = require("../../../commons/services/authorization");
 const {
   resolveCheckoutId,
@@ -849,6 +850,9 @@ class BookingController {
         refundPercentage,
         cancelledByUserId: user.id,
         withDocument: !skipCancellation,
+        // The assigned user of a bookable rejects requests and cancels
+        // nothing, also where the request is confirmed in this moment.
+        onlyFrom: decidableStatusOf(scopeOf(request)),
       });
       return response.sendStatus(200);
     } catch (err) {

@@ -466,7 +466,9 @@ router.put(
 );
 router.post(
   "/group-bookings/:id/commit",
-  authorize("groupBooking", "commit"),
+  authorize("groupBooking", "commit", {
+    also: ["booking.readCustomerUploads"],
+  }),
   GroupBookingController.commitGroupBooking,
 );
 router.post(
@@ -482,7 +484,9 @@ router.get(
 );
 router.post(
   "/group-bookings/:id/reject",
-  authorize("groupBooking", "reject"),
+  authorize("groupBooking", "reject", {
+    also: ["booking.readCustomerUploads"],
+  }),
   GroupBookingController.rejectGroupBooking,
 );
 // Accepting and rejecting the withdrawal of a series take the level of

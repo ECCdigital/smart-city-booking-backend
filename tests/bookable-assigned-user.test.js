@@ -129,6 +129,30 @@ describe("the assigned user of a bookable decides its requests", function () {
 
   const statusOf = (id) => h.stored(id).status;
 
+  /**
+   * Runs `act` while the administration confirms the booking between the
+   * lookup of the decision and the cancellation's own read of it.
+   */
+  async function confirmedMeanwhile(manager, lookup, bookingId, act) {
+    const read = manager[lookup];
+    let confirmed = false;
+    manager[lookup] = async (...args) => {
+      const found = await read.apply(manager, args);
+      if (!confirmed) {
+        confirmed = true;
+        manager[lookup] = read;
+        expect((await commit(bookingId, ADMIN)).status).to.equal(200);
+        expect(statusOf(bookingId)).to.equal("confirmed");
+      }
+      return found;
+    };
+    try {
+      return await act();
+    } finally {
+      manager[lookup] = read;
+    }
+  }
+
   describe("a booking", function () {
     it("is committed by the assigned user of its bookable, with the effects of the administration's commit", async function () {
       const id = await request("hall");
@@ -260,6 +284,22 @@ describe("the assigned user of a bookable decides its requests", function () {
       expect(statusOf(paymentDue)).to.equal("cancelled");
     });
 
+    it("that is confirmed while the assigned user rejects it stays confirmed", async function () {
+      const id = await request("hall");
+      const rejecting = (userId) =>
+        confirmedMeanwhile(BookingManager, "getBookingToDecide", id, () =>
+          reject(id, userId),
+        );
+      const res = await rejecting(ASSIGNEE);
+      expect(res.status).to.equal(409);
+      expect(res.body.code).to.equal("invalid_transition");
+      expect(statusOf(id)).to.equal("confirmed");
+
+      // The administration may cancel what is confirmed, as before.
+      expect((await reject(id, ADMIN)).status).to.equal(200);
+      expect(statusOf(id)).to.equal("cancelled");
+    });
+
     it("gives the assigned user no other route of the administration", async function () {
       const id = await request("hall");
       const as = (method, path, body) =>
@@ -334,6 +374,54 @@ describe("the assigned user of a bookable decides its requests", function () {
       expect(res.body.success).to.equal(true);
       expect(res.body.data.id).to.equal(id);
       expect(h.members(id).map((b) => b.status)).to.deep.equal(["rejected"]);
+    });
+
+    it("that is confirmed while the assigned user rejects it stays confirmed", async function () {
+      const first = await request("hall");
+      const id = await group([first]);
+      const res = await confirmedMeanwhile(
+        GroupBookingManager,
+        "getGroupBookingToDecide",
+        first,
+        () => rejectGroup(id, ASSIGNEE),
+      );
+      expect(res.status).to.equal(409);
+      expect(res.body.code).to.equal("invalid_transition");
+      expect(statusOf(first)).to.equal("confirmed");
+
+      expect((await rejectGroup(id, ADMIN)).body.success).to.equal(true);
+      expect(statusOf(first)).to.equal("cancelled");
+    });
+
+    it("is answered without the customer uploads: their state alone, and to whom may read it", async function () {
+      for (const decide of [commitGroup, rejectGroup]) {
+        for (const userId of [ASSIGNEE, ADMIN]) {
+          const first = await request("hall");
+          const doc = h.store.get(first);
+          doc.customerUploads = [
+            {
+              fieldId: "proof",
+              mediaId: "M-1",
+              fileName: "nachweis.pdf",
+              reviewedBy: ADMIN,
+            },
+          ];
+          doc.customerUploadRequests = [
+            { fieldId: "proof", requestedBy: ADMIN },
+          ];
+          const res = await decide(await group([first]), userId);
+          expect(res.body.success, userId).to.equal(true);
+
+          const [member] = res.body.data.bookings;
+          expect(member, userId).to.not.have.property("customerUploads");
+          expect(member, userId).to.not.have.property("customerUploadRequests");
+          expect(member, userId).to.have.property("customerUploadState");
+          if (userId === ASSIGNEE) {
+            expect(member.customerUploadState).to.equal(null);
+          }
+          h.store.delete(first);
+        }
+      }
     });
 
     it("over two bookables, one of them assigned to somebody else, is nobody's but the administration's", async function () {

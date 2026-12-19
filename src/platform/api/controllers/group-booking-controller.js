@@ -3,7 +3,10 @@ const BookingManager = require("../../../commons/data-managers/booking-manager")
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 const { personHash } = require("../../../middleware/log-hash");
-const { scopeOf } = require("../../../commons/services/authorization");
+const {
+  decidableStatusOf,
+  scopeOf,
+} = require("../../../commons/services/authorization");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
 const TenantManager = require("../../../commons/data-managers/tenant-manager");
@@ -280,6 +283,7 @@ class GroupBookingController {
           scopeOf(req),
           { decided: true },
         );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
 
       return res.status(200).json({
         success: true,
@@ -416,6 +420,9 @@ class GroupBookingController {
         refundPercentage,
         cancelledByUserId: user.id,
         withDocument: !skipCancellation,
+        // The assigned user of a bookable rejects requests and cancels
+        // nothing, also where the request is confirmed in this moment.
+        onlyFrom: decidableStatusOf(scopeOf(req)),
       });
 
       const updatedGroupBooking =
@@ -425,6 +432,7 @@ class GroupBookingController {
           scopeOf(req),
           { decided: true },
         );
+      await withMemberCustomerUploadState(updatedGroupBooking, req);
 
       return res.status(200).json({
         success: true,

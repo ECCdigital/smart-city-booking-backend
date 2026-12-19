@@ -292,9 +292,9 @@ function withTicket(booking) {
  * @param {string} [from] The state it comes from, its own by default
  * @returns {string}
  */
-function guardedNextState(run, booking, from = booking.status) {
+function guardedNextState(run, booking, from = booking.status, options) {
   try {
-    return nextState(from, run.transition, booking);
+    return nextState(from, run.transition, booking, options);
   } catch (err) {
     if (err instanceof ConflictError) {
       logTransition(run, [{ bookingId: booking.id, stateFrom: from }], {
@@ -866,9 +866,14 @@ function createBookingLifecycle(adapters) {
    * otherwise (a request the customer withdrew, directly or through a hook,
    * reads as a cancellation).
    *
+   * `onlyFrom` is for a caller who may end a booking in one state alone,
+   * such as one who rejects requests and cancels nothing: a booking
+   * confirmed since they read it is refused (`invalid_transition`), and the
+   * state write holds it to that state.
+   *
    * @param {string} tenantId
    * @param {string} bookingId
-   * @param {{ trigger: string, reason?: string, hookId?: string|null, bankDetails?: Object|null, refundPercentage?: number, cancelledByUserId?: string|null, cancelledAt?: number, withDocument?: boolean }} options
+   * @param {{ trigger: string, reason?: string, hookId?: string|null, bankDetails?: Object|null, refundPercentage?: number, cancelledByUserId?: string|null, cancelledAt?: number, withDocument?: boolean, onlyFrom?: string|null }} options
    * @returns {Promise<Object>} The outcome
    */
   async function cancel(
@@ -884,6 +889,7 @@ function createBookingLifecycle(adapters) {
       cancelledByUserId = null,
       cancelledAt,
       withDocument = true,
+      onlyFrom = null,
     } = {},
   ) {
     const transition = TRANSITION.CANCEL;
@@ -895,7 +901,7 @@ function createBookingLifecycle(adapters) {
       loadTenant(tenantId),
     ]);
     const from = booking.status;
-    booking.status = guardedNextState(run, booking, from);
+    booking.status = guardedNextState(run, booking, from, { onlyFrom });
     booking.rejectionReason = reason;
     // A cancellation ends every open request, its bank details too.
     booking.hooks = withoutCancellationRequest(
