@@ -943,6 +943,18 @@ class ItemCheckoutService {
     return result;
   }
 
+  /**
+   * The platform's own count alone, no provider asked: what a second
+   * booking of the platform changes. Passes where an external provider
+   * replaces the count - there is nothing of the platform's to count.
+   */
+  async checkOwnAvailability() {
+    if (this.hasExternalAvailability) {
+      return { checkType: CHECK_TYPES.AVAILABILITY, available: true };
+    }
+    return runAvailabilityCheck(await this._availabilityParams());
+  }
+
   async _checkNarrowingAvailability() {
     for (const provider of this.externalProviders) {
       if (!provider.handlesAvailability || !provider.narrowsAvailability) {
