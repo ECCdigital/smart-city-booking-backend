@@ -36,8 +36,9 @@ function parseValidityDate(date, dayOffset = 0) {
     return null;
   }
 
-  parsed.setDate(parsed.getDate() + dayOffset);
-  return parsed;
+  // From the calendar date again, not from `parsed`: where the clocks go
+  // forward at midnight, that day begins at 01:00 and the next does not.
+  return new Date(year, month - 1, day + dayOffset, 0, 0, 0, 0);
 }
 
 /**

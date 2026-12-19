@@ -11,7 +11,7 @@ function isGiven(time) {
 /**
  * A booking lies within the validity period of its bookable when it does
  * not begin before `validFrom` and does not end after `validUntil`; it may
- * end at midnight after the last day. A bookable without the dates is
+ * end at midnight after the last day, but not begin there. A bookable without the dates is
  * unbounded, and a booking without a time has nothing to compare.
  *
  * @param {import("../../entities/bookable/bookable").Bookable} bookable
@@ -28,6 +28,10 @@ function isWithinValidityPeriod(bookable, timeBegin, timeEnd) {
 
   const times = [timeBegin, timeEnd].filter(isGiven).map(Number);
   if (times.some((time) => !Number.isFinite(time))) {
+    return false;
+  }
+
+  if (end !== null && isGiven(timeBegin) && Number(timeBegin) >= end) {
     return false;
   }
 

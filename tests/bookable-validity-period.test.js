@@ -6,6 +6,9 @@
  * without the dates behaves as before.
  */
 
+const { execFileSync } = require("child_process");
+const path = require("path");
+
 const { expect } = require("chai");
 const sinon = require("sinon");
 
@@ -133,6 +136,13 @@ describe("validity period of a bookable: the rule", function () {
     ).to.be.false;
   });
 
+  it("refuses a booking without a duration that begins when the period is over", function () {
+    const end = at("2027-06-26");
+
+    expect(isWithinValidityPeriod(period, end, end)).to.be.false;
+    expect(isWithinValidityPeriod(period, end - HOUR, end)).to.be.true;
+  });
+
   it("is unbounded on a side without a date", function () {
     const from = { validFrom: VALID_FROM };
     const until = { validUntil: VALID_UNTIL, validFrom: "" };
@@ -241,56 +251,88 @@ describe("validity period of a bookable: the rule", function () {
 });
 
 describe("validity period of a bookable: days of a daylight-saving change", function () {
-  let originalTimeZone;
+  this.timeout(10000);
 
-  before(function () {
-    originalTimeZone = process.env.TZ;
-    process.env.TZ = "Europe/Berlin";
-  });
-
-  after(function () {
-    if (originalTimeZone === undefined) {
-      delete process.env.TZ;
-    } else {
-      process.env.TZ = originalTimeZone;
-    }
-  });
+  /**
+   * The bounds of a bookable, and whether each window lies within them, in
+   * a process of its own: the time zone of a running one can only be
+   * changed while `process.env` is still the original object, which
+   * another test file may have replaced.
+   */
+  const inTimeZone = (timeZone, bookable, windows = []) =>
+    JSON.parse(
+      execFileSync(
+        process.execPath,
+        [
+          "-e",
+          `const { getValidityPeriodBounds } = require("./src/commons/utilities/validity-period");
+           const { isWithinValidityPeriod } = require("./src/commons/availability/availability-rules/validity-period-rules");
+           const { bookable, windows } = JSON.parse(process.argv[1]);
+           process.stdout.write(JSON.stringify({
+             ...getValidityPeriodBounds(bookable),
+             within: windows.map(([begin, end]) => isWithinValidityPeriod(bookable, begin, end)),
+           }));`,
+          JSON.stringify({ bookable, windows }),
+        ],
+        {
+          cwd: path.join(__dirname, ".."),
+          env: { ...process.env, TZ: timeZone },
+          encoding: "utf8",
+        },
+      ),
+    );
 
   it("keeps the 23 hours of the day the clocks go forward", function () {
     // 28 March 2027: 02:00 CET becomes 03:00 CEST.
     const day = { validFrom: "2027-03-28", validUntil: "2027-03-28" };
-    const { start, end } = getValidityPeriodBounds(day);
-
-    expect(start).to.equal(Date.UTC(2027, 2, 27, 23, 0));
-    expect(end).to.equal(Date.UTC(2027, 2, 28, 22, 0));
+    const start = Date.UTC(2027, 2, 27, 23, 0);
+    const end = Date.UTC(2027, 2, 28, 22, 0);
     expect(end - start).to.equal(23 * HOUR);
 
-    // The last two hours of the day end at midnight, 22:00 UTC.
-    expect(isWithinValidityPeriod(day, end - 2 * HOUR, end)).to.be.true;
-    // A day counted as 24 hours would let this hour of the 29th through.
-    expect(isWithinValidityPeriod(day, end, end + HOUR)).to.be.false;
+    expect(
+      inTimeZone("Europe/Berlin", day, [
+        // The last two hours of the day end at midnight, 22:00 UTC.
+        [end - 2 * HOUR, end],
+        // A day counted as 24 hours would let this hour of the 29th through.
+        [end, end + HOUR],
+      ]),
+    ).to.deep.equal({ start, end, within: [true, false] });
   });
 
   it("keeps the 25 hours of the day the clocks go back", function () {
     // 31 October 2027: 03:00 CEST becomes 02:00 CET.
     const day = { validFrom: "2027-10-31", validUntil: "2027-10-31" };
-    const { start, end } = getValidityPeriodBounds(day);
-
-    expect(start).to.equal(Date.UTC(2027, 9, 30, 22, 0));
-    expect(end).to.equal(Date.UTC(2027, 9, 31, 23, 0));
+    const start = Date.UTC(2027, 9, 30, 22, 0);
+    const end = Date.UTC(2027, 9, 31, 23, 0);
     expect(end - start).to.equal(25 * HOUR);
 
-    // The last hour of the day would be cut off by a day of 24 hours.
-    expect(isWithinValidityPeriod(day, end - HOUR, end)).to.be.true;
-    expect(isWithinValidityPeriod(day, start - HOUR, start + HOUR)).to.be.false;
+    expect(
+      inTimeZone("Europe/Berlin", day, [
+        // The last hour of the day would be cut off by a day of 24 hours.
+        [end - HOUR, end],
+        [start - HOUR, start + HOUR],
+      ]),
+    ).to.deep.equal({ start, end, within: [true, false] });
   });
 
   it("ends a period on the eve of the change at local midnight", function () {
-    const until = { validUntil: "2027-03-27" };
+    expect(
+      inTimeZone("Europe/Berlin", { validUntil: "2027-03-27" }).end,
+    ).to.equal(Date.UTC(2027, 2, 27, 23, 0));
+  });
 
-    expect(getValidityPeriodBounds(until).end).to.equal(
-      Date.UTC(2027, 2, 27, 23, 0),
-    );
+  it("ends at the next midnight where the last day itself has none", function () {
+    // Chile, 5 September 2027: the clocks go from 00:00 to 01:00.
+    const day = { validFrom: "2027-09-05", validUntil: "2027-09-05" };
+    const start = Date.UTC(2027, 8, 5, 4, 0);
+    const end = Date.UTC(2027, 8, 6, 3, 0);
+
+    expect(
+      inTimeZone("America/Santiago", day, [
+        [end - HOUR, end],
+        [end + HOUR / 4, end + HOUR / 2],
+      ]),
+    ).to.deep.equal({ start, end, within: [true, false] });
   });
 });
 
@@ -763,6 +805,53 @@ describe("validity period of a bookable: the v2 calendar", function () {
         available: true,
       })),
     );
+  });
+
+  describe("with block periods that overlap", function () {
+    // Friday 13:00 to Saturday 12:00, and a shorter one within it.
+    const overnight = {
+      id: "overnight",
+      label: "Über Nacht",
+      startWeekday: 5,
+      startTime: "13:00",
+      endWeekday: 6,
+      endTime: "12:00",
+    };
+    const afternoon = {
+      id: "afternoon",
+      label: "Nachmittag",
+      startWeekday: 5,
+      startTime: "14:00",
+      endWeekday: 5,
+      endTime: "16:00",
+    };
+    const blockRoom = (blockPeriods) =>
+      room({
+        ...period,
+        isScheduleRelated: false,
+        isBlockPeriodRelated: true,
+        blockPeriods,
+      });
+    const free = (availability) =>
+      availability
+        .filter((segment) => segment.available)
+        .map(({ timeBegin, timeEnd }) => ({ timeBegin, timeEnd }));
+
+    it("a block refused as a whole does not close a shorter one that fits", async function () {
+      for (const blockPeriods of [
+        [overnight, afternoon],
+        [afternoon, overnight],
+      ]) {
+        expect(free(await calendar(blockRoom(blockPeriods)))).to.deep.equal([
+          window("2027-06-25", "14:00", "16:00"),
+        ]);
+        sinon.restore();
+      }
+    });
+
+    it("offers nothing where no block fits", async function () {
+      expect(free(await calendar(blockRoom([overnight])))).to.deep.equal([]);
+    });
   });
 
   it("offers the whole range without a validity period", async function () {

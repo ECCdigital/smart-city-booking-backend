@@ -654,7 +654,7 @@ function generateTimePeriodsFromBlockPeriods(startDate, endDate, bookable) {
 
   // A block is booked whole: one that reaches beyond the validity period
   // of the bookable is not offered at all.
-  return instances.map((instance) => ({
+  const slots = instances.map((instance) => ({
     start: instance.timeBegin,
     end: instance.timeEnd,
     available: isWithinValidityPeriod(
@@ -665,6 +665,37 @@ function generateTimePeriodsFromBlockPeriods(startDate, endDate, bookable) {
     blockPeriodId: instance.blockPeriodId,
     label: instance.label,
   }));
+
+  // It is no closure either: where it overlaps a block that fits, the time
+  // of that block stays free.
+  const offered = slots.filter((slot) => slot.available);
+  return slots.flatMap((slot) =>
+    slot.available ? [slot] : partsOutside(slot, offered),
+  );
+}
+
+/**
+ * The parts of a slot that none of the others covers.
+ *
+ * @template {{ start: number, end: number }} Slot
+ * @param {Slot} slot
+ * @param {Array<{ start: number, end: number }>} others
+ * @returns {Slot[]}
+ */
+function partsOutside(slot, others) {
+  return others.reduce(
+    (parts, other) =>
+      parts.flatMap((part) => {
+        if (other.end <= part.start || other.start >= part.end) {
+          return [part];
+        }
+        return [
+          { ...part, end: other.start },
+          { ...part, start: other.end },
+        ].filter(({ start, end }) => start < end);
+      }),
+    [slot],
+  );
 }
 
 function generateTimePeriodsFromOpeningHours(startDate, endDate, bookables) {
