@@ -131,6 +131,12 @@ const CALENDAR_RANGE = {
   endDate: "2027-06-27T12:00:00",
 };
 
+// Monday to Wednesday: the Friday blocks of this file are not in it.
+const RANGE_WITHOUT_BLOCK = {
+  startDate: "2027-06-21T12:00:00",
+  endDate: "2027-06-23T12:00:00",
+};
+
 describe("validity period of a bookable: the rule", function () {
   it("reads both days as inclusive", function () {
     expect(getValidityPeriodBounds(period)).to.deep.equal({
@@ -714,6 +720,26 @@ describe("validity period of a bookable: checkout, occupancy and calendar", func
     }
   });
 
+  it("the v1 calendar offers nothing in a range without a block, with a maximum booking advance too", async function () {
+    h.bookables.room = new Bookable({
+      ...h.bookables.room,
+      isBlockPeriodRelated: true,
+      blockPeriods: [afternoon],
+    });
+
+    for (const maxBookingAdvanceInMonths of [null, FAR_ADVANCE]) {
+      h.tenant.maxBookingAdvanceInMonths = maxBookingAdvanceInMonths;
+
+      const res = await h
+        .api()
+        .get(`/api/${TENANT}/bookables/room/availability/v1`)
+        .query({ ...RANGE_WITHOUT_BLOCK, amount: 1 });
+
+      expect(res.status).to.equal(200);
+      expect(free(res.body.availability)).to.deep.equal([]);
+    }
+  });
+
   it("a bookable without a validity period behaves as before", async function () {
     for (const times of [DAY_BEFORE, DAY_AFTER, ACROSS_THE_END]) {
       const validate = await post(`/api/v2/${TENANT}/checkout/validate/room`, {
@@ -783,7 +809,7 @@ describe("validity period of a bookable: the v2 calendar", function () {
     sinon.restore();
   });
 
-  const calendar = async (bookable, tenant = {}) => {
+  const calendar = async (bookable, tenant = {}, range = CALENDAR_RANGE) => {
     sinon.stub(CheckoutPermissions, "_allowCheckout").resolves(true);
     sinon.stub(AvailabilityContext, "create").resolves({
       tenantId: TENANT,
@@ -805,8 +831,8 @@ describe("validity period of a bookable: the v2 calendar", function () {
     const result = await CalendarServiceV2.checkAvailability(
       TENANT,
       bookable.id,
-      CALENDAR_RANGE.startDate,
-      CALENDAR_RANGE.endDate,
+      range.startDate,
+      range.endDate,
       1,
       { id: "user-1" },
       DOMAIN,
@@ -912,6 +938,27 @@ describe("validity period of a bookable: the v2 calendar", function () {
         free(await calendar(blockRoom([overnight, afternoon]), tenant)),
       ).to.deep.equal([window("2027-06-25", "14:00", "16:00")]);
     });
+  });
+
+  it("offers nothing in a range without a block, with a maximum booking advance too", async function () {
+    const blockRoom = room({
+      isScheduleRelated: false,
+      isBlockPeriodRelated: true,
+      blockPeriods: [afternoon],
+    });
+
+    for (const maxBookingAdvanceInMonths of [null, FAR_ADVANCE]) {
+      expect(
+        free(
+          await calendar(
+            blockRoom,
+            { maxBookingAdvanceInMonths },
+            RANGE_WITHOUT_BLOCK,
+          ),
+        ),
+      ).to.deep.equal([]);
+      sinon.restore();
+    }
   });
 
   it("offers the whole range without a validity period", async function () {

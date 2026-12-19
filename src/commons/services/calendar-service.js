@@ -506,11 +506,11 @@ function mergePeriods(...periodSets) {
 /**
  * Applies the maximum booking advance to the periods of a calendar. The limit
  * only ever withholds: a period that is already unavailable, such as a block
- * the validity period refuses, stays so within the limit.
+ * the validity period refuses, stays so within the limit, and a range without
+ * any period, such as one no block falls in, offers nothing.
  */
 function limitToMaxBookingAdvance(periods, maxBookingAdvancePeriods) {
   if (maxBookingAdvancePeriods.length === 0) return periods;
-  if (periods.length === 0) return maxBookingAdvancePeriods;
 
   const available = periods.filter((period) => period.available);
   const unavailable = periods.filter((period) => !period.available);
