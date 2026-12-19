@@ -966,19 +966,6 @@ async function bookGroup(
   const allBookings = [];
   const bookingOfAttempt = new Map();
 
-  await forEachAttempt(async (bookingAttempt) => {
-    const booking = await createBooking({
-      tenantId,
-      user,
-      bookingAttempt,
-      simulate,
-      policy,
-      paidWithGroup: true,
-    });
-    allBookings.push(booking);
-    bookingOfAttempt.set(bookingAttempt, booking);
-  });
-
   /**
    * Every member and its files back, where the group does not come about.
    * Answers the ids of the members that stay stored.
@@ -991,6 +978,26 @@ async function bookGroup(
     }
     return remaining;
   };
+
+  try {
+    await forEachAttempt(async (bookingAttempt) => {
+      const booking = await createBooking({
+        tenantId,
+        user,
+        bookingAttempt,
+        simulate,
+        policy,
+        paidWithGroup: true,
+      });
+      allBookings.push(booking);
+      bookingOfAttempt.set(bookingAttempt, booking);
+    });
+  } catch (err) {
+    // The members stored before the refused one: no effect of the
+    // lifecycle has run for them yet.
+    await rollbackMembers();
+    throw err;
+  }
 
   // The pre-check's decision again, on the members as stored: whether they
   // are to be paid at once may have changed since, as a bookable switched
