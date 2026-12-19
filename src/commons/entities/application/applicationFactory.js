@@ -5,6 +5,7 @@ const InvoiceApplication = require("./payment/invoiceApplication");
 const AuthApplication = require("./authApplication");
 const { AccessApplication, accessAppTypes } = require("./accessApplication");
 const CardAuthApplication = require("./cardAuthApplication");
+const WebhookApplication = require("./webhookApplication");
 
 const PAYMENT_CLASS_MAP = {
   ePayBL: EPayBLApplication,
@@ -16,6 +17,7 @@ const PAYMENT_CLASS_MAP = {
 const TYPE_CLASS_MAP = {
   auth: AuthApplication,
   "card-auth": CardAuthApplication,
+  webhook: WebhookApplication,
 };
 
 class ApplicationFactory {

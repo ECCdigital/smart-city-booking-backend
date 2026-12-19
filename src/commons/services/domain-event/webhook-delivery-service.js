@@ -1,0 +1,305 @@
+/**
+ * The delivery of domain events to the webhooks of a tenant (glossary
+ * "Fachereignis", "Webhook"). It knows no resource: it reads recorded
+ * announcements, asks which of the tenant's active webhooks subscribe to
+ * the type, and posts the same envelope to each -
+ *
+ *   { id, type, occurredAt, tenantId, resource: { type, id }, related }
+ *
+ * - ids only, no personal data; the receiver reads the details with its
+ * own rights.
+ *
+ * Delivery guarantee: at least once, in no guaranteed order. An attempt
+ * claims its row (the manager's lease), so two processes never post the
+ * same attempt; every webhook that answered 2xx is kept on the row, so a
+ * retry posts only to those still missing. A webhook that does not answer
+ * 2xx in time is tried again after `RETRY_DELAYS_MS`, about a day in all,
+ * then the event is `abandoned` for it. The id of the event is fixed, so
+ * a receiver recognises a repeated delivery.
+ *
+ * Nothing here runs inside a request: an announcement is delivered right
+ * after it was recorded, detached from the operation that announced it,
+ * and the sweep picks up what is due - retries, and what a process that
+ * went away left behind.
+ */
+
+const createComponentLogger = require("../../../middleware/logger");
+
+const DomainEventManager = require("../../data-managers/domain-event-manager");
+const TenantManager = require("../../data-managers/tenant-manager");
+const { domainEventPublisher } = require("./domain-event-publisher");
+const { patternCovers } = require("./domain-event-catalogue");
+const WebhookClient = require("./webhook-client");
+
+const logger = createComponentLogger("webhook-delivery-service");
+
+/**
+ * The wait before each further attempt: seven attempts within about a
+ * day (23 h 36 min).
+ */
+const RETRY_DELAYS_MS = Object.freeze(
+  [1, 5, 30, 2 * 60, 6 * 60, 15 * 60].map((minutes) => minutes * 60 * 1000),
+);
+const MAX_ATTEMPTS = RETRY_DELAYS_MS.length + 1;
+
+/**
+ * How long an attempt holds its row: well above the client's timeout. A
+ * claim older than this belongs to a process that is gone.
+ */
+const CLAIM_LEASE_MS = 2 * 60 * 1000;
+
+/** How often the sweep looks for due rows. */
+const SWEEP_INTERVAL_MS = 60 * 1000;
+
+/** The most rows one sweep delivers, so a backlog never starves the rest. */
+const SWEEP_BATCH = 100;
+
+const MAX_ERROR_LENGTH = 500;
+
+/** The deliveries under way; `whenIdle` lets a test wait for them. */
+const inFlight = new Set();
+
+let sweeping = false;
+let sweepTimer = null;
+let stopListening = null;
+
+/** The envelope every webhook receives, whatever the resource. */
+function envelopeOf(row) {
+  return {
+    id: row.id,
+    type: row.type,
+    occurredAt: new Date(row.occurredAt).toISOString(),
+    tenantId: row.tenantId,
+    resource: { type: row.resource.type, id: row.resource.id },
+    related: row.related ?? {},
+  };
+}
+
+/** Whether a webhook application of the tenant subscribes to the type. */
+function subscribes(application, type) {
+  return (
+    application?.active === true &&
+    Array.isArray(application.events) &&
+    application.events.some((pattern) => patternCovers(pattern, type))
+  );
+}
+
+class WebhookDeliveryService {
+  /**
+   * One delivery attempt of a claimed row: posts the envelope to every
+   * subscribed webhook of the row's tenant that does not have it yet and
+   * settles the row - `done`, due again, or `abandoned`.
+   *
+   * @param {Object} row The claimed row
+   * @returns {Promise<void>}
+   */
+  static async attempt(row) {
+    const { id, tenantId } = row;
+    try {
+      const applications = await TenantManager.getTenantAppByType(
+        tenantId,
+        "webhook",
+      );
+      const delivered = new Set(
+        (row.webhook?.deliveries ?? []).map((entry) => entry.applicationId),
+      );
+      const missing = applications.filter(
+        (application) =>
+          subscribes(application, row.type) && !delivered.has(application.id),
+      );
+      const body = JSON.stringify(envelopeOf(row));
+
+      const failures = [];
+      await Promise.all(
+        missing.map(async (application) => {
+          const answer = await WebhookClient.post({
+            url: application.url,
+            secret: application.secret,
+            eventId: id,
+            body,
+          });
+          if (answer.ok) {
+            await DomainEventManager.markDelivered(tenantId, id, {
+              applicationId: application.id,
+              deliveredAt: new Date(),
+            });
+          } else {
+            failures.push(`${application.id}: ${answer.reason}`);
+          }
+        }),
+      );
+
+      if (failures.length === 0) {
+        await DomainEventManager.markDone(tenantId, id);
+        return;
+      }
+      await WebhookDeliveryService.fail(row, failures.join("; "));
+    } catch (err) {
+      // Reading the tenant or keeping the outcome failed: the row stays
+      // pending and is tried again like a failed delivery.
+      await WebhookDeliveryService.fail(row, err.message).catch((error) => {
+        logger.error(
+          {
+            logEvent: "webhook.delivery",
+            result: "failed",
+            err: error,
+            eventId: id,
+            tenantId,
+          },
+          `Domain event ${id}: the failed attempt could not be kept`,
+        );
+      });
+    }
+  }
+
+  /** Settles a failed attempt: due again, or abandoned after the last. */
+  static async fail(row, reason) {
+    const { id, tenantId } = row;
+    const lastError = String(reason).slice(0, MAX_ERROR_LENGTH);
+    const attempts = row.webhook?.attempts ?? MAX_ATTEMPTS;
+
+    if (attempts >= MAX_ATTEMPTS) {
+      logger.warn(
+        {
+          logEvent: "webhook.delivery",
+          result: "abandoned",
+          eventId: id,
+          tenantId,
+          type: row.type,
+          attempts,
+          reason: lastError,
+        },
+        `Domain event ${id} abandoned after ${attempts} attempts`,
+      );
+      await DomainEventManager.markAbandoned(tenantId, id, { lastError });
+      return;
+    }
+    logger.info(
+      {
+        logEvent: "webhook.delivery",
+        result: "retry",
+        eventId: id,
+        tenantId,
+        type: row.type,
+        attempts,
+        reason: lastError,
+      },
+      `Domain event ${id} not delivered, to be tried again`,
+    );
+    await DomainEventManager.markForRetry(tenantId, id, {
+      nextAttemptAt: new Date(Date.now() + RETRY_DELAYS_MS[attempts - 1]),
+      lastError,
+    });
+  }
+
+  /**
+   * Delivers one recorded announcement now, if it is due and nobody else
+   * is at it.
+   *
+   * @param {string} eventId
+   * @returns {Promise<boolean>} Whether this call made the attempt
+   */
+  static async deliver(eventId) {
+    const row = await DomainEventManager.claimDue({
+      id: eventId,
+      now: new Date(),
+      leaseMs: CLAIM_LEASE_MS,
+    });
+    if (!row) {
+      return false;
+    }
+    await WebhookDeliveryService.attempt(row);
+    return true;
+  }
+
+  /**
+   * Delivers the rows that are due, oldest first, one after the other, up
+   * to `SWEEP_BATCH`. A sweep that is still running is not started twice.
+   *
+   * @returns {Promise<number>} How many rows this sweep attempted
+   */
+  static async sweep() {
+    if (sweeping) {
+      return 0;
+    }
+    sweeping = true;
+    let attempted = 0;
+    try {
+      while (attempted < SWEEP_BATCH) {
+        const row = await DomainEventManager.claimDue({
+          now: new Date(),
+          leaseMs: CLAIM_LEASE_MS,
+        });
+        if (!row) {
+          break;
+        }
+        await WebhookDeliveryService.attempt(row);
+        attempted += 1;
+      }
+    } finally {
+      sweeping = false;
+    }
+    return attempted;
+  }
+
+  /** Runs a delivery detached from its caller; it never throws into it. */
+  static detached(run) {
+    const running = Promise.resolve()
+      .then(run)
+      .catch((err) => {
+        logger.error(
+          { logEvent: "webhook.delivery", result: "failed", err },
+          "Webhook delivery failed",
+        );
+      })
+      .finally(() => inFlight.delete(running));
+    inFlight.add(running);
+  }
+
+  /** Resolves once every detached delivery under way has settled. */
+  static async whenIdle() {
+    while (inFlight.size > 0) {
+      await Promise.allSettled([...inFlight]);
+    }
+  }
+
+  /**
+   * Starts the delivery in this process: every announcement recorded here
+   * is delivered right away, and the sweep runs every `SWEEP_INTERVAL_MS`.
+   * The timer does not keep the process alive. There is no job
+   * infrastructure in the backend to hang this on; several processes may
+   * run it side by side, the claim keeps them apart.
+   *
+   * @param {{ publisher?: Object }} [options] Default: the product's publisher
+   * @returns {function(): void} Stops it
+   */
+  static start({ publisher = domainEventPublisher } = {}) {
+    WebhookDeliveryService.stop();
+    stopListening = publisher.onPublished((event) =>
+      WebhookDeliveryService.detached(() =>
+        WebhookDeliveryService.deliver(event.id),
+      ),
+    );
+    sweepTimer = setInterval(
+      () => WebhookDeliveryService.detached(WebhookDeliveryService.sweep),
+      SWEEP_INTERVAL_MS,
+    );
+    sweepTimer.unref();
+    return WebhookDeliveryService.stop;
+  }
+
+  /** Stops what `start` started. */
+  static stop() {
+    stopListening?.();
+    stopListening = null;
+    if (sweepTimer) {
+      clearInterval(sweepTimer);
+      sweepTimer = null;
+    }
+  }
+}
+
+module.exports = WebhookDeliveryService;
+module.exports.RETRY_DELAYS_MS = RETRY_DELAYS_MS;
+module.exports.MAX_ATTEMPTS = MAX_ATTEMPTS;
+module.exports.envelopeOf = envelopeOf;

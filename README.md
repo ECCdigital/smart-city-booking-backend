@@ -154,6 +154,7 @@ Schema reference with examples: [docs/entities.md](docs/entities.md)
 | [Nextcloud](docs/nextcloud.md)                             | File storage for uploads, attachments, and PDF documents             |
 | [Changelog](docs/CHANGELOG.md)                             | Version history and breaking changes                                 |
 | [Web Integration](docs/web-integration.md)                 | Embed bookables & events in existing websites (JS web interface)     |
+| [Webhooks](docs/webhooks.md)                               | Domain events for other systems: setup, envelope, signature, retries |
 | [Block Periods (frontend)](docs/block-periods-frontend.md) | Frontend notes for block periods                                     |
 
 ---

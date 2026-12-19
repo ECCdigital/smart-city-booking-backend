@@ -7,7 +7,7 @@
  * closure that runs it, a condition - and `runPipeline` runs them. Four
  * phases in a fixed order: `persist` (the store writes), `provision` (the
  * access seam), `document` (the issuance of booking documents), `notify`
- * (workflow event, mails, payment request). Steps declared out of that
+ * (domain event, workflow event, mails, payment request). Steps declared out of that
  * order are refused before any effect runs.
  *
  * The failure policy belongs to the adapter operation (glossary
@@ -74,6 +74,7 @@ const POLICY_TABLE = Object.freeze({
   "payment.requestPayment": POLICY.RECORD,
   "mail.*": POLICY.RECORD,
   "workflow.emit": POLICY.RECORD,
+  "domainEvents.publish": POLICY.RECORD,
 });
 
 /** The mark of what a step's `run` answers to say the effect did not apply. */

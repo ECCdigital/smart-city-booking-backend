@@ -254,7 +254,7 @@ Ein benannter Wechsel des Buchungszustands mit seinen Effekten: Aufnahme, Bestä
 _Avoid_: Aktion, Statuswechsel, Flag setzen, Übergang (unqualifiziert)
 
 **Effekt (eines Übergangs)**:
-Eine beobachtbare Nebenwirkung, die ein Lebenszyklus-Übergang auslöst: Vormerkung oder Grant an AccessPoints, ein Buchungsdokument, eine Mail, ein Workflow-Ereignis. Effekte gehören zum Übergang, nie zum Aufrufer; welche laufen und was bei ihrem Scheitern passiert, entscheidet allein der Lebenszyklus.
+Eine beobachtbare Nebenwirkung, die ein Lebenszyklus-Übergang auslöst: Vormerkung oder Grant an AccessPoints, ein Buchungsdokument, eine Mail, ein Workflow-Ereignis, ein Fachereignis. Effekte gehören zum Übergang, nie zum Aufrufer; welche laufen und was bei ihrem Scheitern passiert, entscheidet allein der Lebenszyklus.
 _Avoid_: Side-Effect, Hook (das ist das Workflow-Ereignis bzw. die Stornoanfrage), Nachbearbeitung
 
 **Auslöser (eines Übergangs)**:
@@ -346,6 +346,20 @@ _Avoid_: templateVariables (das ist das Feld), SNIPPET_VARIABLES (das ist die al
 **Versandweg**:
 Der Weg, über den eine Mitteilung zugestellt wird: der _Mandanten-Versand_ über die vollständige Mail-Konfiguration des Mandanten oder der _Instanz-Versand_ über die der Plattform. Ein Mandant ohne vollständige Konfiguration versendet über die Instanz; die Wahl trifft der Versand, nie die Mitteilung.
 _Avoid_: Transport (als Sprechbegriff), useInstanceMail (das ist das Feld), Mailer, SMTP (das ist nur eine Form)
+
+### Fachereignisse
+
+**Fachereignis**:
+Die festgehaltene Tatsache, dass einer Ressource eines Mandanten etwas widerfahren ist — „Buchung verbindlich geworden", „Anfrage abgelehnt". Trägt eine feste Kennung, seine Ereignisart, den Zeitpunkt, den Mandanten, die Ressource und verwandte Kennungen; nie Namen, Adressen oder Freitext. Wer es meldet, hält es nur fest und kennt keinen Abnehmer; scheitert das Festhalten, gilt der auslösende Vorgang trotzdem. Im Code _domain event_.
+_Avoid_: Event (das ist die Veranstaltung), Workflow-Ereignis (das ist der Anstoß eines Workflows: `onCreate`, `onCommit`, …), Mitteilung (das ist eine Mail), Notification, Hook
+
+**Ereignisart**:
+Der Name eines Fachereignisses nach dem Muster `<ressource>.<vorgang>`, etwa `booking.committed`. Welche es gibt und welche verwandten Kennungen eine tragen darf, sagt allein der _Ereigniskatalog_ der Plattform; eine Ereignisart, die dort nicht steht, wird nicht gemeldet.
+_Avoid_: Event-Typ, Topic, Hook-Typ
+
+**Webhook (eines Mandanten)**:
+Eine Anbindung, über die ein Mandant Fachereignisse an ein fremdes System gemeldet bekommt: Adresse, Geheimnis für die Signatur und die abonnierten Muster über dem Ereigniskatalog (`*`, `booking.*`, eine Ereignisart). Ausgehend; die eingehenden Rückrufe der Zahlungs- und Zugangsanbieter sind etwas anderes. Die Zustellung kennt keine Ressource, wiederholt bei Misserfolg mit wachsendem Abstand und gibt nach etwa einem Tag auf; sie verzögert und bricht nie den Vorgang, der das Fachereignis gemeldet hat.
+_Avoid_: Callback, Webhook (unqualifiziert für die eingehenden Rückrufe der Anbieter), Subscription, Push
 
 ### Instanz-Auftritt
 
