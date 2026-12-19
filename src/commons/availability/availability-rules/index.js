@@ -8,6 +8,7 @@ const timePeriodRules = require("./time-period-rules");
 const permissionRules = require("./permission-rules");
 const maxBookingDateRules = require("./max-booking-date-rules");
 const minBookingLeadTimeRules = require("./min-booking-lead-time-rules");
+const validityPeriodRules = require("./validity-period-rules");
 const { CAPACITY_MODES } = require("./types");
 
 module.exports = {
@@ -21,5 +22,6 @@ module.exports = {
   ...permissionRules,
   ...maxBookingDateRules,
   ...minBookingLeadTimeRules,
+  ...validityPeriodRules,
   CAPACITY_MODES,
 };

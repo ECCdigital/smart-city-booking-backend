@@ -347,6 +347,8 @@ class Bookable {
       longRangeOptions: this.longRangeOptions,
       isBlockPeriodRelated: this.isBlockPeriodRelated,
       blockPeriods: this.blockPeriods,
+      validFrom: this.validFrom,
+      validUntil: this.validUntil,
       priceValueAddedTax: this.priceValueAddedTax,
       priceCategories: this.priceCategories,
       priceType: this.priceType,

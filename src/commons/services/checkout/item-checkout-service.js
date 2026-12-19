@@ -28,6 +28,7 @@ const {
   runBookingDurationCheck,
   runBlockPeriodCheck,
   runTimePeriodCheck,
+  runValidityPeriodCheck,
   runEventDateCheck,
   runMaxBookingDateCheck,
   runMinBookingLeadTimeCheck,
@@ -1055,6 +1056,14 @@ class ItemCheckoutService {
     });
   }
 
+  async checkValidityPeriod() {
+    return runValidityPeriodCheck({
+      originBookable: this.originBookable,
+      timeBegin: this.timeBegin,
+      timeEnd: this.timeEnd,
+    });
+  }
+
   async checkOpeningHours() {
     if (!(await this.isTimeRelated())) {
       return { checkType: CHECK_TYPES.OPENING_HOURS, available: true };
@@ -1182,6 +1191,9 @@ class ItemCheckoutService {
     if (stopOnFirstError) {
       const results = await Promise.all([
         this.checkPermissions(),
+        // Before the weekly checks, so a booking outside the validity
+        // period names it and not the weekday it happens to miss.
+        this.checkValidityPeriod(),
         this.checkOpeningHours(),
         this.checkMaxAmount(),
         this.checkBlockPeriod(),
@@ -1204,6 +1216,7 @@ class ItemCheckoutService {
 
     return await Promise.allSettled([
       this.checkPermissions(),
+      this.checkValidityPeriod(),
       this.checkMaxAmount(),
       this.checkOpeningHours(),
       this.checkBlockPeriod(),
