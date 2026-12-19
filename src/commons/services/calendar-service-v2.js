@@ -6,6 +6,7 @@ const {
     generateTimePeriodsFromBlockPeriods,
     generateTimePeriodsFromSpecialOpeningHours,
     getUnavailablePeriods,
+    limitToMaxBookingAdvance,
     mergePeriods,
   },
 } = require("./calendar-service");
@@ -166,10 +167,12 @@ class CalendarServiceV2 {
     );
 
     const availablePeriods = restrictPeriodsToValidityPeriod(
-      mergePeriods(
-        availableOpeningHoursPeriods,
-        availableSpecialOpeningHoursPeriods,
-        availableTimePeriods,
+      limitToMaxBookingAdvance(
+        mergePeriods(
+          availableOpeningHoursPeriods,
+          availableSpecialOpeningHoursPeriods,
+          availableTimePeriods,
+        ),
         maxBookingAdvancePeriods,
       ),
       bookable,

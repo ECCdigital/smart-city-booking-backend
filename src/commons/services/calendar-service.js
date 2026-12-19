@@ -134,10 +134,12 @@ class CalendarService {
         ]);
 
     const availablePeriods = restrictPeriodsToValidityPeriod(
-      mergePeriods(
-        availableOpeningHoursPeriods,
-        availableSpecialOpeningHoursPeriods,
-        availableTimePeriods,
+      limitToMaxBookingAdvance(
+        mergePeriods(
+          availableOpeningHoursPeriods,
+          availableSpecialOpeningHoursPeriods,
+          availableTimePeriods,
+        ),
         maxBookingAdvancePeriods,
       ),
       bookable,
@@ -499,6 +501,26 @@ function mergePeriods(...periodSets) {
     }
   }
   return merged;
+}
+
+/**
+ * Applies the maximum booking advance to the periods of a calendar. The limit
+ * only ever withholds: a period that is already unavailable, such as a block
+ * the validity period refuses, stays so within the limit.
+ */
+function limitToMaxBookingAdvance(periods, maxBookingAdvancePeriods) {
+  if (maxBookingAdvancePeriods.length === 0) return periods;
+  if (periods.length === 0) return maxBookingAdvancePeriods;
+
+  const available = periods.filter((period) => period.available);
+  const unavailable = periods.filter((period) => !period.available);
+
+  return [
+    ...(available.length > 0
+      ? mergePeriods(available, maxBookingAdvancePeriods)
+      : []),
+    ...unavailable,
+  ].sort((a, b) => a.start - b.start);
 }
 
 function splitByOverlapThreshold(interval, subs, maxOverlap) {
@@ -1195,6 +1217,7 @@ module.exports.periodHelpers = {
   generateTimePeriodsFromBlockPeriods,
   generateTimePeriodsFromSpecialOpeningHours,
   getUnavailablePeriods,
+  limitToMaxBookingAdvance,
   mergePeriods,
   combineSegments,
   splitByOverlapThreshold,

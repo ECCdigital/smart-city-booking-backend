@@ -97,6 +97,33 @@ const ACROSS_THE_END = {
   timeEnd: at("2027-06-26", "01:00"),
 };
 
+// Friday 13:00 to Saturday 12:00, and a shorter one within it. The
+// longer one reaches beyond the last day of the period.
+const overnight = {
+  id: "overnight",
+  label: "Über Nacht",
+  startWeekday: 5,
+  startTime: "13:00",
+  endWeekday: 6,
+  endTime: "12:00",
+};
+const afternoon = {
+  id: "afternoon",
+  label: "Nachmittag",
+  startWeekday: 5,
+  startTime: "14:00",
+  endWeekday: 5,
+  endTime: "16:00",
+};
+
+// A limit in months that the dates of this file never reach.
+const FAR_ADVANCE = 1200;
+
+const free = (availability) =>
+  availability
+    .filter((segment) => segment.available)
+    .map(({ timeBegin, timeEnd }) => ({ timeBegin, timeEnd }));
+
 // The calendar reads its range in the server's time zone when the dates
 // carry a time: 19 to 27 June, whole days.
 const CALENDAR_RANGE = {
@@ -645,6 +672,30 @@ describe("validity period of a bookable: checkout, occupancy and calendar", func
     ]);
   });
 
+  it("the v1 calendar keeps a refused block closed, with a maximum booking advance too", async function () {
+    for (const maxBookingAdvanceInMonths of [null, FAR_ADVANCE]) {
+      h.tenant.maxBookingAdvanceInMonths = maxBookingAdvanceInMonths;
+      for (const [blockPeriods, expected] of [
+        [[overnight], []],
+        [[overnight, afternoon], [window("2027-06-25", "14:00", "16:00")]],
+      ]) {
+        h.bookables.seasonal = new Bookable({
+          ...h.bookables.seasonal,
+          isBlockPeriodRelated: true,
+          blockPeriods,
+        });
+
+        const res = await h
+          .api()
+          .get(`/api/${TENANT}/bookables/seasonal/availability/v1`)
+          .query({ ...CALENDAR_RANGE, amount: 1 });
+
+        expect(res.status).to.equal(200);
+        expect(free(res.body.availability)).to.deep.equal(expected);
+      }
+    }
+  });
+
   it("a bookable without a validity period behaves as before", async function () {
     for (const times of [DAY_BEFORE, DAY_AFTER, ACROSS_THE_END]) {
       const validate = await post(`/api/v2/${TENANT}/checkout/validate/room`, {
@@ -714,11 +765,11 @@ describe("validity period of a bookable: the v2 calendar", function () {
     sinon.restore();
   });
 
-  const calendar = async (bookable) => {
+  const calendar = async (bookable, tenant = {}) => {
     sinon.stub(CheckoutPermissions, "_allowCheckout").resolves(true);
     sinon.stub(AvailabilityContext, "create").resolves({
       tenantId: TENANT,
-      tenant: {},
+      tenant,
       bookable,
       parentBookables: [],
       relatedBookables: [],
@@ -808,23 +859,6 @@ describe("validity period of a bookable: the v2 calendar", function () {
   });
 
   describe("with block periods that overlap", function () {
-    // Friday 13:00 to Saturday 12:00, and a shorter one within it.
-    const overnight = {
-      id: "overnight",
-      label: "Über Nacht",
-      startWeekday: 5,
-      startTime: "13:00",
-      endWeekday: 6,
-      endTime: "12:00",
-    };
-    const afternoon = {
-      id: "afternoon",
-      label: "Nachmittag",
-      startWeekday: 5,
-      startTime: "14:00",
-      endWeekday: 5,
-      endTime: "16:00",
-    };
     const blockRoom = (blockPeriods) =>
       room({
         ...period,
@@ -832,10 +866,6 @@ describe("validity period of a bookable: the v2 calendar", function () {
         isBlockPeriodRelated: true,
         blockPeriods,
       });
-    const free = (availability) =>
-      availability
-        .filter((segment) => segment.available)
-        .map(({ timeBegin, timeEnd }) => ({ timeBegin, timeEnd }));
 
     it("a block refused as a whole does not close a shorter one that fits", async function () {
       for (const blockPeriods of [
@@ -851,6 +881,18 @@ describe("validity period of a bookable: the v2 calendar", function () {
 
     it("offers nothing where no block fits", async function () {
       expect(free(await calendar(blockRoom([overnight])))).to.deep.equal([]);
+    });
+
+    it("a maximum booking advance does not open a refused block again", async function () {
+      const tenant = { maxBookingAdvanceInMonths: FAR_ADVANCE };
+
+      expect(
+        free(await calendar(blockRoom([overnight]), tenant)),
+      ).to.deep.equal([]);
+      sinon.restore();
+      expect(
+        free(await calendar(blockRoom([overnight, afternoon]), tenant)),
+      ).to.deep.equal([window("2027-06-25", "14:00", "16:00")]);
     });
   });
 
