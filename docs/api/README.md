@@ -148,7 +148,7 @@ Tenant-scoped routes under `/api/:tenant/bookables`.
 
 Returns the public list of a tenant's bookables: what asks to be listed and passes the tenant's supervision (ADR 0003). Optional auth; a role holder with `manageBookables.readAny` gets the tenant's bookables whole. A tenant without a public projection answers `404 tenant_not_found`.
 
-Both public bookable routes name no persons, whoever asks: `ownerUserId`, `permittedUsers` and `bookingDiscounts` are left out, also on what `?populate=true` embeds (ECCdigital/tickets#260). `permittedRoles` and `requiresLogin` stay; whether a person may book is the answer of `GET /api/:tenant/checkout/permissions/:id` and of the booking.
+Both public bookable routes name no persons, whoever asks: `ownerUserId`, `assignedUserId`, `permittedUsers` and `bookingDiscounts` are left out, also on what `?populate=true` embeds (ECCdigital/tickets#260). `permittedRoles` and `requiresLogin` stay; whether a person may book is the answer of `GET /api/:tenant/checkout/permissions/:id` and of the booking.
 
 ### GET /api/:tenant/bookables/public/:id
 
@@ -181,6 +181,20 @@ Updates a bookable resource; `404` for an id out of reach. **Requires JWT.**
 _Required permission:_ `manageBookables.updateOwn` / `updateAny`
 
 Create and update take `sortPriority` (glossary „Sortierpriorität“, ADR 0005): a whole number from 0 to 100, higher stands further ahead, default `50`. The value is rounded, then held to 0–100, never an error; a missing or non-numeric value is `50`. No right of its own: whoever may change the bookable may change it. Every bookable output, the public ones included, carries it.
+
+### The assigned user of a bookable
+
+A bookable may name one **assigned user** in `assignedUserId` (a user id, empty by default): the person who decides the requests for this bookable without managing the bookings of the tenant, such as the club or the caretaker a room belongs to. Whoever may create or update the bookable sets it with `POST` / `PUT /api/:tenant/bookables`; a `PUT` that leaves the field out keeps the stored one, `null` or an empty value takes it away. The id is not checked against the users: an id nobody signs in with assigns nobody. Public answers and the bookable a booker finds in their booking never carry the field.
+
+The assigned user, a member of the tenant without any role:
+
+- commits and rejects a **request** (a booking in the status `requested`) whose every bookable is assigned to them: `GET /api/:tenant/bookings/:id/commit`, `POST /api/:tenant/bookings/:id/reject`. With the effects of the administration's decision: the same mails, documents, access and workflow events.
+- commits and rejects a **group** of requests when every bookable of every member is assigned to them: `POST /api/:tenant/group-bookings/:id/commit`, `POST /api/:tenant/group-bookings/:id/reject`.
+- reads every booking of a bookable assigned to them: `GET /api/:tenant/bookables/:id/bookings`, without the refund state.
+
+Everything else is not there for them (`404`): a booking over a bookable of somebody else, a booking that is decided already (cancelling a confirmed booking stays the administration's), and a request they made themselves, unless the bookable is assigned to them. The assignment is read off the bookable as it stands when the decision is asked, not as it was when the booking was made. Paying, reinstating, deleting, accepting or rejecting a withdrawal and the refund previews stay with `manageBookings`.
+
+The assignment gives nothing to a user who is no member of the tenant (`403` at the four decisions, their own bookings alone at the list): it ends with the membership and rests while the tenant is declined.
 
 ### DELETE /api/:tenant/bookables/:id
 
@@ -322,7 +336,7 @@ For a series it cancels the dates that still carry the request and can still be 
 
 ### POST /api/:tenant/bookings/:id/reject
 
-Cancels or rejects a booking. Administrators may send an integer `refundPercentage` from 0 through 100. If omitted, the current policy proposal is used.
+Cancels or rejects a booking. Administrators may send an integer `refundPercentage` from 0 through 100. If omitted, the current policy proposal is used. **Requires JWT and `manageBookings.updateAny`**, or, for a request, being [the assigned user](#the-assigned-user-of-a-bookable) of its bookables; a booking outside the caller's reach answers `404 booking_not_found`.
 
 ### GET /api/:tenant/group-bookings/:id/cancellation-refund-preview
 
@@ -334,7 +348,7 @@ Saves the internal comment of a group booking: `{ "updateData": { "internalComme
 
 ### POST /api/:tenant/group-bookings/:id/reject
 
-Cancels or rejects a group booking. Without an override, each booking uses its policy proposal; an optional `refundPercentage` applies to all bookings in the group. Optional `bankDetails` are rendered on the aggregated cancellation PDF when a refund document is generated. A group that is cancelled already, or whose members differ in state, answers `409 invalid_transition`; an unknown group `404`. The same applies to `POST /group-bookings/:id/commit` and `/pay`.
+Cancels or rejects a group booking. Without an override, each booking uses its policy proposal; an optional `refundPercentage` applies to all bookings in the group. Optional `bankDetails` are rendered on the aggregated cancellation PDF when a refund document is generated. A group that is cancelled already, or whose members differ in state, answers `409 invalid_transition`; an unknown group `404`. The same applies to `POST /group-bookings/:id/commit` and `/pay`. Beside `manageBookings.updateAny`, [the assigned user](#the-assigned-user-of-a-bookable) of every bookable of the group commits and rejects a group of requests; a group outside the caller's reach answers `404` too.
 
 Customer self-cancellations always use the current tenant policy when the verification link is released. Expected refund amounts are exposed by the view of the cancellation page (`GET /bookings/:id/request-reject`) and the preview of the confirmation (`GET /bookings/:id/hooks/:hookId/cancellation-refund-preview`), and included in verify-rejection and booking-cancel mails. Rule-engine and workflow cancellations retain a full refund. Refunds are documented for manual processing; payment providers are not called automatically.
 

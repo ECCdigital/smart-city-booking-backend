@@ -143,6 +143,13 @@
       cancelled. The cancellation document is issued after the state change;
       where it fails, the booking is cancelled without it (200) and
       `POST /bookings/{bookingId}/cancellation-receipt` issues it later.
+
+      Beside the administration (`manageBookings.updateAny`), the assigned
+      user of a bookable (`assignedUserId` of the bookable, a member of the
+      tenant) rejects the requests for it: a booking in the status `requested` whose every
+      bookable is assigned to them. Any other booking is not there for them
+      (404), a booking they made themselves included; cancelling a booking
+      that is confirmed or awaits payment stays the administration's.
     security:
       - bearerAuth: []
     parameters:
@@ -161,9 +168,14 @@
       "401":
         description: Not authenticated
       "403":
-        description: No reach on the route (the JSON form of ForbiddenError)
+        description: >-
+          No reach on the route (the JSON form of ForbiddenError): the caller
+          is no member of the tenant
       "404":
-        description: Booking not found, or outside the reach of the request
+        description: >-
+          `booking_not_found` - no such booking, or outside the reach of the
+          request: for a member without `manageBookings.updateAny` every
+          booking that is no request for bookables assigned to them
       "409":
         description: >-
           `invalid_transition` - the booking is cancelled or rejected already
@@ -386,7 +398,10 @@
     tags:
       - Group bookings
     summary: Preview a group booking cancellation refund
-    description: Returns policy calculations per booking and aggregate amounts.
+    description: |
+      Returns policy calculations per booking and aggregate amounts. The
+      administration's alone (`manageBookings.updateAny`): the assigned user
+      of a bookable rejects requests, which costs nothing.
     security:
       - bearerAuth: []
     parameters:
@@ -425,6 +440,12 @@
       issued after the state change; where it fails, the group is cancelled
       without it (200) and `POST /group-bookings/{groupBookingId}/cancellation-receipt`
       issues it later.
+
+      Beside the administration (`manageBookings.updateAny`), the assigned
+      user of a bookable (`assignedUserId` of the bookable, a member of the
+      tenant) rejects a group of requests when every bookable of every member is assigned to them.
+      Any other group is not there for them (404); `data` is the group as
+      the administration gets it, without the refund state of its members.
     security:
       - bearerAuth: []
     parameters:
@@ -445,9 +466,15 @@
       "401":
         description: Not authenticated
       "403":
-        description: No reach on the route (the JSON form of ForbiddenError)
+        description: >-
+          No reach on the route (the JSON form of ForbiddenError): the caller
+          is no member of the tenant
       "404":
-        description: Group booking not found, or a member of it
+        description: >-
+          `group_booking_not_found` - no such group or a member of it missing,
+          or outside the reach of the request: for a member without
+          `manageBookings.updateAny` every group that is not wholly requests
+          for bookables assigned to them
       "409":
         description: >-
           `invalid_transition` - the group is cancelled or rejected already, or

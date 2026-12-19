@@ -288,6 +288,9 @@ const bookableSchemaDefinition = {
   checkoutBookableIds: { type: [Object], default: [] },
   eventId: { type: String, default: "" },
   ownerUserId: { type: String, default: "" },
+  // The assigned user (glossary "Zugewiesener User"): decides the requests
+  // for this bookable and reads its bookings. Empty: nobody.
+  assignedUserId: { type: String, default: "" },
 
   // Additional properties
   attachments: {

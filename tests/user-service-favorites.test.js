@@ -49,6 +49,7 @@ describe("UserService: the favorites follow the user", function () {
       [BookingManager, "reassignUserReferences"],
       [GroupBookingManager, "reassignUserReferences"],
       [BookableManager, "reassignOwnerUserId"],
+      [BookableManager, "reassignAssignedUserId"],
       [EventManager, "reassignOwnerUserId"],
       [CouponManager, "reassignOwnerUserId"],
       [MembershipManager, "reassignUserId"],

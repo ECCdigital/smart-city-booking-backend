@@ -314,8 +314,16 @@ describe("tenant controllers on the reach", function () {
         .stub(BookingManager, "getRelatedBookings")
         .resolves([{ id: "b1", tenantId: "t1", name: "Erika" }]);
       const res = response();
+      // The second question of the route (`also: ["assignedBookings"]`) is
+      // handed on as decided: the manager reads a bookable assigned to the
+      // user whole.
       await BookingController.getRelatedBookings(
-        request({ reach: "own", principal: customer, params: { id: "r1" } }),
+        request({
+          reach: "own",
+          principal: customer,
+          params: { id: "r1" },
+          reaches: { assignedBookings: "own" },
+        }),
         res,
         sinon.stub(),
       );
@@ -325,6 +333,7 @@ describe("tenant controllers on the reach", function () {
         "t1",
         "r1",
         { reach: "own", userId: "erika" },
+        { assignedBookings: "own", userId: "erika" },
       ]);
     });
   });
