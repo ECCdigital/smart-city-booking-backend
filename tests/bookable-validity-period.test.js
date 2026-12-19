@@ -628,6 +628,24 @@ describe("validity period of a bookable: checkout, occupancy and calendar", func
     }
   });
 
+  it("the occupancy without related entities keeps to the period too", async function () {
+    const occupancy = (query) =>
+      h
+        .api()
+        .get(`/api/${TENANT}/bookables/seasonal/occupancy`)
+        .query({ ...query, ignoreRelatedEntities: "true" });
+
+    for (const outside of [DAY_BEFORE, DAY_AFTER, ACROSS_THE_END]) {
+      const res = await occupancy(outside);
+      expect(res.status).to.equal(200);
+      expect(res.body.isAvailable).to.equal(false);
+      expect(res.body.reason).to.equal(CHECK_TYPES.VALIDITY_PERIOD);
+    }
+    for (const inside of [FIRST_DAY, LAST_DAY]) {
+      expect((await occupancy(inside)).body.isAvailable).to.equal(true);
+    }
+  });
+
   it("the occupancy of many bookables answers each by its own period", async function () {
     const occupancies = async (times) => {
       const res = await post(`/api/${TENANT}/bookables/occupancy`, {
