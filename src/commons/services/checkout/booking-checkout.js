@@ -519,19 +519,86 @@ async function createBooking({
  * is asked a second time: only the platform's own count can have changed
  * by a booking of the platform.
  *
+ * Several positions of one bookable are counted as one with their amounts
+ * together: the booking is left out as a whole, so each position on its
+ * own would leave out the amount of the others.
+ *
+ * Where the count itself fails, whether the slot is shared is unknown: the
+ * checkout fails, so the booking is taken back as well and holds no slot.
+ *
  * @param {string} tenantId
  * @param {Booking} booking The booking as stored; its coupon not counted yet
  * @throws {CheckoutError} `checkout.bookable_unavailable`, the booking
  *   removed and its customer uploads released
+ * @throws {Error} What made the count fail, the booking taken back likewise
  */
 async function assertStoredWithoutCollision(tenantId, booking) {
-  const conflicts = await findReinstatementConflicts(booking, {
-    askProviders: false,
-  });
+  let conflicts;
+  try {
+    conflicts = await findReinstatementConflicts(
+      {
+        id: booking.id,
+        tenantId,
+        timeBegin: booking.timeBegin,
+        timeEnd: booking.timeEnd,
+        bookableItems: amountsPerBookable(booking.bookableItems),
+      },
+      { askProviders: false },
+    );
+  } catch (err) {
+    await takeBackUncounted(
+      tenantId,
+      booking,
+      "its slot could not be counted again",
+    );
+    throw err;
+  }
   if (conflicts.length === 0) {
     return;
   }
 
+  await takeBackUncounted(
+    tenantId,
+    booking,
+    "its slot was booked at the same time",
+  );
+
+  const [{ bookableId, title }] = conflicts;
+  throw new CheckoutError({
+    reason: CHECKOUT_REASONS.BOOKABLE_UNAVAILABLE,
+    checkType: CHECK_TYPES.AVAILABILITY,
+    params: { bookableId, title, bookedAtTheSameTime: true },
+  });
+}
+
+/**
+ * The positions of a booking with one entry per bookable, the amounts of
+ * several positions of the same bookable together.
+ *
+ * @param {Array<{ bookableId: string, amount: number }>} [items]
+ * @returns {Array<{ bookableId: string, amount: number }>}
+ */
+function amountsPerBookable(items = []) {
+  const amounts = new Map();
+  for (const { bookableId, amount } of items) {
+    amounts.set(
+      bookableId,
+      (amounts.get(bookableId) || 0) + (Number(amount) || 1),
+    );
+  }
+  return [...amounts].map(([bookableId, amount]) => ({ bookableId, amount }));
+}
+
+/**
+ * Takes a stored booking back whose coupon is not counted yet: the booking
+ * is removed and its customer uploads are released, the coupon stays as it
+ * is. A step that fails writes the error line `booking.rollback`.
+ *
+ * @param {string} tenantId
+ * @param {Booking} booking
+ * @param {string} why For the log line
+ */
+async function takeBackUncounted(tenantId, booking, why) {
   const steps = [
     ["booking", () => BookingManager.removeBooking(booking.id, tenantId)],
     [
@@ -560,16 +627,7 @@ async function assertStoredWithoutCollision(tenantId, booking) {
       );
     }
   }
-  logger.info(
-    `${tenantId} -- booking ${booking.id} taken back: its slot was booked at the same time`,
-  );
-
-  const [{ bookableId, title }] = conflicts;
-  throw new CheckoutError({
-    reason: CHECKOUT_REASONS.BOOKABLE_UNAVAILABLE,
-    checkType: CHECK_TYPES.AVAILABILITY,
-    params: { bookableId, title, bookedAtTheSameTime: true },
-  });
+  logger.info(`${tenantId} -- booking ${booking.id} taken back: ${why}`);
 }
 
 /**

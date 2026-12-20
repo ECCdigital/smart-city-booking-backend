@@ -65,6 +65,12 @@ describe("checkout: a slot booked at the same moment", function () {
           title: "Doppelraum",
           amount: 2,
         }),
+        // A store of three units, one booking may hold several.
+        "three-units": bookable({
+          id: "three-units",
+          title: "Lager",
+          amount: 3,
+        }),
       },
     });
     // The bookings of a bookable in a window, read off the store.
@@ -234,6 +240,67 @@ describe("checkout: a slot booked at the same moment", function () {
     ]);
 
     expect(perSlot("single-room").every((count) => count === 1)).to.equal(true);
+  });
+
+  it("a checkout whose second count fails is taken back, and the failure is the one answered", async function () {
+    // The checks before the write read the slot, the count after it fails.
+    const read = BookingManager.getConcurrentBookings;
+    const asked = [];
+    read.onCall(read.callCount + 1).callsFake(async () => {
+      asked.push("second count");
+      throw new Error("the database is gone");
+    });
+
+    const res = await checkout("single-room", 0, { couponCode: COUPON });
+
+    expect(asked).to.deep.equal(["second count"]);
+    expect(res.body.success).to.equal(false);
+    expect(res.body.error.reason).to.equal(CHECKOUT_REASONS.UNKNOWN);
+    expect(h.store.size).to.equal(0);
+    expect(h.takeEffects()).to.deep.equal([
+      "store.save B1 requested",
+      "store.remove B1",
+    ]);
+    expect(CouponService.incrementCouponUsage.callCount).to.equal(0);
+    expect(CouponService.decrementCouponUsage.callCount).to.equal(0);
+
+    // The slot is free for the next attempt.
+    expect((await checkout("single-room")).body.success).to.equal(true);
+  });
+
+  it("two positions of one bookable count together: two such checkouts do not share a store of three", async function () {
+    const twoPositions = {
+      bookableItems: [
+        { bookableId: "three-units", amount: 1 },
+        { bookableId: "three-units", amount: 1 },
+      ],
+    };
+    // Two units of the three are held by the neighbour's two positions.
+    await taken("three-units", 0);
+    const [first] = [...h.store.values()];
+    first.bookableItems = [
+      { ...first.bookableItems[0], amount: 1 },
+      { ...first.bookableItems[0], amount: 1 },
+    ];
+
+    // Both positions were still read as free before the write.
+    staleReads = 2;
+    const res = await checkout("three-units", 0, twoPositions);
+
+    expectRefused(res);
+    expect(h.store.size).to.equal(1);
+  });
+
+  it("a lone booking of two positions that fit stays", async function () {
+    const res = await checkout("three-units", 0, {
+      bookableItems: [
+        { bookableId: "three-units", amount: 1 },
+        { bookableId: "three-units", amount: 1 },
+      ],
+    });
+
+    expect(res.body.success).to.equal(true);
+    expect(h.store.size).to.equal(1);
   });
 
   it("a free slot is booked as before", async function () {
