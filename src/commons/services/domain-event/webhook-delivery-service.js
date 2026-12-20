@@ -10,9 +10,11 @@
  * own rights.
  *
  * Delivery guarantee: at least once, in no guaranteed order. An attempt
- * claims its row (the manager's lease), so two processes never post the
- * same attempt; every webhook that answered 2xx is kept on the row, so a
- * retry posts only to those still missing. Whom an event is for is fixed
+ * claims its row (the manager's lease), which normally keeps two
+ * processes from posting the same one; an attempt that stalls past its
+ * lease may still post after another took over. Every webhook that
+ * answered 2xx is kept on the row, so a retry posts only to those still
+ * missing. Whom an event is for is fixed
  * at its first attempt, right after the announcement: a webhook added,
  * switched on or widened while the event is being retried for another does
  * not get it. A webhook that does not answer
