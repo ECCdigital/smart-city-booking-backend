@@ -30,7 +30,7 @@ A webhook is an application of the tenant with `type: "webhook"`, stored with th
 
 The types and patterns a webhook may name are listed by `GET /api/tenants/:tenant/domain-event-types` (tenant owner): `types` with the `related` keys of each, and `patterns` (`*`, `<resource>.*`). The admin UI reads its choice of events from there.
 
-A save that breaks a rule is refused with `400 invalid_webhook_application`; `params` names the application's `id`, the `field` and the `reason` (`invalid_id`, `id_not_unique`, `invalid_url`, `https_required`, `credentials_not_allowed`, `private_address`, `secret_required`, `secret_length`, `events_required`, `unknown_pattern` with the `pattern`).
+A save that breaks a rule is refused with `400 invalid_webhook_application`; `params` names the application's `id`, the `field` and the `reason` (`invalid_id`, `id_reserved`, `id_not_unique`, `invalid_url`, `https_required`, `credentials_not_allowed`, `private_address`, `secret_required`, `secret_length`, `events_required`, `unknown_pattern` with the `pattern`).
 
 ## What a receiver gets
 
@@ -70,10 +70,10 @@ const valid =
 ### Delivery
 
 - Answer with a `2xx` status within 10 seconds. The body of the answer is not read, a redirect is not followed.
-- Anything else is tried again after 1 min, 5 min, 30 min, 2 h, 6 h and 15 h: seven attempts within about a day. Then the event is given up for this webhook.
+- Anything else is tried again after 1 min, 5 min, 30 min, 2 h, 6 h and 15 h: at most seven attempts within about a day. Then the event is given up for this webhook.
 - Delivery is **at least once** and in **no guaranteed order**: recognise a repeated delivery by the `id`, and read the current state of the resource rather than relying on the order of events.
 - A slow or failing receiver never delays or fails the operation in the backend; one failing webhook does not hold back another.
-- A webhook gets the events announced while it is active and subscribed; earlier ones are not sent afterwards. Whom an event is for is fixed at its first attempt, right after the announcement: a webhook added, switched on or given more events later does not get it, also where it is still being tried again for another. One switched off or removed in between gets no further attempt. One exception: where the first attempt is held up, because the process stopped right after the announcement or the tenant could not be read, a webhook set up before it is made up for (usually within minutes) still gets the event.
+- A webhook gets the events announced while it is active and subscribed; earlier ones are not sent afterwards. Whom an event is for is fixed at its first attempt, right after the announcement: a webhook added, switched on or given more events later does not get it, also where it is still being tried again for another. One switched off or removed in between gets no further attempt. One exception: where the first attempt is held up, because the process stopped right after the announcement or the tenant could not be read, a webhook set up before it is made up for (usually within minutes) still gets the event. A webhook is known by its `id`: one that is removed and set up again under the same `id` counts as the same webhook and gets what is still being tried, at its new address. Give a new receiver a new `id`.
 - Events are kept for 30 days.
 
 ## Events

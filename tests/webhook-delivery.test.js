@@ -576,6 +576,60 @@ describe("webhook delivery", function () {
       assert.strictEqual(row.webhook.status, "done");
     });
 
+    it("at a retry that outlived their claim post nothing after the attempt that followed", async function () {
+      await receiver.close();
+      receiver = await startWebhookReceiver({
+        status: () => (receiver.requests.length === 1 ? 500 : 200),
+      });
+      webhooks[TENANT] = [webhook("flaky", ["*"])];
+      const row = await publishAndDeliver();
+      assert.deepStrictEqual(row.webhook.recipients, ["flaky"]);
+      clock.tick(RETRY_DELAYS_MS[0]);
+
+      // The retry claims the row and stalls for longer than its lease.
+      const stale = await DomainEventManager.claimDue({
+        id: row.id,
+        now: new Date(),
+        leaseMs: 2 * 60 * 1000,
+      });
+      clock.tick(2 * 60 * 1000 + 1);
+      assert.strictEqual(await WebhookDeliveryService.sweep(), 1);
+      assert.strictEqual(row.webhook.status, "done");
+      assert.strictEqual(receiver.requests.length, 2);
+
+      await WebhookDeliveryService.attempt(stale);
+      assert.strictEqual(receiver.requests.length, 2);
+      assert.strictEqual(row.webhook.deliveries.length, 1);
+    });
+
+    it("end with the last one, also where its process went away before it was settled", async function () {
+      await receiver.close();
+      receiver = await startWebhookReceiver({ status: () => 500 });
+      webhooks[TENANT] = [webhook("down", ["*"])];
+      const row = await publishAndDeliver();
+      while (row.webhook.attempts < MAX_ATTEMPTS - 1) {
+        clock.tick(row.webhook.nextAttemptAt.getTime() - Date.now());
+        await WebhookDeliveryService.sweep();
+      }
+      const posted = receiver.requests.length;
+      clock.tick(row.webhook.nextAttemptAt.getTime() - Date.now());
+      // The last attempt is claimed, then nothing: the process is gone.
+      await DomainEventManager.claimDue({
+        id: row.id,
+        now: new Date(),
+        leaseMs: 2 * 60 * 1000,
+      });
+      clock.tick(2 * 60 * 1000 + 1);
+
+      assert.strictEqual(await WebhookDeliveryService.sweep(), 1);
+      assert.strictEqual(receiver.requests.length, posted);
+      assert.strictEqual(row.webhook.status, "abandoned");
+      assert.strictEqual(
+        row.webhook.lastError,
+        "down: the last attempt was interrupted",
+      );
+    });
+
     it("start right after the record once the delivery is started, detached from the publisher", async function () {
       await receiver.close();
       receiver = await startWebhookReceiver({ delayMs: 150 });

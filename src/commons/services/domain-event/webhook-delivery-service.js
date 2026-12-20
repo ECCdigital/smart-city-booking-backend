@@ -17,8 +17,9 @@
  * switched on or widened while the event is being retried for another does
  * not get it. A webhook that does not answer
  * 2xx in time is tried again after `RETRY_DELAYS_MS`, about a day in all,
- * then the event is `abandoned` for it. The id of the event is fixed, so
- * a receiver recognises a repeated delivery.
+ * then the event is `abandoned` for it - also where the process went away
+ * during the last attempt, which is not made up for. The id of the event
+ * is fixed, so a receiver recognises a repeated delivery.
  *
  * Nothing here runs inside a request: an announcement is delivered right
  * after it was recorded, detached from the operation that announced it,
@@ -90,7 +91,9 @@ function subscribes(application, type) {
 class WebhookDeliveryService {
   /**
    * The ids of the webhooks a claimed row is for: as kept by its first
-   * attempt, else those that subscribe now, kept before anything is posted.
+   * attempt, else those that subscribe now. Kept before anything is posted,
+   * at a retry the same once more: the write names the claim, so an attempt
+   * that outlived it posts nothing.
    *
    * @param {Object} row The claimed row
    * @param {Object[]} applications The webhook applications of its tenant
@@ -98,17 +101,16 @@ class WebhookDeliveryService {
    */
   static async recipientsOf(row, applications) {
     const { recipients, claimedUntil } = row.webhook;
-    if (Array.isArray(recipients)) {
-      return new Set(recipients);
-    }
-    const subscribed = applications
-      .filter((application) => subscribes(application, row.type))
-      .map((application) => application.id);
+    const ids = Array.isArray(recipients)
+      ? recipients
+      : applications
+          .filter((application) => subscribes(application, row.type))
+          .map((application) => application.id);
     const held = await DomainEventManager.fixRecipients(row.tenantId, row.id, {
-      recipients: subscribed,
+      recipients: ids,
       claimedUntil,
     });
-    return held ? new Set(subscribed) : null;
+    return held ? new Set(ids) : null;
   }
 
   /**
@@ -143,6 +145,16 @@ class WebhookDeliveryService {
           subscribes(application, row.type) &&
           !delivered.has(application.id),
       );
+      if (missing.length > 0 && row.webhook.attempts > MAX_ATTEMPTS) {
+        // The last attempt was claimed and never settled.
+        await WebhookDeliveryService.fail(
+          row,
+          missing
+            .map(({ id: to }) => `${to}: the last attempt was interrupted`)
+            .join("; "),
+        );
+        return;
+      }
       const body = JSON.stringify(envelopeOf(row));
 
       const failures = [];
