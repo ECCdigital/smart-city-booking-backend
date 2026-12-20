@@ -41,6 +41,8 @@ const {
   CUSTOMER_UPLOAD_REVIEW,
 } = require("../../schemas/customerUploadReferenceSchema");
 const { CHECKOUT_REASONS } = require("./checkout-reasons");
+const { findReinstatementConflicts } = require("./reinstatement-conflicts");
+const { CHECK_TYPES } = require("../../availability/checkout-check-types");
 const {
   checkoutContext,
   logCheckoutCompleted,
@@ -493,9 +495,144 @@ async function createBooking({
       await CustomerUploadService.releaseAll(tenantId, booking.id, references);
       throw err;
     }
+    if (checkoutPolicy.runsChecks(policy)) {
+      await assertStoredWithoutCollision(tenantId, booking);
+    }
     await CouponService.incrementCouponUsage(booking.couponCode, tenantId);
   }
   return booking;
+}
+
+/**
+ * The capacity checks once more, for the booking as stored
+ * (AD-12). The checks and the write of a checkout are two
+ * steps: two checkouts that both read a slot as free before either wrote
+ * would both book it. Written first and counted second, each of the two
+ * sees the other - the one that stored later at the least - and a booking
+ * that now shares its room with one too many is taken back and refused as
+ * unavailable. Where both stored before either counted, both are refused:
+ * a slot is never booked twice, and at most one of the two holds it.
+ *
+ * The same reading as before a reinstatement
+ * (`findReinstatementConflicts`): the booking itself left out of the
+ * counts, its bookable, parents and dependents asked. No external provider
+ * is asked a second time: only the platform's own count can have changed
+ * by a booking of the platform.
+ *
+ * Several positions of one bookable are counted as one with their amounts
+ * together: the booking is left out as a whole, so each position on its
+ * own would leave out the amount of the others.
+ *
+ * Where the count itself fails, whether the slot is shared is unknown: the
+ * checkout fails, so the booking is taken back as well and holds no slot.
+ *
+ * @param {string} tenantId
+ * @param {Booking} booking The booking as stored; its coupon not counted yet
+ * @throws {CheckoutError} `checkout.bookable_unavailable`, the booking
+ *   removed and its customer uploads released
+ * @throws {Error} What made the count fail, the booking taken back likewise
+ */
+async function assertStoredWithoutCollision(tenantId, booking) {
+  let conflicts;
+  try {
+    conflicts = await findReinstatementConflicts(
+      {
+        id: booking.id,
+        tenantId,
+        timeBegin: booking.timeBegin,
+        timeEnd: booking.timeEnd,
+        bookableItems: amountsPerBookable(booking.bookableItems),
+      },
+      { askProviders: false },
+    );
+  } catch (err) {
+    await takeBackUncounted(
+      tenantId,
+      booking,
+      "its slot could not be counted again",
+    );
+    throw err;
+  }
+  if (conflicts.length === 0) {
+    return;
+  }
+
+  await takeBackUncounted(
+    tenantId,
+    booking,
+    "its slot was booked at the same time",
+  );
+
+  const [{ bookableId, title }] = conflicts;
+  throw new CheckoutError({
+    reason: CHECKOUT_REASONS.BOOKABLE_UNAVAILABLE,
+    checkType: CHECK_TYPES.AVAILABILITY,
+    params: { bookableId, title, bookedAtTheSameTime: true },
+  });
+}
+
+/**
+ * The positions of a booking with one entry per bookable, the amounts of
+ * several positions of the same bookable together.
+ *
+ * @param {Array<{ bookableId: string, amount: number }>} [items]
+ * @returns {Array<{ bookableId: string, amount: number }>}
+ */
+function amountsPerBookable(items = []) {
+  const amounts = new Map();
+  for (const { bookableId, amount } of items) {
+    amounts.set(
+      bookableId,
+      (amounts.get(bookableId) || 0) + (Number(amount) || 1),
+    );
+  }
+  return [...amounts].map(([bookableId, amount]) => ({ bookableId, amount }));
+}
+
+/**
+ * Takes a stored booking back whose coupon is not counted yet: the booking
+ * is removed, then its customer uploads are released; the coupon stays as it
+ * is. Where the booking cannot be removed it still names its uploads, so
+ * they stay with it. A step that fails writes the error line
+ * `booking.rollback`; the booking is logged as taken back only where it was
+ * removed.
+ *
+ * @param {string} tenantId
+ * @param {Booking} booking
+ * @param {string} why For the log line
+ */
+async function takeBackUncounted(tenantId, booking, why) {
+  const attempt = async (what, step) => {
+    try {
+      await step();
+      return true;
+    } catch (err) {
+      logger.error(
+        {
+          err,
+          logEvent: "booking.rollback",
+          tenantId,
+          bookingId: booking.id,
+          rollbackStep: what,
+        },
+        `${tenantId} -- taking back the ${what} failed for booking ${booking.id}: ${err.message}`,
+      );
+      return false;
+    }
+  };
+
+  const removed = await attempt("booking", () =>
+    BookingManager.removeBooking(booking.id, tenantId),
+  );
+  if (!removed) return;
+  await attempt("customer uploads", () =>
+    CustomerUploadService.releaseAll(
+      tenantId,
+      booking.id,
+      booking.customerUploads,
+    ),
+  );
+  logger.info(`${tenantId} -- booking ${booking.id} taken back: ${why}`);
 }
 
 /**
