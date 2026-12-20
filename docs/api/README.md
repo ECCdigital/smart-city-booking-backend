@@ -194,7 +194,7 @@ The assigned user, a member of the tenant without any role:
 
 Everything else is not there for them (`404`): a booking over a bookable of somebody else, a booking that is decided already (cancelling a confirmed booking stays the administration's), and a request they made themselves, unless the bookable is assigned to them. The assignment is read off the bookable as it stands when the decision is asked, not as it was when the booking was made. Paying, reinstating, deleting, accepting or rejecting a withdrawal and the refund previews stay with `manageBookings`.
 
-The assignment gives nothing to a user who is no member of the tenant (`403` at the four decisions, their own bookings alone at the list): it ends with the membership and rests while the tenant is declined.
+The assignment gives nothing to a user who is no member of the tenant (`403` at the four decisions, their own bookings alone at the list): it rests while the tenant is declined and while the user is no member. It stays on the bookable when a membership is ended and counts again with a new one.
 
 ### DELETE /api/:tenant/bookables/:id
 

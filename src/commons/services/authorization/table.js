@@ -141,7 +141,7 @@ const TABLE = {
     // The decision of a request: the administration's over every booking,
     // and the assigned user's (glossary "Zugewiesener User") over the
     // requests for the bookables assigned to them (`OWNER_KEY`) - a member
-    // of the tenant, so the assignment rests and ends with the membership.
+    // of the tenant, so the assignment rests without a membership.
     commit: { own: "tenantMember", any: "manageBookings.updateAny" },
     pay: { any: "manageBookings.updateAny" },
     reject: { own: "tenantMember", any: "manageBookings.updateAny" },
