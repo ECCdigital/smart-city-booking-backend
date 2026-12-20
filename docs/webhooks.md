@@ -20,13 +20,13 @@ A webhook is an application of the tenant with `type: "webhook"`, stored with th
 }
 ```
 
-| Field    | Rule                                                                                                                                                     |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `id`     | Letters, digits, `_` and `-`, at most 64 characters; no other application of the tenant has it                                                           |
-| `active` | Only an active webhook receives                                                                                                                          |
-| `url`    | `https`, no credentials in the URL, no loopback, private or link-local address (see [Operator settings](#operator-settings))                             |
-| `secret` | 16 to 256 characters. Write only: an answer carries `__stored_secret__` instead. It is bound to `url`: with another address it has to be sent again      |
-| `events` | At least one pattern over the catalogue: `*` (everything), `<resource>.*` (everything of a resource, e.g. `booking.*`) or one type (`booking.committed`) |
+| Field    | Rule                                                                                                                                                                                                                                    |
+| -------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `id`     | Letters, digits, `_` and `-`, at most 64 characters; no other application of the tenant has it, and it is none of the built-in ones (`invoice`, `ePayBL`, `pmPayment`, `giroCockpit`, `nuki`, `salto-ks`, `ifbs`, `pareva`, `keycloak`) |
+| `active` | Only an active webhook receives                                                                                                                                                                                                         |
+| `url`    | `https`, no credentials in the URL, no loopback, private or link-local address (see [Operator settings](#operator-settings))                                                                                                            |
+| `secret` | 16 to 256 characters. Write only: an answer carries `__stored_secret__` instead. It is bound to `url`: with another address it has to be sent again                                                                                     |
+| `events` | At least one pattern over the catalogue: `*` (everything), `<resource>.*` (everything of a resource, e.g. `booking.*`) or one type (`booking.committed`)                                                                                |
 
 The types and patterns a webhook may name are listed by `GET /api/tenants/:tenant/domain-event-types` (tenant owner): `types` with the `related` keys of each, and `patterns` (`*`, `<resource>.*`). The admin UI reads its choice of events from there.
 
@@ -59,10 +59,12 @@ Verify the signature over the bytes as received, before parsing them:
 ```javascript
 const expected =
   "sha256=" + crypto.createHmac("sha256", secret).update(rawBody).digest("hex");
-const valid = crypto.timingSafeEqual(
-  Buffer.from(expected),
-  Buffer.from(header),
-);
+// A missing header or one of another length is no signature;
+// timingSafeEqual throws for both.
+const valid =
+  typeof header === "string" &&
+  Buffer.byteLength(header) === Buffer.byteLength(expected) &&
+  crypto.timingSafeEqual(Buffer.from(expected), Buffer.from(header));
 ```
 
 ### Delivery
@@ -71,7 +73,7 @@ const valid = crypto.timingSafeEqual(
 - Anything else is tried again after 1 min, 5 min, 30 min, 2 h, 6 h and 15 h: seven attempts within about a day. Then the event is given up for this webhook.
 - Delivery is **at least once** and in **no guaranteed order**: recognise a repeated delivery by the `id`, and read the current state of the resource rather than relying on the order of events.
 - A slow or failing receiver never delays or fails the operation in the backend; one failing webhook does not hold back another.
-- A webhook gets the events announced while it is active and subscribed; earlier ones are not sent afterwards.
+- A webhook gets the events announced while it is active and subscribed; earlier ones are not sent afterwards. Whom an event is for is fixed at its first attempt, right after the announcement: a webhook added, switched on or given more events later does not get it, also where it is still being tried again for another. One switched off or removed in between gets no further attempt.
 - Events are kept for 30 days.
 
 ## Events

@@ -14,7 +14,8 @@ const WEBHOOK_DELIVERY_STATUS = Object.freeze({
  * `webhook` is the state of the one consumer there is, the delivery to the
  * tenant's webhooks (`webhook-delivery-service.js`): `nextAttemptAt` is
  * when the next attempt is due, `claimedUntil` the lease of the attempt at
- * work, `deliveries` the webhooks that have answered 2xx, so a retry
+ * work, `recipients` the webhooks the event is for, fixed at its first
+ * attempt, `deliveries` the webhooks that have answered 2xx, so a retry
  * leaves them out.
  *
  * `expiresAt` is the retention: the TTL index of the model removes the row
@@ -41,6 +42,8 @@ const domainEventSchemaDefinition = {
     nextAttemptAt: { type: Date, required: true },
     claimedUntil: { type: Date, default: null },
     lastError: { type: String, default: null },
+    // Missing until the first attempt; an empty list is an event for nobody.
+    recipients: { type: [String], default: undefined },
     deliveries: {
       type: [
         {

@@ -111,7 +111,8 @@
       `applications`.
       An application with `type: "webhook"` is a webhook of the tenant
       (`docs/webhooks.md`): `id` (letters, digits, `_`, `-`; unique among
-      the tenant's applications), `active`, `url` (`https`, no credentials,
+      the tenant's applications and not the id of a built-in payment,
+      access or sign-on application), `active`, `url` (`https`, no credentials,
       no loopback or private address), `secret` (16 to 256 characters, write
       only, bound to `url`) and `events`, patterns over the catalogue of
       domain events (`*`, `booking.*`, `booking.committed`).
@@ -172,7 +173,7 @@
           template stored unchanged is not checked for it.
           `invalid_webhook_application`: a webhook application breaks a rule;
           `params` names its `id`, the `field` and the `reason` (`invalid_id`,
-          `id_not_unique`, `invalid_url`, `https_required`,
+          `id_reserved`, `id_not_unique`, `invalid_url`, `https_required`,
           `credentials_not_allowed`, `private_address`, `secret_required`,
           `secret_length`, `events_required`, `unknown_pattern` with
           `pattern`).

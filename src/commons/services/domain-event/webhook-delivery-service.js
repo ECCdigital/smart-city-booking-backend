@@ -12,7 +12,10 @@
  * Delivery guarantee: at least once, in no guaranteed order. An attempt
  * claims its row (the manager's lease), so two processes never post the
  * same attempt; every webhook that answered 2xx is kept on the row, so a
- * retry posts only to those still missing. A webhook that does not answer
+ * retry posts only to those still missing. Whom an event is for is fixed
+ * at its first attempt, right after the announcement: a webhook added,
+ * switched on or widened while the event is being retried for another does
+ * not get it. A webhook that does not answer
  * 2xx in time is tried again after `RETRY_DELAYS_MS`, about a day in all,
  * then the event is `abandoned` for it. The id of the event is fixed, so
  * a receiver recognises a repeated delivery.
@@ -86,9 +89,32 @@ function subscribes(application, type) {
 
 class WebhookDeliveryService {
   /**
+   * The ids of the webhooks a claimed row is for: as kept by its first
+   * attempt, else those that subscribe now, kept before anything is posted.
+   *
+   * @param {Object} row The claimed row
+   * @param {Object[]} applications The webhook applications of its tenant
+   * @returns {Promise<Set<string>|null>} null where the claim is lost
+   */
+  static async recipientsOf(row, applications) {
+    const { recipients, claimedUntil } = row.webhook;
+    if (Array.isArray(recipients)) {
+      return new Set(recipients);
+    }
+    const subscribed = applications
+      .filter((application) => subscribes(application, row.type))
+      .map((application) => application.id);
+    const held = await DomainEventManager.fixRecipients(row.tenantId, row.id, {
+      recipients: subscribed,
+      claimedUntil,
+    });
+    return held ? new Set(subscribed) : null;
+  }
+
+  /**
    * One delivery attempt of a claimed row: posts the envelope to every
-   * subscribed webhook of the row's tenant that does not have it yet and
-   * settles the row - `done`, due again, or `abandoned`.
+   * webhook the event is for that still subscribes and does not have it
+   * yet, and settles the row - `done`, due again, or `abandoned`.
    *
    * @param {Object} row The claimed row
    * @returns {Promise<void>}
@@ -100,12 +126,22 @@ class WebhookDeliveryService {
         tenantId,
         "webhook",
       );
+      const recipients = await WebhookDeliveryService.recipientsOf(
+        row,
+        applications,
+      );
+      if (recipients === null) {
+        // Another attempt has the row: it delivers.
+        return;
+      }
       const delivered = new Set(
-        (row.webhook?.deliveries ?? []).map((entry) => entry.applicationId),
+        (row.webhook.deliveries ?? []).map((entry) => entry.applicationId),
       );
       const missing = applications.filter(
         (application) =>
-          subscribes(application, row.type) && !delivered.has(application.id),
+          recipients.has(application.id) &&
+          subscribes(application, row.type) &&
+          !delivered.has(application.id),
       );
       const body = JSON.stringify(envelopeOf(row));
 
@@ -130,7 +166,9 @@ class WebhookDeliveryService {
       );
 
       if (failures.length === 0) {
-        await DomainEventManager.markDone(tenantId, id);
+        await DomainEventManager.markDone(tenantId, id, {
+          claimedUntil: row.webhook.claimedUntil,
+        });
         return;
       }
       await WebhookDeliveryService.fail(row, failures.join("; "));
@@ -156,7 +194,7 @@ class WebhookDeliveryService {
   static async fail(row, reason) {
     const { id, tenantId } = row;
     const lastError = String(reason).slice(0, MAX_ERROR_LENGTH);
-    const attempts = row.webhook?.attempts ?? MAX_ATTEMPTS;
+    const { attempts, claimedUntil } = row.webhook;
 
     if (attempts >= MAX_ATTEMPTS) {
       logger.warn(
@@ -171,7 +209,10 @@ class WebhookDeliveryService {
         },
         `Domain event ${id} abandoned after ${attempts} attempts`,
       );
-      await DomainEventManager.markAbandoned(tenantId, id, { lastError });
+      await DomainEventManager.markAbandoned(tenantId, id, {
+        lastError,
+        claimedUntil,
+      });
       return;
     }
     logger.info(
@@ -189,6 +230,7 @@ class WebhookDeliveryService {
     await DomainEventManager.markForRetry(tenantId, id, {
       nextAttemptAt: new Date(Date.now() + RETRY_DELAYS_MS[attempts - 1]),
       lastError,
+      claimedUntil,
     });
   }
 

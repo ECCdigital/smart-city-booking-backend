@@ -316,6 +316,57 @@ describe("webhook delivery", function () {
       assert.strictEqual(row.webhook.lastError, null);
     });
 
+    it("keeps the event to the webhooks of its first attempt, one added or widened since gets none", async function () {
+      await receiver.close();
+      receiver = await startWebhookReceiver({
+        status: (request) =>
+          request.path === "/hooks/flaky" && requestsOf("flaky").length === 1
+            ? 500
+            : 200,
+      });
+      webhooks[TENANT] = [
+        webhook("flaky", ["*"]),
+        webhook("narrow", ["booking.cancelled"]),
+        webhook("asleep", ["*"], { active: false }),
+      ];
+
+      const row = await publishAndDeliver();
+      assert.deepStrictEqual(row.webhook.recipients, ["flaky"]);
+
+      webhooks[TENANT] = [
+        webhook("flaky", ["*"]),
+        webhook("narrow", ["booking.*"]),
+        webhook("asleep", ["*"]),
+        webhook("new", ["*"]),
+      ];
+      clock.tick(RETRY_DELAYS_MS[0]);
+      assert.strictEqual(await WebhookDeliveryService.sweep(), 1);
+
+      assert.deepStrictEqual(
+        receiver.requests.map((request) => request.path),
+        ["/hooks/flaky", "/hooks/flaky"],
+      );
+      assert.strictEqual(row.webhook.status, "done");
+
+      // The next event is theirs too.
+      await publishAndDeliver();
+      assert.strictEqual(requestsOf("new").length, 1);
+    });
+
+    it("leaves out a webhook of the first attempt that was switched off since", async function () {
+      await receiver.close();
+      receiver = await startWebhookReceiver({ status: () => 500 });
+      webhooks[TENANT] = [webhook("down", ["*"])];
+
+      const row = await publishAndDeliver();
+      webhooks[TENANT] = [webhook("down", ["*"], { active: false })];
+      clock.tick(RETRY_DELAYS_MS[0]);
+      await WebhookDeliveryService.sweep();
+
+      assert.strictEqual(receiver.requests.length, 1);
+      assert.strictEqual(row.webhook.status, "done");
+    });
+
     it("is given up after the last attempt, about a day later", async function () {
       await receiver.close();
       receiver = await startWebhookReceiver({ status: () => 500 });
@@ -489,6 +540,40 @@ describe("webhook delivery", function () {
       assert.strictEqual(await WebhookDeliveryService.sweep(), 1);
 
       assert.strictEqual(receiver.requests.length, 1);
+    });
+
+    it("that outlived their claim settle nothing of the attempt that followed", async function () {
+      webhooks[TENANT] = [webhook("portal", ["*"])];
+      const recorded = await domainEventPublisher.publish(committed());
+      const claim = () =>
+        DomainEventManager.claimDue({
+          id: recorded.id,
+          now: new Date(),
+          leaseMs: 2 * 60 * 1000,
+        });
+      const stale = await claim();
+      clock.tick(2 * 60 * 1000 + 1);
+      const current = await claim();
+      const [row] = rows;
+
+      await WebhookDeliveryService.fail(stale, "too late");
+      assert.strictEqual(
+        row.webhook.claimedUntil.getTime(),
+        current.webhook.claimedUntil.getTime(),
+      );
+      assert.strictEqual(row.webhook.lastError, null);
+
+      // It has lost its turn: nothing is posted either.
+      await WebhookDeliveryService.attempt(stale);
+      assert.strictEqual(receiver.requests.length, 0);
+
+      await WebhookDeliveryService.attempt(current);
+      assert.strictEqual(row.webhook.status, "done");
+      await WebhookDeliveryService.fail(
+        { ...stale, webhook: { ...stale.webhook, attempts: MAX_ATTEMPTS } },
+        "too late",
+      );
+      assert.strictEqual(row.webhook.status, "done");
     });
 
     it("start right after the record once the delivery is started, detached from the publisher", async function () {

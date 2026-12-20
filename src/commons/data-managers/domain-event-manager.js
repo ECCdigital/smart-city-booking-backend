@@ -11,7 +11,9 @@ const RELEASED = { "webhook.claimedUntil": null };
  * Data manager of the domain events (glossary "Fachereignis"): records an
  * announcement and keeps what the webhook delivery
  * (`webhook-delivery-service.js`) learns about it. A row is the tenant's:
- * every write after the claim names the tenant with the id.
+ * every write after the claim names the tenant with the id. What settles an
+ * attempt names its claim too (`claimedUntil`): an attempt that outlived
+ * its lease writes nothing over the one that followed.
  */
 class DomainEventManager {
   /**
@@ -90,7 +92,25 @@ class DomainEventManager {
   }
 
   /**
-   * Keeps that one webhook has the event, so a retry leaves it out.
+   * Keeps which webhooks the event is for.
+   *
+   * @param {string} tenantId
+   * @param {string} id
+   * @param {{ recipients: string[], claimedUntil: Date }} fixed The ids of
+   *   the webhook applications, and the claim of the attempt
+   * @returns {Promise<boolean>} Whether the attempt still holds the row
+   */
+  static async fixRecipients(tenantId, id, { recipients, claimedUntil }) {
+    const { matchedCount } = await DomainEventModel.updateOne(
+      { id, tenantId, "webhook.claimedUntil": claimedUntil },
+      { $set: { "webhook.recipients": recipients } },
+    );
+    return matchedCount === 1;
+  }
+
+  /**
+   * Keeps that one webhook has the event, so a retry leaves it out. True
+   * whoever holds the claim by now, so it is kept without naming it.
    *
    * @param {string} tenantId
    * @param {string} id
@@ -104,14 +124,15 @@ class DomainEventManager {
   }
 
   /**
-   * Every matching webhook has the event: `done`, the claim given back.
+   * Every webhook the event is for has it: `done`, the claim given back.
    *
    * @param {string} tenantId
    * @param {string} id
+   * @param {{ claimedUntil: Date }} attempt The claim of the attempt
    */
-  static async markDone(tenantId, id) {
+  static async markDone(tenantId, id, { claimedUntil }) {
     await DomainEventModel.updateOne(
-      { id, tenantId },
+      { id, tenantId, "webhook.claimedUntil": claimedUntil },
       {
         $set: {
           "webhook.status": WEBHOOK_DELIVERY_STATUS.DONE,
@@ -128,11 +149,15 @@ class DomainEventManager {
    *
    * @param {string} tenantId
    * @param {string} id
-   * @param {{ nextAttemptAt: Date, lastError: string }} outcome
+   * @param {{ nextAttemptAt: Date, lastError: string, claimedUntil: Date }} outcome
    */
-  static async markForRetry(tenantId, id, { nextAttemptAt, lastError }) {
+  static async markForRetry(
+    tenantId,
+    id,
+    { nextAttemptAt, lastError, claimedUntil },
+  ) {
     await DomainEventModel.updateOne(
-      { id, tenantId },
+      { id, tenantId, "webhook.claimedUntil": claimedUntil },
       {
         $set: {
           "webhook.nextAttemptAt": nextAttemptAt,
@@ -148,11 +173,11 @@ class DomainEventManager {
    *
    * @param {string} tenantId
    * @param {string} id
-   * @param {{ lastError: string }} outcome
+   * @param {{ lastError: string, claimedUntil: Date }} outcome
    */
-  static async markAbandoned(tenantId, id, { lastError }) {
+  static async markAbandoned(tenantId, id, { lastError, claimedUntil }) {
     await DomainEventModel.updateOne(
-      { id, tenantId },
+      { id, tenantId, "webhook.claimedUntil": claimedUntil },
       {
         $set: {
           "webhook.status": WEBHOOK_DELIVERY_STATUS.ABANDONED,

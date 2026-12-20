@@ -249,6 +249,29 @@ describe("webhook application", function () {
       });
     });
 
+    it("refuses the id of an application the platform looks up by it", function () {
+      for (const id of [
+        "invoice",
+        "ePayBL",
+        "pmPayment",
+        "giroCockpit",
+        "nuki",
+        "salto-ks",
+        "ifbs",
+        "pareva",
+        "keycloak",
+      ]) {
+        const err = refusalOf([webhook({ id })]);
+
+        assert.strictEqual(err?.code, "invalid_webhook_application", id);
+        assert.deepStrictEqual(err.params, {
+          id,
+          field: "id",
+          reason: "id_reserved",
+        });
+      }
+    });
+
     it("refuses an id another application of the tenant has", function () {
       const err = refusalOf([
         { type: "access", id: "portal" },

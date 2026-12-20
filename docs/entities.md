@@ -767,7 +767,7 @@ A domain event records that something happened to a resource of a tenant, in ids
 }
 ```
 
-`webhook.status` is `pending`, `done` (every subscribed webhook has it, or none subscribes) or `abandoned` (given up after the last attempt); `webhook.deliveries` lists the webhooks that answered 2xx (`applicationId`, `deliveredAt`).
+`webhook.status` is `pending`, `done` (every webhook it is for has it, or it is for none) or `abandoned` (given up after the last attempt); `webhook.recipients` lists the ids of the webhooks it is for, fixed at the first attempt and missing before; `webhook.deliveries` lists the webhooks that answered 2xx (`applicationId`, `deliveredAt`).
 
 ### Workflow
 
