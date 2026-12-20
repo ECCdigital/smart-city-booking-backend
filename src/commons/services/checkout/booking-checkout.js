@@ -591,33 +591,22 @@ function amountsPerBookable(items = []) {
 
 /**
  * Takes a stored booking back whose coupon is not counted yet: the booking
- * is removed and its customer uploads are released, the coupon stays as it
- * is. A step that fails writes the error line `booking.rollback`; the
- * booking is logged as taken back only where it was removed.
+ * is removed, then its customer uploads are released; the coupon stays as it
+ * is. Where the booking cannot be removed it still names its uploads, so
+ * they stay with it. A step that fails writes the error line
+ * `booking.rollback`; the booking is logged as taken back only where it was
+ * removed.
  *
  * @param {string} tenantId
  * @param {Booking} booking
  * @param {string} why For the log line
  */
 async function takeBackUncounted(tenantId, booking, why) {
-  const steps = [
-    ["booking", () => BookingManager.removeBooking(booking.id, tenantId)],
-    [
-      "customer uploads",
-      () =>
-        CustomerUploadService.releaseAll(
-          tenantId,
-          booking.id,
-          booking.customerUploads,
-        ),
-    ],
-  ];
-  const failed = new Set();
-  for (const [what, step] of steps) {
+  const attempt = async (what, step) => {
     try {
       await step();
+      return true;
     } catch (err) {
-      failed.add(what);
       logger.error(
         {
           err,
@@ -628,11 +617,22 @@ async function takeBackUncounted(tenantId, booking, why) {
         },
         `${tenantId} -- taking back the ${what} failed for booking ${booking.id}: ${err.message}`,
       );
+      return false;
     }
-  }
-  if (!failed.has("booking")) {
-    logger.info(`${tenantId} -- booking ${booking.id} taken back: ${why}`);
-  }
+  };
+
+  const removed = await attempt("booking", () =>
+    BookingManager.removeBooking(booking.id, tenantId),
+  );
+  if (!removed) return;
+  await attempt("customer uploads", () =>
+    CustomerUploadService.releaseAll(
+      tenantId,
+      booking.id,
+      booking.customerUploads,
+    ),
+  );
+  logger.info(`${tenantId} -- booking ${booking.id} taken back: ${why}`);
 }
 
 /**

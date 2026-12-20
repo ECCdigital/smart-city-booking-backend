@@ -27,6 +27,9 @@ const { captureLogLines } = require("./helpers/log-lines");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const CouponManager = require("../src/commons/data-managers/coupon-manager");
 const CouponService = require("../src/commons/services/coupon-service");
+const {
+  CustomerUploadService,
+} = require("../src/commons/services/customer-upload/customer-upload-service");
 const { Booking } = require("../src/commons/entities/booking/booking");
 const {
   CHECKOUT_REASONS,
@@ -297,6 +300,22 @@ describe("checkout: a slot booked at the same moment", function () {
     expect(kept.takenBack).to.deep.equal([]);
     expect(kept.failed).to.have.length(1);
     expect(kept.failed[0]).to.include({ rollback_step: "booking" });
+  });
+
+  it("the customer uploads go only with the booking: one that cannot be removed keeps them", async function () {
+    const release = sinon.stub(CustomerUploadService, "releaseAll").resolves();
+
+    await taken("single-room", 0);
+    staleReads = 1;
+    expectRefused(await checkout("single-room", 0));
+    expect(release.callCount).to.equal(1);
+
+    release.resetHistory();
+    BookingManager.removeBooking.rejects(new Error("the database is gone"));
+    await taken("single-room", 1);
+    staleReads = 1;
+    expectRefused(await checkout("single-room", 1));
+    expect(release.callCount).to.equal(0);
   });
 
   it("two positions of one bookable count together: two such checkouts do not share a store of three", async function () {
