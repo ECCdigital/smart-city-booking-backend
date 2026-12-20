@@ -482,7 +482,8 @@ class BookableManager {
    * @param {Object} [options]
    * @param {boolean} [options.keepAssignedUser=false] The write names no
    *   assigned user (glossary "Zugewiesener User"): the one stored stands,
-   *   also where it changed since the bookable was read
+   *   also where it changed since the bookable was read, and the bookable
+   *   handed in carries it afterwards
    * @returns {Promise<Bookable>} The stored bookable
    */
   static async storeBookable(
@@ -510,16 +511,22 @@ class BookableManager {
     const update = { ...bookableEntity };
     if (existingBookable) {
       delete update.review;
-      if (keepAssignedUser) {
-        delete update.assignedUserId;
-      }
     }
 
-    await BookableModel.updateOne(
-      { id: bookableEntity.id, tenantId: bookableEntity.tenantId },
-      update,
-      { upsert: upsert },
-    );
+    const key = { id: bookableEntity.id, tenantId: bookableEntity.tenantId };
+    if (existingBookable && keepAssignedUser) {
+      delete update.assignedUserId;
+      // Read back with the write itself: the caller's copy may be older
+      // than the assignment that stands.
+      const stored = await BookableModel.findOneAndUpdate(key, update, {
+        upsert: upsert,
+        new: true,
+        projection: { assignedUserId: 1 },
+      }).lean();
+      bookableEntity.assignedUserId = stored?.assignedUserId ?? "";
+    } else {
+      await BookableModel.updateOne(key, update, { upsert: upsert });
+    }
 
     const removedFieldIds = CustomFieldService.getRemovedFieldIds(
       existingBookable?.customFieldDefinitions || [],

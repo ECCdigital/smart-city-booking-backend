@@ -231,34 +231,64 @@ describe("an edit that names no assigned user writes none", function () {
     sinon.restore();
   });
 
-  const writeOf = async (existing, ...options) => {
+  /** What the edit writes and what it answers, `after` being stored then. */
+  const writeOf = async (existing, after, ...options) => {
     sinon
       .stub(BookableModel, "findOne")
       .returns({ lean: async () => existing });
     const updateOne = sinon.stub(BookableModel, "updateOne").resolves({});
-    await BookableManager.storeBookable(
-      new Bookable({
-        id: "hall",
-        tenantId: TENANT,
-        title: "Halle",
-        type: "room",
-        assignedUserId: ASSIGNEE,
-      }),
-      ...options,
-    );
-    return updateOne.firstCall.args[1];
+    const readBack = sinon
+      .stub(BookableModel, "findOneAndUpdate")
+      .returns({ lean: async () => after });
+    const edited = new Bookable({
+      id: "hall",
+      tenantId: TENANT,
+      title: "Halle",
+      type: "room",
+      assignedUserId: ASSIGNEE,
+    });
+    const answered = await BookableManager.storeBookable(edited, ...options);
+    // The controller answers the bookable it handed in.
+    expect(answered).to.equal(edited);
+    expect(updateOne.callCount + readBack.callCount).to.equal(1);
+    const [, update] = (updateOne.firstCall ?? readBack.firstCall).args;
+    if (readBack.called) {
+      expect(readBack.firstCall.args[2]).to.include({ new: true });
+    }
+    return { update, answered };
   };
 
-  it("so one changed or taken away since the edit was read stands", async function () {
-    const update = await writeOf({}, true, { keepAssignedUser: true });
-    expect(update).to.not.have.property("assignedUserId");
-    expect(update.title).to.equal("Halle");
+  it("so one changed or taken away since the edit was read stands, and is the one answered", async function () {
+    for (const now of [OTHER_ASSIGNEE, ""]) {
+      const { update, answered } = await writeOf(
+        {},
+        { assignedUserId: now },
+        true,
+        { keepAssignedUser: true },
+      );
+      expect(update).to.not.have.property("assignedUserId");
+      expect(update.title).to.equal("Halle");
+      expect(answered.assignedUserId).to.equal(now);
+      sinon.restore();
+    }
+  });
+
+  it("and a bookable from before the field names nobody", async function () {
+    const { answered } = await writeOf({}, {}, true, {
+      keepAssignedUser: true,
+    });
+    expect(answered.assignedUserId).to.equal("");
   });
 
   it("while an edit that names one, and a new bookable, carry it", async function () {
-    expect((await writeOf({})).assignedUserId).to.equal(ASSIGNEE);
+    const stored = { assignedUserId: ASSIGNEE };
+    const named = await writeOf({}, stored);
+    expect(named.update.assignedUserId).to.equal(ASSIGNEE);
     sinon.restore();
-    const inserted = await writeOf(null, true, { keepAssignedUser: true });
-    expect(inserted.assignedUserId).to.equal(ASSIGNEE);
+    const inserted = await writeOf(null, stored, true, {
+      keepAssignedUser: true,
+    });
+    expect(inserted.update.assignedUserId).to.equal(ASSIGNEE);
+    expect(inserted.answered.assignedUserId).to.equal(ASSIGNEE);
   });
 });
