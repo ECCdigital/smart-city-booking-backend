@@ -59,16 +59,18 @@
       blacklist, invalid custom field values, a payment by invoice the
       customer is not permitted to, and every check of the positions.
       Where the admission aborts - the compartments could not be held -
-      the booking is taken back. A simulation answers the booking as it
-      would be stored.
+      the booking is taken back. Taking back can fail in turn, e.g. with
+      the database gone: the checkout is refused all the same, the booking
+      or a file may then stay stored, and the log names the booking and
+      the step. A simulation answers the booking as it would be stored.
 
       Customer uploads: where a position has upload fields "in the
       checkout" (`checkoutUploadFields` of the public bookable), the
       request is `multipart/form-data` instead, the body below as JSON in
       the field `checkout` and each file in a field
       `customerUpload:<fieldId>`. Every file is checked before anything is
-      stored; booking and files come about together or not at all. A
-      required field without a file refuses with
+      stored, and where the booking cannot be stored its files are removed
+      again, with the same limit as above. A required field without a file refuses with
       `checkout.customer_upload_required`, a file that is not accepted
       with `checkout.customer_upload_refused`, its code and field in
       `params`.
@@ -813,8 +815,9 @@
       and the same checkout, but the answer is the booking itself, no
       payment is started - the client asks for it afterwards - and a
       refusal is an HTTP status with the reason as plain text. It takes
-      multipart with customer uploads as the v2 route does; the refusals
-      of the multipart form itself are JSON, as there.
+      multipart with customer uploads as the v2 route does; a refused
+      customer upload and the refusals of the multipart form itself are
+      JSON.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - $ref: "#/components/parameters/CheckoutSimulateQuery"
@@ -839,7 +842,36 @@
               $ref: "#/components/schemas/CheckoutBooking"
       "400":
         description: |
-          A bad request, a begin in the past among them (plain text)
+          A bad request, a begin in the past among them (plain text). As
+          JSON: a required customer upload that is missing
+          (`checkout.customer_upload_required`), a file that is not accepted
+          (`checkout.customer_upload_refused`, its code and field in
+          `params`), and a multipart form that cannot be read
+          (`checkout_body_invalid`, `checkout_file_field_invalid`).
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+                - $ref: "#/components/schemas/CheckoutUploadRequestError"
+            examples:
+              uploadMissing:
+                summary: A required customer upload is missing
+                value:
+                  error: checkout.customer_upload_required
+                  params:
+                    code: customer_upload_required_missing
+                    fieldIds:
+                      - liability-insurance
+                    labels:
+                      - "[Liability insurance]"
+              multipartInvalid:
+                summary: The multipart form itself is refused
+                value:
+                  error: BadRequestError
+                  code: checkout_body_invalid
+                  statusCode: 400
+                  params: {}
       "401":
         description: "`checkout.login_required` (plain text): an offer behind a login, no signed-in customer"
       "404":
@@ -871,6 +903,23 @@
               error: checkout.address_blacklisted
               params:
                 mailAddress: service@example.org
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+      "503":
+        description: "Multipart only: `checkout.customer_upload_refused` with `customer_upload_scanner_unavailable`, the virus scanner does not answer"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+            example:
+              error: checkout.customer_upload_refused
+              params:
+                code: customer_upload_scanner_unavailable
+                fieldId: liability-insurance
 
 /api/{tenant}/checkout/group:
   post:
@@ -963,7 +1012,41 @@
             schema:
               $ref: "#/components/schemas/CheckoutGroupBooking"
       "400":
-        description: No appointment, or a first position without `bookable.id` (plain text); a bad request of the checkout
+        description: |
+          No appointment, a first position without `bookable.id`, or a bad
+          request of the checkout (plain text). As JSON: a required customer
+          upload that is missing (`checkout.customer_upload_required`, the
+          appointments in `params.attempts`), a file that is not accepted
+          (`checkout.customer_upload_refused`, its code and field in
+          `params`), and a multipart form that cannot be read
+          (`checkout_body_invalid`, `checkout_file_field_invalid`,
+          `customer_upload_group_limit`).
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+                - $ref: "#/components/schemas/CheckoutUploadRequestError"
+            examples:
+              uploadMissing:
+                summary: A required customer upload is missing
+                value:
+                  error: checkout.customer_upload_required
+                  params:
+                    code: customer_upload_required_missing
+                    fieldIds:
+                      - liability-insurance
+                    labels:
+                      - "[Liability insurance]"
+                    attempts:
+                      - 1
+              multipartInvalid:
+                summary: The multipart form itself is refused
+                value:
+                  error: BadRequestError
+                  code: checkout_body_invalid
+                  statusCode: 400
+                  params: {}
       "401":
         description: The series is limited to roles and the caller is not signed in, or `checkout.login_required` (plain text)
       "403":
@@ -972,6 +1055,23 @@
         description: The tenant has no public projection, or a position the public cannot reach (plain text)
       "409":
         description: Every other refusal, as `POST /api/{tenant}/checkout`
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+      "503":
+        description: "Multipart only: `checkout.customer_upload_refused` with `customer_upload_scanner_unavailable`, the virus scanner does not answer"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+            example:
+              error: checkout.customer_upload_refused
+              params:
+                code: customer_upload_scanner_unavailable
+                fieldId: liability-insurance
       "500":
         description: The roles of the caller could not be read (plain text)
 
@@ -1351,6 +1451,46 @@ components:
           type: string
         checkoutIdGenerated:
           type: boolean
+
+    CheckoutLegacyUploadRefusal:
+      type: object
+      description: |
+        A refused customer upload as the older checkout answers it, single
+        and series, with the status of its reason.
+      required:
+        - error
+        - params
+      properties:
+        error:
+          type: string
+          enum:
+            - checkout.customer_upload_required
+            - checkout.customer_upload_refused
+        params:
+          type: object
+          description: The code of the refusal, the field or fields it is about, and the limit a file passed
+          required:
+            - code
+          properties:
+            code:
+              type: string
+              description: The reason of the customer uploads (`customer_upload_*`)
+            fieldId:
+              type: string
+            fieldIds:
+              type: array
+              items:
+                type: string
+            labels:
+              type: array
+              items:
+                type: string
+            attempts:
+              type: array
+              description: A series, the appointments a required file is missing for
+              items:
+                type: integer
+          additionalProperties: true
 
     CheckoutPayment:
       type: object

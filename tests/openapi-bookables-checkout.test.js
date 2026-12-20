@@ -136,10 +136,11 @@ function faultsOf(value, schema, at = "$") {
       : [`${at}: unresolved ${schema.$ref}`];
   }
   if (value === null) {
-    const nullable =
-      schema.nullable === true || (schema.enum || []).includes(null);
-    // Without a type the schema takes any value, null among them.
-    return nullable || !schema.type ? [] : [`${at}: null is not allowed`];
+    if (schema.nullable === true || (schema.enum || []).includes(null)) {
+      return [];
+    }
+    if (schema.type) return [`${at}: null is not allowed`];
+    // Without a type of its own the parts below decide.
   }
 
   const faults = [];
@@ -181,7 +182,7 @@ function faultsOf(value, schema, at = "$") {
     value.forEach((item, index) => {
       faults.push(...faultsOf(item, schema.items, `${at}[${index}]`));
     });
-  } else if (typeof value === "object") {
+  } else if (value !== null && typeof value === "object") {
     for (const key of schema.required || []) {
       if (value[key] === undefined) faults.push(`${at}: ${key} is missing`);
     }
@@ -330,6 +331,79 @@ describe("OpenAPI: bookables and checkout", function () {
     expect(faultsOf(refusal("checkout.no_such_reason"), schema)).to.not.be
       .empty;
     expect(faultsOf(refusal("checkout.unknown"), schema)).to.deep.equal([]);
+  });
+
+  it("holds null to the parts of a schema without a type of its own", function () {
+    const { schemas } = swaggerSpec.components;
+
+    expect(faultsOf(null, schemas.CheckoutBookingAttempt)).to.not.be.empty;
+    expect(faultsOf(null, { anyOf: [{ type: "string" }] })).to.not.be.empty;
+    expect(faultsOf(null, { enum: ["a"] })).to.not.be.empty;
+    expect(
+      faultsOf(null, { allOf: [{ type: "string", nullable: true }] }),
+    ).to.deep.equal([]);
+    expect(faultsOf(null, {})).to.deep.equal([]);
+  });
+
+  it("takes the body of an update that keeps the owner with null", function () {
+    const { schema } =
+      swaggerSpec.paths["/api/{tenant}/bookables"].put.requestBody.content[
+        "application/json"
+      ];
+    const body = { id: "room-1", title: "Raum", type: "room" };
+
+    expect(faultsOf({ ...body, ownerUserId: null }, schema)).to.deep.equal([]);
+    expect(faultsOf({ ...body, ownerUserId: 7 }, schema)).to.not.be.empty;
+  });
+
+  it("describes the refused customer uploads of the older checkout as JSON", function () {
+    for (const path of [
+      "/api/{tenant}/checkout",
+      "/api/{tenant}/checkout/group",
+    ]) {
+      const { responses } = swaggerSpec.paths[path].post;
+      for (const [status, body] of [
+        [
+          "400",
+          {
+            error: "checkout.customer_upload_required",
+            params: {
+              code: "customer_upload_required_missing",
+              fieldIds: ["liability-insurance"],
+            },
+          },
+        ],
+        [
+          "400",
+          {
+            error: "BadRequestError",
+            code: "checkout_body_invalid",
+            statusCode: 400,
+            params: {},
+          },
+        ],
+        [
+          "503",
+          {
+            error: "checkout.customer_upload_refused",
+            params: { code: "customer_upload_scanner_unavailable" },
+          },
+        ],
+        [
+          "429",
+          {
+            error: "TooManyRequestsError",
+            code: "customer_upload_rate_limited",
+            statusCode: 429,
+            params: {},
+          },
+        ],
+      ]) {
+        const schema = responses[status]?.content["application/json"].schema;
+        expect(schema, `${path} ${status}`).to.be.an("object");
+        expect(faultsOf(body, schema), `${path} ${status}`).to.deep.equal([]);
+      }
+    }
   });
 
   it("lists every reason code of the checkout", function () {
