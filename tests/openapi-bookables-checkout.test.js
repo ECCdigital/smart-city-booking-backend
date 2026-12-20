@@ -135,12 +135,10 @@ function faultsOf(value, schema, at = "$") {
       ? faultsOf(value, target, at)
       : [`${at}: unresolved ${schema.$ref}`];
   }
-  if (value === null) {
-    if (schema.nullable === true || (schema.enum || []).includes(null)) {
-      return [];
-    }
-    if (schema.type) return [`${at}: null is not allowed`];
-    // Without a type of its own the parts below decide.
+  // `nullable` admits null to the type beside it and to nothing else: an
+  // `enum` has to list it, and the parts below have to take it as well.
+  if (value === null && schema.type && !schema.nullable) {
+    return [`${at}: null is not allowed`];
   }
 
   const faults = [];
@@ -158,7 +156,7 @@ function faultsOf(value, schema, at = "$") {
       );
     }
   }
-  if (schema.type && !TYPE_OF[schema.type](value)) {
+  if (value !== null && schema.type && !TYPE_OF[schema.type](value)) {
     return [...faults, `${at}: not of type ${schema.type}`];
   }
   if (schema.enum && !schema.enum.includes(value)) {
@@ -343,6 +341,48 @@ describe("OpenAPI: bookables and checkout", function () {
       faultsOf(null, { allOf: [{ type: "string", nullable: true }] }),
     ).to.deep.equal([]);
     expect(faultsOf(null, {})).to.deep.equal([]);
+  });
+
+  it("holds null to the enum and the parts of a nullable schema", function () {
+    const nullable = { type: "string", nullable: true };
+
+    expect(faultsOf(null, { ...nullable, enum: ["a"] })).to.not.be.empty;
+    expect(faultsOf(null, { ...nullable, enum: ["a", null] })).to.deep.equal(
+      [],
+    );
+    expect(faultsOf(null, nullable)).to.deep.equal([]);
+
+    const parts = { type: "object", nullable: true };
+    expect(faultsOf(null, { ...parts, allOf: [{ type: "object" }] })).to.not.be
+      .empty;
+    expect(faultsOf(null, { ...parts, allOf: [parts] })).to.deep.equal([]);
+  });
+
+  it("describes both forms of a refusal of the older checkout, text and JSON", function () {
+    const blacklisted = {
+      error: "checkout.address_blacklisted",
+      params: { mailAddress: "service@example.org" },
+    };
+    for (const path of [
+      "/api/{tenant}/checkout",
+      "/api/{tenant}/checkout/group",
+    ]) {
+      const { responses } = swaggerSpec.paths[path].post;
+      for (const status of ["400", "409"]) {
+        const { content } = responses[status];
+        expect(content, `${path} ${status}`).to.have.all.keys(
+          "application/json",
+          "text/html",
+        );
+        expect(content["text/html"].schema).to.deep.equal({ type: "string" });
+      }
+      expect(
+        faultsOf(
+          blacklisted,
+          responses["409"].content["application/json"].schema,
+        ),
+      ).to.deep.equal([]);
+    }
   });
 
   it("takes the body of an update that keeps the owner with null", function () {

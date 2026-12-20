@@ -122,8 +122,10 @@
       `manageBookables.updateAny`, the caller's own with
       `manageBookables.updateOwn`. The body is the whole bookable: a field
       left out falls back to its default, but for `isListedInCatalog`,
-      which keeps the stored switch when the body leaves it out. The stored
-      review stays unchanged, regardless of what the body carries. An
+      which keeps the stored switch when the body leaves it out. A `review`
+      in the body is ignored and the stored one kept; only a bookable
+      without a review status yet is submitted for review (`pending`) when
+      the update carries a publication wish. An
       `ownerUserId` left out, `null` or blank keeps the stored owner; `tenantId` is the tenant of
       the path. A location sent as it is stored passes, also an old one
       without a point. The rules of `POST` apply to fields, media, access
