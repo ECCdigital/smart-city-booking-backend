@@ -592,7 +592,8 @@ function amountsPerBookable(items = []) {
 /**
  * Takes a stored booking back whose coupon is not counted yet: the booking
  * is removed and its customer uploads are released, the coupon stays as it
- * is. A step that fails writes the error line `booking.rollback`.
+ * is. A step that fails writes the error line `booking.rollback`; the
+ * booking is logged as taken back only where it was removed.
  *
  * @param {string} tenantId
  * @param {Booking} booking
@@ -611,10 +612,12 @@ async function takeBackUncounted(tenantId, booking, why) {
         ),
     ],
   ];
+  const failed = new Set();
   for (const [what, step] of steps) {
     try {
       await step();
     } catch (err) {
+      failed.add(what);
       logger.error(
         {
           err,
@@ -627,7 +630,9 @@ async function takeBackUncounted(tenantId, booking, why) {
       );
     }
   }
-  logger.info(`${tenantId} -- booking ${booking.id} taken back: ${why}`);
+  if (!failed.has("booking")) {
+    logger.info(`${tenantId} -- booking ${booking.id} taken back: ${why}`);
+  }
 }
 
 /**

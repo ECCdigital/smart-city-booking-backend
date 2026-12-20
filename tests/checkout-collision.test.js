@@ -23,6 +23,7 @@ const {
   TIME_END,
   DAY,
 } = require("./helpers/booking-lifecycle-harness");
+const { captureLogLines } = require("./helpers/log-lines");
 const BookingManager = require("../src/commons/data-managers/booking-manager");
 const CouponManager = require("../src/commons/data-managers/coupon-manager");
 const CouponService = require("../src/commons/services/coupon-service");
@@ -266,6 +267,36 @@ describe("checkout: a slot booked at the same moment", function () {
 
     // The slot is free for the next attempt.
     expect((await checkout("single-room")).body.success).to.equal(true);
+  });
+
+  it("a booking that cannot be removed is not logged as taken back", async function () {
+    const linesOf = async (day) => {
+      const log = captureLogLines();
+      try {
+        await taken("single-room", day);
+        // The check before the write still reads the slot as free.
+        staleReads = 1;
+        expectRefused(await checkout("single-room", day));
+      } finally {
+        log.stop();
+      }
+      return {
+        takenBack: log.lines.filter((line) => /taken back/.test(line.msg)),
+        failed: log.lines.filter(
+          (line) => line.log_event === "booking.rollback",
+        ),
+      };
+    };
+
+    const removed = await linesOf(0);
+    expect(removed.takenBack).to.have.length(1);
+    expect(removed.failed).to.deep.equal([]);
+
+    BookingManager.removeBooking.rejects(new Error("the database is gone"));
+    const kept = await linesOf(1);
+    expect(kept.takenBack).to.deep.equal([]);
+    expect(kept.failed).to.have.length(1);
+    expect(kept.failed[0]).to.include({ rollback_step: "booking" });
   });
 
   it("two positions of one bookable count together: two such checkouts do not share a store of three", async function () {
