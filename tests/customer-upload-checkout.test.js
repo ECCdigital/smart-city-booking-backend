@@ -28,6 +28,11 @@ const {
   installInMemoryRateLimitEvents,
 } = require("./helpers/in-memory-rate-limit-events");
 const MediaManager = require("../src/commons/data-managers/media-manager");
+const BookingManager = require("../src/commons/data-managers/booking-manager");
+const {
+  BookableManager,
+} = require("../src/commons/data-managers/bookable-manager");
+const { Booking } = require("../src/commons/entities/booking/booking");
 const storage = require("../src/commons/services/storage");
 const {
   setVirusScanner,
@@ -39,6 +44,11 @@ const {
 const {
   bookingLifecycle,
 } = require("../src/commons/services/booking-lifecycle");
+const { captureLogLines } = require("./helpers/log-lines");
+const { serveWithRequestLine } = require("./helpers/request-line-server");
+const {
+  applyTrustedProxies,
+} = require("../src/commons/utilities/trusted-proxies");
 
 const PDF = Buffer.from(
   "%PDF-1.4\n%Vereinsausweis\n1 0 obj<<>>endobj\n%%EOF\n",
@@ -47,6 +57,12 @@ const EICAR = Buffer.from(
   "%PDF-1.4\nEICAR-STANDARD-ANTIVIRUS-TEST-FILE\n%%EOF\n",
 );
 const TEXT = Buffer.from("nur ein Text, kein Nachweis");
+/** A PDF of 2 MB: its body reaches the API in many reads of the socket. */
+const LARGE_PDF = Buffer.concat([
+  Buffer.from("%PDF-1.4\n"),
+  Buffer.from(`%${"x".repeat(99)}\n`.repeat(20000)),
+  Buffer.from("%%EOF\n"),
+]);
 
 /** A JPEG with a camera in its EXIF. */
 const jpegWithExif = () =>
@@ -86,6 +102,32 @@ const LATER_FIELD = {
   timing: "afterConfirmation",
 };
 
+/** A required field "before the release": the status page names it. */
+const RELEASE_FIELD = {
+  id: "field-release",
+  label: "Sozialpass",
+  hint: "Gültig am Tag der Buchung",
+  required: true,
+  formats: ["pdf"],
+  timing: "beforeRelease",
+};
+
+/** Turns customer uploads off by the tenant's or the instance's switch. */
+const SWITCHES_OFF = [
+  [
+    "the tenant",
+    (h) => {
+      h.tenant.customerUploads.enabled = false;
+    },
+  ],
+  [
+    "the instance",
+    (h) => {
+      h.instance.customerUploads = { enabled: false };
+    },
+  ],
+];
+
 describe("customer uploads: with the checkout", function () {
   this.timeout(20000);
 
@@ -97,6 +139,7 @@ describe("customer uploads: with the checkout", function () {
 
   const ENV = [
     "RATE_LIMIT_CUSTOMER_UPLOAD_PER_IP",
+    "TRUSTED_PROXIES",
     "CUSTOMER_UPLOAD_MAX_FILES_PER_BOOKING",
   ];
 
@@ -126,6 +169,11 @@ describe("customer uploads: with the checkout", function () {
           title: "Halle mit freiwilligem Nachweis",
           autoCommitBooking: true,
           uploadFieldDefinitions: [OPTIONAL_FIELD],
+        }),
+        "release-room": bookable({
+          id: "release-room",
+          title: "Halle mit Nachweis vor der Freigabe",
+          uploadFieldDefinitions: [OPTIONAL_FIELD, RELEASE_FIELD],
         }),
       },
     });
@@ -202,10 +250,10 @@ describe("customer uploads: with the checkout", function () {
       bookableId = "proof-room",
       path = `/api/v2/${TENANT}/checkout`,
       body = checkoutBody(bookableId),
+      api = h.api,
     } = {},
   ) {
-    const req = h
-      .api()
+    const req = api()
       .post(`${path}?simulate=false`)
       .set(h.as(CUSTOMER))
       .field("checkout", JSON.stringify(body));
@@ -597,6 +645,50 @@ describe("customer uploads: with the checkout", function () {
       expect(h.store.size).to.equal(1);
     });
 
+    describe("behind the Storefront or the BFF of the Admin UI (ECCdigital/tickets#1763)", function () {
+      // The test client connects over loopback: `127.0.0.1` is the address
+      // of the connection, the Storefront or the BFF when it is trusted.
+      const VISITOR_A = "203.0.113.7";
+      const VISITOR_B = "203.0.113.8";
+
+      /** A checkout with a file, sending `forwardedFor` as `X-Forwarded-For`. */
+      const checkoutFrom = (forwardedFor) =>
+        checkout([{ data: PDF, name: "ausweis.pdf" }]).set(
+          "X-Forwarded-For",
+          forwardedFor,
+        );
+
+      beforeEach(function () {
+        process.env.RATE_LIMIT_CUSTOMER_UPLOAD_PER_IP = "1";
+      });
+
+      it("counts each visitor a trusted proxy names against their own limit", async function () {
+        process.env.TRUSTED_PROXIES = "127.0.0.1";
+        applyTrustedProxies(h.app);
+
+        const first = await checkoutFrom(VISITOR_A);
+        const otherVisitor = await checkoutFrom(VISITOR_B);
+        const sameVisitor = await checkoutFrom(VISITOR_A);
+
+        expect(first.body.success, first.text).to.equal(true);
+        expect(otherVisitor.body.success, otherVisitor.text).to.equal(true);
+        expect(sameVisitor.status).to.equal(429);
+        expect(sameVisitor.body.code).to.equal("customer_upload_rate_limited");
+      });
+
+      it("counts a client that is no trusted proxy by its own address, whatever X-Forwarded-For it sends", async function () {
+        process.env.TRUSTED_PROXIES = "10.0.0.0/8";
+        applyTrustedProxies(h.app);
+
+        const first = await checkoutFrom(VISITOR_A);
+        const forged = await checkoutFrom(VISITOR_B);
+
+        expect(first.body.success, first.text).to.equal(true);
+        expect(forged.status).to.equal(429);
+        expect(forged.body.code).to.equal("customer_upload_rate_limited");
+      });
+    });
+
     it("refuses a body that is not JSON", async function () {
       const res = await h
         .api()
@@ -621,6 +713,36 @@ describe("customer uploads: with the checkout", function () {
       expect(res.status).to.equal(400);
       expect(res.body.code).to.equal("checkout_file_field_invalid");
       expectNothingStored();
+    });
+
+    it("carries its request_id on every line, the request line too (ECCdigital/tickets#1765)", async function () {
+      const served = await serveWithRequestLine(h.app);
+      const log = captureLogLines();
+      try {
+        const res = await checkout([{ data: LARGE_PDF, name: "ausweis.pdf" }], {
+          api: served.api,
+        }).set("x-request-id", "request-1765");
+
+        expect(res.body.success, res.text).to.equal(true);
+        const events = log.lines.map((line) => line.log_event);
+        expect(events).to.include.members([
+          "checkout.complete",
+          "http.request",
+        ]);
+        expect(
+          log.lines.map((line) => [line.log_event, line.msg, line.request_id]),
+        ).to.deep.equal(
+          log.lines.map((line) => [line.log_event, line.msg, "request-1765"]),
+        );
+      } finally {
+        // A line that breaks the field schema throws here; the server
+        // closes all the same.
+        try {
+          log.stop();
+        } finally {
+          await served.close();
+        }
+      }
     });
   });
 
@@ -664,5 +786,148 @@ describe("customer uploads: with the checkout", function () {
 
       expect(res.body.checkoutUploadFields).to.deep.equal([]);
     });
+
+    it("names the upload fields before the release, without their details (ECCdigital/tickets#1764)", async function () {
+      const res = await h
+        .api()
+        .get(`/api/${TENANT}/bookables/public/release-room`);
+
+      expect(res.status, res.text).to.equal(200);
+      expect(res.body.releaseUploadFields).to.deep.equal([
+        { id: RELEASE_FIELD.id, label: "Sozialpass", required: true },
+      ]);
+    });
+
+    for (const [owner, switchOff] of SWITCHES_OFF) {
+      it(`names no upload field while ${owner} has customer uploads off (ECCdigital/tickets#1764)`, async function () {
+        switchOff(h);
+
+        const res = await h
+          .api()
+          .get(`/api/${TENANT}/bookables/public/release-room`);
+
+        expect(res.status, res.text).to.equal(200);
+        expect(res.body).to.not.have.property("uploadFieldDefinitions");
+        expect(res.body.checkoutUploadFields).to.deep.equal([]);
+        expect(res.body.releaseUploadFields).to.deep.equal([]);
+      });
+    }
+
+    describe("in the lists of offers (ECCdigital/tickets#1764)", function () {
+      // The list of the tenant is the release room, and every offer names
+      // the room with proofs as its related one.
+      beforeEach(function () {
+        const offer = (id, scope) =>
+          BookableManager.getBookable(id, TENANT, scope);
+        sinon
+          .stub(BookableManager, "getBookables")
+          .callsFake(async (tenantId, scope) => [
+            await offer("release-room", scope),
+          ]);
+        BookableManager.getRelatedBookables.callsFake(
+          async (id, tenantId, scope) => [await offer("proof-room", scope)],
+        );
+      });
+
+      it("names the upload field definitions while customer uploads are on", async function () {
+        const res = await h
+          .api()
+          .get(`/api/${TENANT}/bookables/public?populate=true`);
+
+        expect(res.status, res.text).to.equal(200);
+        expect(res.body[0].uploadFieldDefinitions).to.have.length(2);
+        expect(
+          res.body[0]._populated.relatedBookables[0].uploadFieldDefinitions,
+        ).to.have.length(3);
+      });
+
+      for (const [owner, switchOff] of SWITCHES_OFF) {
+        it(`names none in the list while ${owner} has customer uploads off`, async function () {
+          switchOff(h);
+
+          const res = await h
+            .api()
+            .get(`/api/${TENANT}/bookables/public?populate=true`);
+
+          expect(res.status, res.text).to.equal(200);
+          expect(res.body).to.have.length(1);
+          expect(res.body[0]).to.not.have.property("uploadFieldDefinitions");
+          expect(
+            res.body[0]._populated.relatedBookables[0],
+          ).to.not.have.property("uploadFieldDefinitions");
+        });
+
+        it(`names none in the related offers while ${owner} has customer uploads off`, async function () {
+          switchOff(h);
+
+          const res = await h
+            .api()
+            .get(`/api/${TENANT}/bookables/public/release-room?populate=true`);
+
+          expect(res.status, res.text).to.equal(200);
+          expect(res.body._populated.relatedBookables).to.have.length(1);
+          expect(res.body._populated.relatedBookables[0]).to.not.have.property(
+            "uploadFieldDefinitions",
+          );
+        });
+      }
+    });
+  });
+
+  describe("a booking made while customer uploads are off (ECCdigital/tickets#1764)", function () {
+    // "My bookings", over the harness' store.
+    beforeEach(function () {
+      sinon
+        .stub(BookingManager, "getAssignedBookings")
+        .callsFake(async (userId) =>
+          [...h.store.values()]
+            .filter((doc) => doc.assignedUserId === userId)
+            .map((doc) => new Booking(JSON.parse(JSON.stringify(doc)))),
+        );
+    });
+
+    /** The booking's state of customer uploads, as its booking person sees it. */
+    async function uploadStateOfOwnBooking() {
+      const res = await h
+        .api()
+        .get(`/api/bookings/assigned`)
+        .set(h.as(CUSTOMER));
+      expect(res.status, res.text).to.equal(200);
+      expect(res.body).to.have.length(1);
+      return res.body[0].customerUploadState;
+    }
+
+    async function bookReleaseRoom() {
+      const res = await h
+        .api()
+        .post(`/api/v2/${TENANT}/checkout?simulate=false`)
+        .set(h.as(CUSTOMER))
+        .send(checkoutBody("release-room"));
+      expect(res.status, res.text).to.equal(200);
+    }
+
+    it("wants the proof before the release of a booking made while they are on", async function () {
+      await bookReleaseRoom();
+
+      const state = await uploadStateOfOwnBooking();
+
+      expect(state.state).to.equal("missing");
+      expect(state.fields.map((f) => f.fieldId)).to.include(RELEASE_FIELD.id);
+    });
+
+    for (const [owner, switchOff] of SWITCHES_OFF) {
+      it(`wants no proof once ${owner} switches them on again`, async function () {
+        const instanceBefore = h.instance.customerUploads;
+        switchOff(h);
+        await bookReleaseRoom();
+
+        h.tenant.customerUploads.enabled = true;
+        h.instance.customerUploads = instanceBefore;
+        const state = await uploadStateOfOwnBooking();
+
+        expect(state.state).to.equal(null);
+        expect(state.fields).to.deep.equal([]);
+      });
+    }
   });
 });

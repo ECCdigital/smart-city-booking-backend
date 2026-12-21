@@ -1,3 +1,7 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("28-07-2023-fix-bookable-locker-details");
+
 module.exports = {
   name: "28-07-2023-fix-bookable-locker-details",
 
@@ -10,7 +14,10 @@ module.exports = {
 
     for (const bookable of bookables) {
       if (Array.isArray(bookable.lockerDetails)) {
-        console.log(`Fixing lockerDetails for bookable ${bookable.id}`);
+        logger.info(
+          { tenantId: bookable.tenantId, bookableId: bookable.id },
+          "Fixing lockerDetails",
+        );
 
         if (bookable.lockerDetails.length > 0) {
           const newLockerDetails = bookable.lockerDetails[0];
@@ -34,7 +41,7 @@ module.exports = {
   },
 
   down: async function (mongoose) {
-    console.log(
+    logger.warn(
       "This migration cannot be reverted as the original array structure is not preserved",
     );
   },

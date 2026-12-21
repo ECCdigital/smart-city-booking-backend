@@ -290,9 +290,19 @@ class MediaManager {
       throw new Error("media.id is required.");
     }
 
+    // Where the bytes live is written only when the medium is created; after
+    // that only `setStorageProvider` moves it. A medium loaded before a
+    // relocation and written back after it would otherwise point at the old
+    // provider again, whose files the relocation has deleted.
+    const { storage, ...fields } = media;
+    const update = { $set: fields };
+    if (storage !== undefined) {
+      update.$setOnInsert = { storage };
+    }
+
     const updated = await MediaModel.findOneAndUpdate(
       { id: media.id, tenantId: media.tenantId ?? null },
-      media,
+      update,
       { upsert, new: true, runValidators: true },
     );
 

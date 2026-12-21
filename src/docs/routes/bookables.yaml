@@ -87,6 +87,157 @@
           Missing `manageBookables.create`, or the picker right does not
           cover a referenced medium
 
+/api/{tenant}/bookables/public:
+  get:
+    tags:
+      - Bookables
+    summary: The bookables the caller reaches in a tenant
+    description: |
+      The public's list of the tenant's bookables (ADR 0003), or the
+      tenant's whole for a holder of `manageBookables.readAny`. A tenant
+      without a public projection answers `404 tenant_not_found`.
+
+      While customer uploads are off for the tenant (its switch or the
+      instance's), no bookable in the answer carries
+      `uploadFieldDefinitions`, the related bookables of `populate=true`
+      neither (ECCdigital/tickets#1764).
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: populate
+        in: query
+        required: false
+        description: "`true` adds `_populated` with the event and the related bookables"
+        schema:
+          type: string
+          enum: ["true", "false"]
+    responses:
+      "200":
+        description: The bookables, in their public form
+        content:
+          application/json:
+            schema:
+              type: array
+              items:
+                type: object
+                additionalProperties: true
+                properties:
+                  uploadFieldDefinitions:
+                    type: array
+                    description: |
+                      The upload fields of the bookable. Missing while
+                      customer uploads are off.
+                    items:
+                      type: object
+                      additionalProperties: true
+      "404":
+        description: The tenant has no public projection (`tenant_not_found`)
+
+/api/{tenant}/bookables/public/{id}:
+  get:
+    tags:
+      - Bookables
+    summary: A bookable the caller reaches
+    description: |
+      The bookable within the reach of the caller: what the public reaches
+      by a direct link (ADR 0003), the tenant's whole for a holder of
+      `manageBookables.readAny`; otherwise a 404 that names no reason. It
+      carries the tenant's refund scale as `cancellationRefundTiers`.
+
+      The upload fields come prepared for the storefront:
+      `checkoutUploadFields` are the fields the checkout asks for,
+      `releaseUploadFields` the fields the status page names before the
+      release (ECCdigital/tickets#1764). While customer uploads are off for
+      the tenant (its switch or the instance's), both are empty and
+      `uploadFieldDefinitions` is missing, in the related bookables of
+      `populate=true` too.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - name: id
+        in: path
+        required: true
+        schema:
+          type: string
+      - name: populate
+        in: query
+        required: false
+        description: "`true` adds `_populated` with the event and the related bookables"
+        schema:
+          type: string
+          enum: ["true", "false"]
+      - name: channel
+        in: query
+        required: false
+        description: "The listing the related bookables follow: `catalog`, the websites if none"
+        schema:
+          type: string
+    responses:
+      "200":
+        description: The bookable, in its public form
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+              properties:
+                uploadFieldDefinitions:
+                  type: array
+                  description: |
+                    The upload fields of the bookable as configured. Missing
+                    while customer uploads are off.
+                  items:
+                    type: object
+                    additionalProperties: true
+                checkoutUploadFields:
+                  type: array
+                  description: |
+                    The fields "in the checkout" (`timing: checkout`), with
+                    the size limit that counts: the field's, at most the
+                    instance's. Empty while customer uploads are off.
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      label:
+                        type: string
+                      hint:
+                        type: string
+                      consentText:
+                        type: string
+                      required:
+                        type: boolean
+                      maxFiles:
+                        type: integer
+                      formats:
+                        type: array
+                        items:
+                          type: string
+                      maxFileSizeMb:
+                        type: number
+                releaseUploadFields:
+                  type: array
+                  description: |
+                    The fields "before the release"
+                    (`timing: beforeRelease`), as the status page names
+                    them: by label and whether required, nothing else of
+                    the definition. Empty while customer uploads are off.
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      label:
+                        type: string
+                      required:
+                        type: boolean
+                cancellationRefundTiers:
+                  type: array
+                  items:
+                    type: object
+                    additionalProperties: true
+      "404":
+        description: Not there, or not within the reach of the caller
+
 /api/bookables/public/{id}/tenants:
   get:
     tags:

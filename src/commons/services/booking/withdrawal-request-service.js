@@ -155,7 +155,11 @@ function openRequestView(booking) {
 function formView({ booking, group, bookings }, tenant, now = Date.now()) {
   const paid = isPaidBooking(booking);
   return {
-    booking: bookingSummaryOf(booking),
+    booking: {
+      ...bookingSummaryOf(booking),
+      // What the booking costs: 0 tells a free booking from an unpaid one.
+      priceEur: priceOf(booking),
+    },
     tenantName: tenant?.name ?? "",
     // The dates of the series that can still be withdrawn: the form offers
     // them together as the alternative to this booking alone.
@@ -165,6 +169,24 @@ function formView({ booking, group, bookings }, tenant, now = Date.now()) {
     withdrawalOffered: withdrawalOffered(tenant, booking, now),
     openRequest: openRequestView(booking),
   };
+}
+
+/** A booking's price, `null` where it has none recorded. */
+function priceOf(booking) {
+  const raw = booking.priceEur;
+  if (raw === null || raw === undefined || String(raw).trim() === "") {
+    return null;
+  }
+  const price = Number(raw);
+  return Number.isFinite(price) ? price : null;
+}
+
+/** What the bookings cost together, `null` where one price is unknown. */
+function priceOfAll(bookings) {
+  const prices = bookings.map(priceOf);
+  return prices.includes(null)
+    ? null
+    : prices.reduce((sum, price) => sum + price, 0);
 }
 
 function amountOf(bookings) {
@@ -185,6 +207,8 @@ function seriesView(group, bookings, tenant, now) {
     // Those paid: the refund `amountEur` is theirs.
     paidCount: paidMembers.length,
     amountEur: paidMembers.length > 0 ? amountOf(paidMembers) : null,
+    // What the dates still open cost: 0 where all of them are free.
+    priceEur: priceOfAll(withdrawable),
   };
 }
 

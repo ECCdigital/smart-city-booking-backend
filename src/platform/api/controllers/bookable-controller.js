@@ -60,7 +60,8 @@ class BookableController {
    * `GET /bookables/public`: the bookables within the reach of the request
    * - the public's list, which the manager projects (ADR 0003), or for
    * the staff the tenant's whole (`bookable.readPublic`, `any`). A tenant
-   * without a public projection has none: the public's 404.
+   * without a public projection has none: the public's 404. While
+   * customer uploads are off, no bookable names its upload fields.
    */
   static async getPublicBookables(request, response, next) {
     try {
@@ -69,22 +70,32 @@ class BookableController {
         tenant,
         scopeOf(request),
       );
+      const uploads = CustomerUploadService.publicUploadFields(tenant);
 
       if (request.query.populate === "true") {
         for (const bookable of bookables) {
           bookable._populated = await BookableController._publicPopulation(
             bookable,
             scopeOf(request),
+            uploads,
           );
         }
       }
 
-      response.status(200).send(
-        await withLockerDetails(
-          tenant,
-          bookables.map((bookable) => bookable.withResolvedMediaUrls()),
-        ),
-      );
+      response
+        .status(200)
+        .send(
+          await withLockerDetails(
+            tenant,
+            await Promise.all(
+              bookables.map((bookable) =>
+                uploads.withoutDefinitionsWhileOff(
+                  bookable.withResolvedMediaUrls(),
+                ),
+              ),
+            ),
+          ),
+        );
     } catch (err) {
       if (err instanceof BaseError) {
         return next(err);
@@ -148,6 +159,9 @@ class BookableController {
       if (!bookable) {
         return response.status(404).send(`Bookable with id ${id} not found`);
       }
+      const uploads = CustomerUploadService.publicUploadFields(
+        bookable.tenantId,
+      );
 
       if (request.query.populate === "true") {
         // The related bookables are a list: in the channel the query
@@ -158,18 +172,20 @@ class BookableController {
             ...scopeOf(request),
             channel: listingChannelOf(request.query.channel),
           },
+          uploads,
         );
       }
 
       const [withDetails] = await withLockerDetails(tenant, [
         bookable.withResolvedMediaUrls(),
       ]);
-      // What the checkout asks for.
-      withDetails.checkoutUploadFields =
-        await CustomerUploadService.checkoutFieldsOf(bookable);
       const owner = await TenantManager.getTenant(tenant, scopeOf(request));
       response.status(200).send({
-        ...withDetails,
+        ...(await uploads.withoutDefinitionsWhileOff(withDetails)),
+        // What the checkout asks for, and what the status page names
+        // before the release.
+        checkoutUploadFields: await uploads.checkoutFieldsOf(bookable),
+        releaseUploadFields: await uploads.releaseFieldsOf(bookable),
         cancellationRefundTiers: owner?.cancellationRefundTiers || [],
       });
     } catch (err) {
@@ -211,14 +227,17 @@ class BookableController {
    * related bookables within the same reach - under `public` what the
    * projection lists of the related bookables and reaches of the event
    * (ADR 0003, spec §5.2: no leak over embedded objects) - in the public
-   * DTOs, without a review.
+   * DTOs, without a review, and without upload fields while customer
+   * uploads are off.
    *
    * @param {Bookable} bookable
    * @param {{reach: string, userId?: string|null, channel?: string}} scope
    *   The reach of the request; the related bookables list in its channel
+   * @param {ReturnType<typeof CustomerUploadService.publicUploadFields>} uploads
+   *   The upload fields of the tenant in a public answer
    * @returns {Promise<{event: Object|null, relatedBookables: Object[]}>}
    */
-  static async _publicPopulation(bookable, scope) {
+  static async _publicPopulation(bookable, scope, uploads) {
     const related = await BookableManager.getRelatedBookables(
       bookable.id,
       bookable.tenantId,
@@ -229,8 +248,12 @@ class BookableController {
       : null;
     return {
       event: event ? BookableController._publicEvent(event) : null,
-      relatedBookables: related.map((relatedBookable) =>
-        relatedBookable.withResolvedMediaUrls(),
+      relatedBookables: await Promise.all(
+        related.map((relatedBookable) =>
+          uploads.withoutDefinitionsWhileOff(
+            relatedBookable.withResolvedMediaUrls(),
+          ),
+        ),
       ),
     };
   }

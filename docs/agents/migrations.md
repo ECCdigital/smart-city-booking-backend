@@ -40,6 +40,7 @@ module.exports = {
 - Make migrations **idempotent** where possible (check before insert)
 - Test on a copy of production data when changes are destructive
 - Document breaking schema changes in `docs/CHANGELOG.md`
+- Log through `createComponentLogger` from `src/middleware/logger.js`, named after the file (`createComponentLogger("04-02-2025-create-roles")`), in the field schema of the coding standards; never `console` or `bunyan.createLogger`
 
 ## Lock and readiness
 
