@@ -11,6 +11,7 @@ const {
   DOMAIN,
   PUBLIC,
   ownCondition,
+  decidableStatusOf,
   withinReach,
   readsRecords,
 } = require("./reach");
@@ -39,6 +40,7 @@ module.exports = {
   DOMAIN,
   PUBLIC,
   ownCondition,
+  decidableStatusOf,
   withinReach,
   readsRecords,
   TABLE,

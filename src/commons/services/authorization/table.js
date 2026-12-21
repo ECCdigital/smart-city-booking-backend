@@ -81,6 +81,11 @@ const TABLE = {
       own: "signedIn",
       any: "manageBookings.readAny",
     },
+    // The second question of the related bookings: a bookable assigned to
+    // the principal (glossary "Zugewiesener User") is theirs, and its
+    // bookings are read whole - by a member of the tenant, as its requests
+    // are decided (`booking.commit`).
+    assignedBookings: { own: "tenantMember" },
     reviewSubmit: { own: "tenantOwner", any: "instanceOwner" },
     reviewDecide: { any: "instanceOwner" },
   },
@@ -133,9 +138,13 @@ const TABLE = {
     invoice: { any: "manageBookings.updateAny" },
     create: { any: "manageBookings.create" },
     update: { any: "manageBookings.updateAny" },
-    commit: { any: "manageBookings.updateAny" },
+    // The decision of a request: the administration's over every booking,
+    // and the assigned user's (glossary "Zugewiesener User") over the
+    // requests for the bookables assigned to them (`OWNER_KEY`) - a member
+    // of the tenant, so the assignment rests without a membership.
+    commit: { own: "tenantMember", any: "manageBookings.updateAny" },
     pay: { any: "manageBookings.updateAny" },
-    reject: { any: "manageBookings.updateAny" },
+    reject: { own: "tenantMember", any: "manageBookings.updateAny" },
     acceptWithdrawal: { any: "manageBookings.updateAny" },
     delete: {
       own: "manageBookings.deleteOwn",
@@ -170,9 +179,17 @@ const TABLE = {
   groupBooking: {
     read: { own: "signedIn", any: "manageBookings.readAny" },
     update: { any: "manageBookings.updateAny" },
-    commit: { any: "manageBookings.updateAny" },
+    // As of `booking.commit` and `booking.reject`: a group is the assigned
+    // user's when every member is.
+    commit: { own: "tenantMember", any: "manageBookings.updateAny" },
     pay: { any: "manageBookings.updateAny" },
-    reject: { any: "manageBookings.updateAny" },
+    reject: { own: "tenantMember", any: "manageBookings.updateAny" },
+    // The administration's alone, as `reject` was before it got its `own`:
+    // the refund preview of a cancellation, the reinstatement, and accepting
+    // and rejecting a withdrawal (as `booking.acceptWithdrawal`).
+    refundPreview: { any: "manageBookings.updateAny" },
+    reinstate: { any: "manageBookings.updateAny" },
+    acceptWithdrawal: { any: "manageBookings.updateAny" },
     delete: { any: "manageBookings.deleteAny" },
     document: { own: "signedIn", any: "manageBookings.updateAny" },
     invoice: { any: "manageBookings.updateAny" },
@@ -409,7 +426,7 @@ const TABLE = {
 /**
  * The owner key (glossary "Eigentümer-Schlüssel") of every entry with an
  * `own` slot: what "own" means for the resource, beside the table so the
- * table stays levels alone. Two kinds:
+ * table stays levels alone. Three kinds:
  *
  *   { key: "<field>" }        the field of the record that names its owner;
  *                             the manager turns `own` into `{ [key]: userId }`
@@ -424,6 +441,15 @@ const TABLE = {
  *                             the set on the scope as `tenantIds`, and the
  *                             manager turns `own` into `{ id: { $in } }`
  *
+ *   { requestsFor: "<field>" } the record is a booking, or a group of
+ *                             them, and `own` goes over its bookables: it
+ *                             is the principal's when it is a request (not
+ *                             decided yet) and every bookable it books
+ *                             names the principal in that field. The
+ *                             booking manager turns it into its condition
+ *                             (`getBookingToDecide`), the group booking
+ *                             manager asks it of every member
+ *
  * A resource names one key for all its `own` entries, or `byAction` where
  * its entries own different things (a bookable's related bookings are the
  * booking's, a medium that is a booking document follows the booking).
@@ -434,7 +460,13 @@ const OWNER_KEY = {
   bookable: {
     key: "ownerUserId",
     byAction: {
+      // The booking's `assignedUserId`: the booker's own bookings of the
+      // bookable.
       relatedBookings: { key: "assignedUserId" },
+      // The bookable's `assignedUserId`: the bookable itself is the
+      // principal's, and its bookings are the domain's to read
+      // (`BookingManager.getRelatedBookings`).
+      assignedBookings: { key: "assignedUserId" },
       reviewSubmit: { tenantsOf: "ownership" },
     },
   },
@@ -442,8 +474,22 @@ const OWNER_KEY = {
     key: "ownerUserId",
     byAction: { reviewSubmit: { tenantsOf: "ownership" } },
   },
-  booking: { key: "assignedUserId" },
-  groupBooking: { key: "assignedUserId" },
+  booking: {
+    key: "assignedUserId",
+    byAction: {
+      // The bookable's `assignedUserId`, not the booking's: the booker
+      // never decides their own request by being its booker.
+      commit: { requestsFor: "assignedUserId" },
+      reject: { requestsFor: "assignedUserId" },
+    },
+  },
+  groupBooking: {
+    key: "assignedUserId",
+    byAction: {
+      commit: { requestsFor: "assignedUserId" },
+      reject: { requestsFor: "assignedUserId" },
+    },
+  },
   coupon: { key: "ownerUserId" },
   role: { tenantsOf: "membership" },
   media: {
@@ -471,7 +517,7 @@ const OWNER_KEY = {
  *
  * @param {string} resource
  * @param {string} action
- * @returns {{key: string}|{tenantsOf: "membership"|"ownership"|"reach"}}
+ * @returns {{key: string}|{tenantsOf: "membership"|"ownership"|"reach"}|{requestsFor: string}}
  * @throws {Error} for an entry without `own`, or one whose key is missing
  */
 function ownerKeyOf(resource, action) {

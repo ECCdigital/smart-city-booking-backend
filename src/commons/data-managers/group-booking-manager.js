@@ -86,6 +86,55 @@ class GroupBookingManager {
   }
 
   /**
+   * The group a decision is asked for (commit, reject), populated, within
+   * the reach of the route. Under `own` the group is the user's when
+   * every member is a request for bookables assigned to them
+   * (`BookingManager.getBookingToDecide`) - one member outside, and the
+   * whole group is; the booker's own group is not asked. Every other
+   * reach as of `getGroupBooking`.
+   * @param {string} tenantId Tenant ID
+   * @param {string} groupBookingId Group booking ID
+   * @param {{reach: string, userId?: string|null}} scope The reach the
+   *   caller reads under (ADR 0002); none is a programming error
+   * @param {Object} [options]
+   * @param {boolean} [options.decided=false] Reads the group back after
+   *   its decision: the members need not be requests any more
+   * @returns {Promise<GroupBooking|null>} Populated group booking or null
+   */
+  static async getGroupBookingToDecide(
+    tenantId,
+    groupBookingId,
+    scope,
+    { decided = false } = {},
+  ) {
+    if (scope?.reach !== REACH.OWN) {
+      return this.getGroupBooking(tenantId, groupBookingId, true, scope);
+    }
+    const rawGroupBooking = await GroupBookingModel.findOne({
+      tenantId: tenantId,
+      id: groupBookingId,
+    })
+      .populate("bookings")
+      .exec();
+    if (!rawGroupBooking) {
+      return null;
+    }
+    const memberIds = [...new Set(rawGroupBooking.bookingIds || [])];
+    // The booking manager's requires reach far into the services; this
+    // one waits until the module is whole.
+    const BookingManager = require("./booking-manager");
+    const within = await BookingManager.countBookingsToDecide(
+      tenantId,
+      memberIds,
+      scope,
+      { decided },
+    );
+    return memberIds.length > 0 && within === memberIds.length
+      ? toEntity(rawGroupBooking, scope)
+      : null;
+  }
+
+  /**
    * Get group booking by booking ID
    * @param {string} tenantId Tenant ID
    * @param {string} bookingId Booking ID

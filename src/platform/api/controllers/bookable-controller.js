@@ -44,6 +44,7 @@ const {
 } = require("../../../commons/services/supervision/review-transitions");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const { toList } = require("../../../commons/utilities/parser");
+const { normalizeUserId } = require("../../../commons/utilities/user-id-utils");
 const createComponentLogger = require("../../../middleware/logger");
 const { failRequestWith } = require("../../../middleware/logger");
 
@@ -314,6 +315,25 @@ class BookableController {
   }
 
   /**
+   * The assigned user (glossary "Zugewiesener User") a body names for a
+   * bookable: in the form of the account ids (`normalizeUserId`), or none
+   * for `null` and an empty value. A
+   * body that leaves the field out keeps the stored one, so a client that
+   * does not know the field never takes the assignment away.
+   *
+   * @param {Object} body - The request body.
+   * @param {Bookable} [existingBookable] - The stored bookable of an edit.
+   * @returns {string} The user id, or `""` for nobody.
+   */
+  static _assignedUserIdOf(body, existingBookable) {
+    const named = body?.assignedUserId;
+    if (named === undefined) {
+      return existingBookable?.assignedUserId ?? "";
+    }
+    return typeof named === "string" ? normalizeUserId(named) : "";
+  }
+
+  /**
    * This method is used to create a new bookable object.
    * It first creates a new bookable object from the request body and assigns a unique id and the user id to it.
    * Then it checks if the maximum number of public bookables has been reached, if the bookable is public.
@@ -338,6 +358,9 @@ class BookableController {
       // The rights were asked of the tenant of the route, not of the body.
       bookable.tenantId = tenant;
       bookable.ownerUserId = user.id;
+      bookable.assignedUserId = BookableController._assignedUserIdOf(
+        request.body,
+      );
       // The review is the review service's alone (supervision spec §3).
       bookable.review = emptyReview();
       bookable.isListedInCatalog = settledCatalogSwitch(request.body);
@@ -423,6 +446,10 @@ class BookableController {
       if (typeof namedOwner !== "string" || namedOwner.trim() === "") {
         bookable.ownerUserId = existingBookable.ownerUserId;
       }
+      bookable.assignedUserId = BookableController._assignedUserIdOf(
+        request.body,
+        existingBookable,
+      );
 
       bookable.isListedInCatalog = settledCatalogSwitch(
         request.body,
@@ -451,7 +478,11 @@ class BookableController {
         bookable,
         reachesOf(request),
       );
-      await BookableManager.storeBookable(bookable);
+      // Not named, not written: an assignment changed since the read above
+      // stands.
+      await BookableManager.storeBookable(bookable, true, {
+        keepAssignedUser: request.body.assignedUserId === undefined,
+      });
       await BookableController._submitPublicationWish(request, bookable);
       logger.info(`${tenant} -- Bookable ${bookable.id} updated`);
       response.status(201).send(bookable);

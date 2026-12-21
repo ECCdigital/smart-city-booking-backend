@@ -46,8 +46,10 @@ const {
 const WorkflowService = require("../../../commons/services/workflow/workflow-service");
 const {
   scopeOf,
+  reachesOf,
   PUBLIC,
   REACH,
+  decidableStatusOf,
 } = require("../../../commons/services/authorization");
 const {
   resolveCheckoutId,
@@ -260,10 +262,14 @@ class BookingController {
         }
       }
 
+      // The second question of the route: a bookable assigned to the user
+      // (glossary "Zugewiesener User") is theirs, its bookings read whole.
+      const reaches = reachesOf(request);
       let bookings = await BookingManager.getRelatedBookings(
         tenant,
         bookableId,
         scope,
+        reaches,
       );
 
       if (includeRelatedBookings) {
@@ -281,6 +287,7 @@ class BookingController {
             tenant,
             relatedBookable.id,
             scope,
+            reaches,
           );
           relatedBookings = relatedBookings.concat(bookingsForRelated || []);
         }
@@ -299,6 +306,7 @@ class BookingController {
             tenant,
             parentBookable.id,
             scope,
+            reaches,
           );
           parentBookings = parentBookings.concat(bookingsForParent || []);
         }
@@ -521,7 +529,7 @@ class BookingController {
         return response.sendStatus(400);
       }
 
-      const booking = await BookingManager.getBooking(
+      const booking = await BookingManager.getBookingToDecide(
         id,
         tenant,
         scopeOf(request),
@@ -828,7 +836,7 @@ class BookingController {
         }
       }
 
-      const booking = await BookingManager.getBooking(
+      const booking = await BookingManager.getBookingToDecide(
         id,
         tenantId,
         scopeOf(request),
@@ -846,6 +854,9 @@ class BookingController {
         refundPercentage,
         cancelledByUserId: user.id,
         withDocument: !skipCancellation,
+        // The assigned user of a bookable rejects requests and cancels
+        // nothing, also where the request is confirmed in this moment.
+        onlyFrom: decidableStatusOf(scopeOf(request)),
       });
       return response.sendStatus(200);
     } catch (err) {

@@ -20,6 +20,7 @@ const {
 const {
   REVIEW_STATUS,
 } = require("../services/supervision/supervision-constants");
+const { normalizeUserId } = require("../utilities/user-id-utils");
 
 /**
  * Data Manager for Bookable objects.
@@ -478,9 +479,18 @@ class BookableManager {
    * Store a bookable (create or update)
    * @param {Bookable|Object} bookable Bookable to store
    * @param {boolean} upsert Whether to create if not exists
+   * @param {Object} [options]
+   * @param {boolean} [options.keepAssignedUser=false] The write names no
+   *   assigned user (glossary "Zugewiesener User"): the one stored stands,
+   *   also where it changed since the bookable was read, and the bookable
+   *   handed in carries it afterwards
    * @returns {Promise<Bookable>} The stored bookable
    */
-  static async storeBookable(bookable, upsert = true) {
+  static async storeBookable(
+    bookable,
+    upsert = true,
+    { keepAssignedUser = false } = {},
+  ) {
     const bookableEntity =
       bookable instanceof Bookable ? bookable : new Bookable(bookable);
 
@@ -503,11 +513,20 @@ class BookableManager {
       delete update.review;
     }
 
-    await BookableModel.updateOne(
-      { id: bookableEntity.id, tenantId: bookableEntity.tenantId },
-      update,
-      { upsert: upsert },
-    );
+    const key = { id: bookableEntity.id, tenantId: bookableEntity.tenantId };
+    if (existingBookable && keepAssignedUser) {
+      delete update.assignedUserId;
+      // Read back with the write itself: the caller's copy may be older
+      // than the assignment that stands.
+      const stored = await BookableModel.findOneAndUpdate(key, update, {
+        upsert: upsert,
+        new: true,
+        projection: { assignedUserId: 1 },
+      }).lean();
+      bookableEntity.assignedUserId = stored?.assignedUserId ?? "";
+    } else {
+      await BookableModel.updateOne(key, update, { upsert: upsert });
+    }
 
     const removedFieldIds = CustomFieldService.getRemovedFieldIds(
       existingBookable?.customFieldDefinitions || [],
@@ -763,6 +782,49 @@ class BookableManager {
       { $set: { ownerUserId: newUserId } },
       options,
     );
+  }
+
+  /**
+   * The assignments of a user whose id changes follow it, as the
+   * ownership does (`reassignOwnerUserId`).
+   */
+  static async reassignAssignedUserId(
+    previousUserId,
+    newUserId,
+    session = null,
+  ) {
+    const options = session ? { session } : {};
+    await BookableModel.updateMany(
+      { assignedUserId: normalizeUserId(previousUserId) },
+      { $set: { assignedUserId: normalizeUserId(newUserId) } },
+      options,
+    );
+  }
+
+  /**
+   * The ids of the bookables of a tenant that name a user in a field -
+   * the bookables assigned to them (`assignedUserId`, glossary
+   * "Zugewiesener User"). The domain's read behind an owner key that goes
+   * over the bookables (`OWNER_KEY` in the rights table): it answers ids
+   * alone and no record, so no reach narrows it. Such a field holds the
+   * normalized id; an older account may still carry another case.
+   *
+   * @param {string} tenantId
+   * @param {string} field - The field of the bookable that names the user.
+   * @param {string} userId
+   * @param {string[]} [ids] - Asks among these bookables alone.
+   * @returns {Promise<string[]>} None without a user: an empty field
+   *   names nobody.
+   */
+  static async getBookableIdsNaming(tenantId, field, userId, ids) {
+    if (!userId) {
+      return [];
+    }
+    return BookableModel.distinct("id", {
+      tenantId,
+      [field]: normalizeUserId(userId),
+      ...(ids && { id: { $in: ids } }),
+    });
   }
 }
 

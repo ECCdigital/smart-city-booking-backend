@@ -394,7 +394,10 @@ class ItemCheckoutService {
   /**
    * The bookable as the booking snapshots it (`_bookableUsed`): without
    * its review (glossary "Prüfstatus") - a booking is read by the booker,
-   * and no public DTO carries a status or a private reason.
+   * and no public DTO carries a status or a private reason - and without
+   * the user assigned to the bookable (`assignedUserId`): who decides a
+   * request is read off the bookable as it stands, never off the snapshot,
+   * and the booker is not told a person.
    */
   get bookableUsed() {
     const origin = this.originBookable;
@@ -406,6 +409,7 @@ class ItemCheckoutService {
       origin,
     );
     delete snapshot.review;
+    delete snapshot.assignedUserId;
     return snapshot;
   }
 

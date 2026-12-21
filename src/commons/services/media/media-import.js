@@ -498,7 +498,10 @@ async function rewriteReferences({ dryRun = false } = {}) {
       kind: `bookable:${tenantId}`,
       entities: await BookableManager.getBookables(tenantId, DOMAIN),
       convert: (bookable) => convertBookable(bookable, tenantId),
-      store: (bookable) => BookableManager.storeBookable(bookable, false),
+      store: (bookable) =>
+        BookableManager.storeBookable(bookable, false, {
+          keepAssignedUser: true,
+        }),
       report,
       dryRun,
     });

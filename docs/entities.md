@@ -311,6 +311,7 @@ Example:
   ],
   "eventId": "event1",
   "ownerUserId": "user1",
+  "assignedUserId": "",
 
   "attachments": [
     {
@@ -394,6 +395,7 @@ Key fields of a bookable:
 | customFieldValues            | Stored values for custom fields on this bookable.                                                                                                                                                                                                                  |
 | eventId                      | ID of the related event (for `ticket` bookables).                                                                                                                                                                                                                  |
 | ownerUserId                  | ID of the user that owns/manages this bookable.                                                                                                                                                                                                                    |
+| assignedUserId               | ID of the user assigned to this bookable; empty (default) for nobody. They commit and reject the requests whose every bookable is assigned to them and read the bookable's bookings, without a role. Never in a public answer.                                     |
 | timeCreated                  | Timestamp when the bookable was created.                                                                                                                                                                                                                           |
 | timeUpdated                  | Timestamp when the bookable was last updated.                                                                                                                                                                                                                      |
 

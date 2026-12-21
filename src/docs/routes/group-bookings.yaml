@@ -10,6 +10,12 @@
       `success: false` (same envelope as the other group-booking mutation
       endpoints). A state write that fails at one member restores the members
       written before it.
+
+      Beside the administration (`manageBookings.updateAny`), the assigned
+      user of a bookable (`assignedUserId` of the bookable, a member of the
+      tenant) confirms a group of requests when every bookable of every member is assigned to them.
+      Any other group is not there for them (404), a group they booked
+      themselves included.
     security:
       - bearerAuth: []
     parameters:
@@ -24,9 +30,13 @@
       "401":
         description: Not authenticated
       "403":
-        description: Missing booking management permission
+        description: No member of the tenant
       "404":
-        description: Group booking not found, or a member of it
+        description: >-
+          `group_booking_not_found` - no such group or a member of it missing,
+          or outside the reach of the request: for a member without
+          `manageBookings.updateAny` every group that is not wholly requests
+          for bookables assigned to them
       "409":
         description: >-
           `invalid_transition` - the group is not a request any more, or its
@@ -108,7 +118,8 @@
       the meantime is answered 409 `group_booking_reinstatement_conflict`
       and nothing is reinstated, unless the body says `ignoreConflicts:
       true` (every member) or `skipConflicts: true` (only the members
-      without a conflict). Needs the right to cancel a group booking.
+      without a conflict). Needs `manageBookings.updateAny`, the
+      administration's right to cancel a group booking.
     security:
       - bearerAuth: []
     parameters:
@@ -133,7 +144,7 @@
       "401":
         description: Not authenticated
       "403":
-        description: Missing group booking permission (`groupBooking.reject`)
+        description: Missing group booking permission (`groupBooking.reinstate`)
       "404":
         description: Group booking not found, or a member of it
       "409":
@@ -159,8 +170,9 @@
       One withdrawal receipt for them all, aggregated where there are several,
       and one mail. The dates must share one state and ask for the same
       refund, way and account; otherwise accept them one by one at
-      `POST /api/{tenant}/bookings/{bookingId}/accept-withdrawal`. Needs the
-      right to cancel a group booking.
+      `POST /api/{tenant}/bookings/{bookingId}/accept-withdrawal`. Needs
+      `manageBookings.updateAny`, the administration's right to cancel a
+      group booking.
 
       The body names the requests the staff saw (ECCdigital/tickets#1559);
       each date is written only while it still carries its request.
@@ -194,7 +206,7 @@
         description: Not authenticated
       "403":
         description: >-
-          Missing group booking permission (`groupBooking.reject`), or
+          Missing group booking permission (`groupBooking.acceptWithdrawal`), or
           `booking_withdrawal_not_private` - a business date has no withdrawal
       "404":
         description: >-
@@ -218,7 +230,8 @@
     description: |
       The request goes from every date of the series that has one, the
       states stay, and the customer gets one mail with the reason, naming
-      those dates (ECCdigital/tickets#1341). Needs the right to cancel a
+      those dates (ECCdigital/tickets#1341). Needs
+      `manageBookings.updateAny`, the administration's right to cancel a
       group booking.
     security:
       - bearerAuth: []
@@ -244,7 +257,7 @@
       "401":
         description: Not authenticated
       "403":
-        description: Missing group booking permission (`groupBooking.reject`)
+        description: Missing group booking permission (`groupBooking.acceptWithdrawal`)
       "404":
         description: >-
           Group booking not found, or a member of it, or

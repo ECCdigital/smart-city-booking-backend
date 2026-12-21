@@ -61,7 +61,7 @@ router.get(
 );
 router.get(
   "/bookables/:id/bookings",
-  publicRoute("bookable", "relatedBookings"),
+  publicRoute("bookable", "relatedBookings", { also: ["assignedBookings"] }),
   BookingController.getRelatedBookings,
 );
 router.get(
@@ -466,7 +466,9 @@ router.put(
 );
 router.post(
   "/group-bookings/:id/commit",
-  authorize("groupBooking", "commit"),
+  authorize("groupBooking", "commit", {
+    also: ["booking.readCustomerUploads"],
+  }),
   GroupBookingController.commitGroupBooking,
 );
 router.post(
@@ -477,28 +479,35 @@ router.post(
 // The preview belongs to the administration's cancellation of the group.
 router.get(
   "/group-bookings/:id/cancellation-refund-preview",
-  authorize("groupBooking", "reject"),
+  authorize("groupBooking", "refundPreview"),
   GroupBookingController.getCancellationRefundPreview,
 );
 router.post(
   "/group-bookings/:id/reject",
-  authorize("groupBooking", "reject"),
+  authorize("groupBooking", "reject", {
+    also: ["booking.readCustomerUploads"],
+  }),
   GroupBookingController.rejectGroupBooking,
 );
+// Accepting and rejecting the withdrawal of a series take the level of
+// its cancellation, in an entry of their own as at a single booking: the
+// assigned user of a bookable decides requests and no withdrawal.
 router.post(
   "/group-bookings/:id/accept-withdrawal",
-  authorize("groupBooking", "reject"),
+  authorize("groupBooking", "acceptWithdrawal"),
   WithdrawalRequestController.acceptGroupWithdrawal,
 );
 router.post(
   "/group-bookings/:id/reject-withdrawal",
-  authorize("groupBooking", "reject"),
+  authorize("groupBooking", "acceptWithdrawal"),
   WithdrawalRequestController.rejectGroupWithdrawal,
 );
-// The reinstatement takes the right of the cancellation it undoes.
+// The reinstatement takes the level of the cancellation it undoes, in an
+// entry of its own: the assigned user of a bookable decides requests and
+// reinstates nothing.
 router.post(
   "/group-bookings/:id/reinstate",
-  authorize("groupBooking", "reject"),
+  authorize("groupBooking", "reinstate"),
   GroupBookingController.reinstateGroupBooking,
 );
 router.get(

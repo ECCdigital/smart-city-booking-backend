@@ -46,6 +46,7 @@
 
 const { REACH } = require("./policy");
 const { OWNER_KEY } = require("./table");
+const { STATUS } = require("../booking-lifecycle/booking-state");
 
 /** The reach the domain reads under. */
 const DOMAIN = Object.freeze({ reach: REACH.DOMAIN, userId: null });
@@ -134,10 +135,26 @@ function readsRecords({ reach } = {}) {
   return reach === REACH.ANY || reach === REACH.OWN || reach === REACH.DOMAIN;
 }
 
+/**
+ * The one state a booking may be in for a decision (`booking.reject`,
+ * `groupBooking.reject`) under a reach, or null where the reach does not
+ * depend on it: under `own` - the assigned user of its bookables,
+ * `requestsFor` in `OWNER_KEY` - a request alone. The read of the decision
+ * has it in its condition (`BookingManager.getBookingToDecide`); this is
+ * for the write, which reads the booking again.
+ *
+ * @param {{reach: string, userId?: string|null}} scope
+ * @returns {string|null}
+ */
+function decidableStatusOf(scope) {
+  return scope?.reach === REACH.OWN ? STATUS.REQUESTED : null;
+}
+
 module.exports = {
   DOMAIN,
   PUBLIC,
   ownCondition,
+  decidableStatusOf,
   withinReach,
   readsRecords,
 };

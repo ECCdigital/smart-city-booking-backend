@@ -253,9 +253,9 @@ function logInvalidTransition(run, members) {
  * The state a member lands on, or the guard's error in the group's form:
  * the transition table refuses the shared state for every member alike.
  */
-function nextStateOf(run, group, from, booking) {
+function nextStateOf(run, group, from, booking, options) {
   try {
-    return nextState(from, run.transition, booking);
+    return nextState(from, run.transition, booking, options);
   } catch (err) {
     if (err instanceof ConflictError) {
       logInvalidTransition(
@@ -744,7 +744,8 @@ function createGroupBookingLifecycle(adapters) {
    * written with its own refund audit and without its open requests, then
    * revoked, one document for them all, the workflow told per member, one
    * mail. `rejection` says whether it turns down requests; `expectHook` is
-   * the request each member has to carry at the write.
+   * the request each member has to carry at the write; `onlyFrom` as of
+   * the single `cancel`.
    */
   function cancelMembers(
     run,
@@ -758,12 +759,15 @@ function createGroupBookingLifecycle(adapters) {
       withDocument = true,
       rejection = false,
       expectHook = null,
+      onlyFrom = null,
     },
   ) {
     const { transition, tenantId, trigger } = run;
     const at = cancelledAt ?? clock();
     const refunds = bookings.map((booking) => {
-      booking.status = nextStateOf(run, group, from, booking);
+      booking.status = nextStateOf(run, group, from, booking, {
+        onlyFrom,
+      });
       booking.rejectionReason = reason;
       // A cancellation ends every open request, its bank details too.
       booking.hooks = withoutCancellationRequest(
@@ -847,11 +851,12 @@ function createGroupBookingLifecycle(adapters) {
    * workflow told per member; one rejection mail for a group of requests,
    * one cancel mail otherwise, with the document. A group of requests is
    * rejected free of charge: every member refunds in full, and no
-   * cancellation document is issued.
+   * cancellation document is issued. `onlyFrom` as of the single
+   * `cancel`: a group in another state is refused.
    *
    * @param {string} tenantId
    * @param {string} groupBookingId
-   * @param {{ trigger: string, reason?: string, bankDetails?: Object|null, refundPercentage?: number, cancelledByUserId?: string|null, cancelledAt?: number, withDocument?: boolean }} options
+   * @param {{ trigger: string, reason?: string, bankDetails?: Object|null, refundPercentage?: number, cancelledByUserId?: string|null, cancelledAt?: number, withDocument?: boolean, onlyFrom?: string|null }} options
    * @returns {Promise<Object>} The outcome
    */
   async function cancel(
@@ -866,6 +871,7 @@ function createGroupBookingLifecycle(adapters) {
       cancelledByUserId = null,
       cancelledAt,
       withDocument = true,
+      onlyFrom = null,
     } = {},
   ) {
     const transition = TRANSITION.CANCEL;
@@ -887,6 +893,7 @@ function createGroupBookingLifecycle(adapters) {
         cancelledAt,
         withDocument,
         rejection: from === STATUS.REQUESTED,
+        onlyFrom,
       },
     );
   }

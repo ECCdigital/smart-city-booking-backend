@@ -77,6 +77,19 @@ const READS = [
     () => BookingManager.getRelatedBookingsBatch("t1", ["b1"]),
   ],
   ["BookingManager.getBooking", () => BookingManager.getBooking("b1", "t1")],
+  // The reads of a decision (commit, reject): the assigned user's reach.
+  [
+    "BookingManager.getBookingToDecide",
+    () => BookingManager.getBookingToDecide("b1", "t1"),
+  ],
+  [
+    "BookingManager.countBookingsToDecide",
+    () => BookingManager.countBookingsToDecide("t1", ["b1"]),
+  ],
+  [
+    "GroupBookingManager.getGroupBookingToDecide",
+    () => GroupBookingManager.getGroupBookingToDecide("t1", "g1"),
+  ],
   [
     "BookingManager.getBookingByHookId",
     () => BookingManager.getBookingByHookId("t1", "h1"),
@@ -640,6 +653,123 @@ describe("authorization: the managers' own condition", function () {
       });
     });
 
+    it("reads the bookings of a bookable whole under own where the route's second question reaches it: it is assigned to the user", async function () {
+      const find = sinon.stub(BookingModel, "find").resolves([]);
+      const distinct = sinon.stub(BookableModel, "distinct");
+      distinct.onFirstCall().resolves(["b1"]);
+      distinct.onSecondCall().resolves([]);
+      const assigned = { assignedBookings: "own", userId: "u1" };
+      const whole = { tenantId: "t1", "bookableItems.bookableId": "b1" };
+      const own = { ...whole, assignedUserId: "u1" };
+
+      await BookingManager.getRelatedBookings("t1", "b1", OWN, assigned);
+      expect(distinct.firstCall.args).to.deep.equal([
+        "id",
+        { tenantId: "t1", assignedUserId: "u1", id: { $in: ["b1"] } },
+      ]);
+      // A bookable of somebody else: the user's own bookings of it.
+      await BookingManager.getRelatedBookings("t1", "b1", OWN, assigned);
+      // Without the second answer nobody asks the bookables: no member of
+      // the tenant, no route that named the question, another reach.
+      await BookingManager.getRelatedBookings("t1", "b1", OWN, {
+        assignedBookings: null,
+        userId: "u1",
+      });
+      await BookingManager.getRelatedBookings("t1", "b1", OWN);
+      await BookingManager.getRelatedBookings("t1", "b1", ANY, assigned);
+      await BookingManager.getRelatedBookings("t1", "b1", DOMAIN, assigned);
+      await BookingManager.getRelatedBookings("t1", "b1", PUBLIC, assigned);
+      expect(distinct.callCount).to.equal(2);
+      expect(find.args.map(([filter]) => filter)).to.deep.equal([
+        whole,
+        own,
+        own,
+        own,
+        whole,
+        whole,
+        whole,
+      ]);
+    });
+
+    /** The requests whose every bookable is one of `assigned`. */
+    const requestsFor = (assigned) => ({
+      status: "requested",
+      "bookableItems.0": { $exists: true },
+      bookableItems: {
+        $not: { $elemMatch: { bookableId: { $nin: assigned } } },
+      },
+    });
+
+    it("loads the booking of a decision under own over the bookables assigned to the user, never over the booker", async function () {
+      const findOne = sinon.stub(BookingModel, "findOne").resolves(null);
+      const distinct = sinon
+        .stub(BookableModel, "distinct")
+        .resolves(["b1", "b2"]);
+      expect(await BookingManager.getBookingToDecide("x1", "t1", OWN)).to.equal(
+        null,
+      );
+      expect(distinct.firstCall.args).to.deep.equal([
+        "id",
+        { tenantId: "t1", assignedUserId: "u1" },
+      ]);
+      expect(findOne.firstCall.args[0]).to.deep.equal({
+        id: "x1",
+        tenantId: "t1",
+        ...requestsFor(["b1", "b2"]),
+      });
+      await BookingManager.getBookingToDecide("x1", "t1", ANY);
+      await BookingManager.getBookingToDecide("x1", "t1", DOMAIN);
+      expect(findOne.secondCall.args[0]).to.deep.equal({
+        id: "x1",
+        tenantId: "t1",
+      });
+      expect(findOne.thirdCall.args[0]).to.deep.equal({
+        id: "x1",
+        tenantId: "t1",
+      });
+      expect(distinct.callCount).to.equal(1);
+    });
+
+    it("reaches no booking of a decision under own for a user no bookable is assigned to", async function () {
+      const findOne = sinon.stub(BookingModel, "findOne").resolves(null);
+      sinon.stub(BookableModel, "distinct").resolves([]);
+      await BookingManager.getBookingToDecide("x1", "t1", OWN);
+      // `$nin: []` holds for every item, so no booking with an item passes.
+      expect(findOne.firstCall.args[0]).to.deep.equal({
+        id: "x1",
+        tenantId: "t1",
+        ...requestsFor([]),
+      });
+    });
+
+    it("refuses the read of a decision under public and self: neither is a condition on records", async function () {
+      sinon.stub(BookingModel, "findOne").resolves(null);
+      for (const scope of [PUBLIC, { reach: "self", userId: "u1" }]) {
+        let error = null;
+        try {
+          await BookingManager.getBookingToDecide("x1", "t1", scope);
+        } catch (err) {
+          error = err;
+        }
+        expect(error?.message).to.match(/no record condition/);
+      }
+    });
+
+    it("counts the bookings of a decision under own, with or without the state", async function () {
+      const count = sinon.stub(BookingModel, "countDocuments").resolves(0);
+      sinon.stub(BookableModel, "distinct").resolves(["b1"]);
+      await BookingManager.countBookingsToDecide("t1", ["x1", "x2"], OWN);
+      await BookingManager.countBookingsToDecide("t1", ["x1", "x2"], OWN, {
+        decided: true,
+      });
+      const { status, ...decided } = requestsFor(["b1"]);
+      expect(status).to.equal("requested");
+      expect(count.args.map(([filter]) => filter)).to.deep.equal([
+        { tenantId: "t1", id: { $in: ["x1", "x2"] }, ...requestsFor(["b1"]) },
+        { tenantId: "t1", id: { $in: ["x1", "x2"] }, ...decided },
+      ]);
+    });
+
     it("counts the seats of an event whole: the reach is the event's, not the tickets'", async function () {
       const aggregate = sinon
         .stub(BookingModel, "aggregate")
@@ -694,6 +824,81 @@ describe("authorization: the managers' own condition", function () {
         bookingIds: "b1",
         assignedUserId: "u1",
       });
+    });
+  });
+
+  describe("GroupBookingManager: the group of a decision", function () {
+    const group = (bookingIds) => ({
+      bookingIds,
+      toEntity: () => ({ id: "g1", bookingIds, bookings: [] }),
+    });
+
+    it("is the user's under own when every member is a request for their bookables", async function () {
+      const findOne = sinon
+        .stub(GroupBookingModel, "findOne")
+        .returns(query(group(["x1", "x2"])));
+      const count = sinon.stub(BookingManager, "countBookingsToDecide");
+      count.onFirstCall().resolves(2);
+      count.onSecondCall().resolves(1);
+
+      const reached = await GroupBookingManager.getGroupBookingToDecide(
+        "t1",
+        "g1",
+        OWN,
+      );
+      expect(reached).to.include({ id: "g1" });
+      // The booker's own group is not asked: no `assignedUserId` here.
+      expect(findOne.firstCall.args[0]).to.deep.equal({
+        tenantId: "t1",
+        id: "g1",
+      });
+      expect(count.firstCall.args).to.deep.equal([
+        "t1",
+        ["x1", "x2"],
+        OWN,
+        { decided: false },
+      ]);
+      // One member outside, and the whole group is.
+      expect(
+        await GroupBookingManager.getGroupBookingToDecide("t1", "g1", OWN),
+      ).to.equal(null);
+    });
+
+    it("is nobody's under own without a member, and not there when unknown", async function () {
+      const findOne = sinon.stub(GroupBookingModel, "findOne");
+      sinon.stub(BookingManager, "countBookingsToDecide").resolves(0);
+      findOne.onFirstCall().returns(query(group([])));
+      findOne.onSecondCall().returns(query(null));
+      expect(
+        await GroupBookingManager.getGroupBookingToDecide("t1", "g1", OWN),
+      ).to.equal(null);
+      expect(
+        await GroupBookingManager.getGroupBookingToDecide("t1", "g1", OWN),
+      ).to.equal(null);
+    });
+
+    it("reads the group back after its decision without asking the state", async function () {
+      sinon.stub(GroupBookingModel, "findOne").returns(query(group(["x1"])));
+      const count = sinon
+        .stub(BookingManager, "countBookingsToDecide")
+        .resolves(1);
+      await GroupBookingManager.getGroupBookingToDecide("t1", "g1", OWN, {
+        decided: true,
+      });
+      expect(count.firstCall.args[3]).to.deep.equal({ decided: true });
+    });
+
+    it("is the administration's as every group is: under any the plain read", async function () {
+      const findOne = sinon
+        .stub(GroupBookingModel, "findOne")
+        .returns(query(null));
+      const count = sinon.stub(BookingManager, "countBookingsToDecide");
+      await GroupBookingManager.getGroupBookingToDecide("t1", "g1", ANY);
+      expect(findOne.firstCall.args[0]).to.deep.equal({
+        tenantId: "t1",
+        id: "g1",
+      });
+      expect(count.called).to.equal(false);
     });
   });
 
