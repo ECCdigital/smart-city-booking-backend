@@ -15,6 +15,12 @@ const MembershipService = require("../../../commons/services/membership/membersh
 const AccessAppLifecycleService = require("../../../commons/services/access/access-app-lifecycle-service");
 const StoredSecretService = require("../../../commons/services/stored-secret-service");
 const {
+  assertWebhookApplications,
+} = require("../../../commons/services/domain-event/webhook-application-validation");
+const {
+  domainEventCatalogue,
+} = require("../../../commons/services/domain-event/domain-event-catalogue");
+const {
   validateMailSnippets,
   validateMailSubjects,
 } = require("../../../commons/mail-service/templates/mail-snippet-overrides");
@@ -341,6 +347,19 @@ class TenantController {
   }
 
   /**
+   * What a webhook of the tenant may subscribe to: the types of the
+   * catalogue of domain events and the patterns over them (`*`,
+   * `<resource>.*`). The same for every tenant; it lets an editor offer
+   * exactly what `PUT /api/tenants` accepts.
+   */
+  static getDomainEventTypes(request, response) {
+    response.status(200).json({
+      types: domainEventCatalogue.entries(),
+      patterns: domainEventCatalogue.patterns(),
+    });
+  }
+
+  /**
    * @deprecated Use createTenant or updateTenant instead.
    *
    * The route carries `tenant.update` for the tenant of the body; an
@@ -464,6 +483,7 @@ class TenantController {
 
       // A new tenant has no stored secret a marker could stand for.
       StoredSecretService.restore(null, request.body);
+      assertWebhookApplications(request.body.applications);
 
       // `storeTenant` routes an unknown id here too: both creation paths
       // share the one contract of the creation service.
@@ -666,6 +686,10 @@ class TenantController {
       // it stays, for its own server and account only.
       StoredSecretService.markOmitted(tenant, request.body);
       StoredSecretService.restore(previousTenant, tenant);
+      // Checked is what the request brings, with the secrets it stands for.
+      if (Object.prototype.hasOwnProperty.call(request.body, "applications")) {
+        assertWebhookApplications(tenant.applications);
+      }
 
       const updatedTenant = await TenantManager.storeTenant(tenant);
       logger.info({ tenantId: tenant.id }, "Tenant updated");

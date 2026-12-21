@@ -21,6 +21,7 @@ const {
   startHeartbeat,
 } = require("./middleware/logger.js");
 const { cors } = require("./middleware/cors");
+const WebhookDeliveryService = require("./commons/services/domain-event/webhook-delivery-service");
 const lazyBrowser = require("./commons/pdf-service/LazyBrowser");
 const { errorHandler } = require("./middleware/error-handler");
 const { assertStorageConfig } = require("./commons/services/storage");
@@ -155,6 +156,8 @@ require("./commons/services/checkout/providers/register");
 require("./commons/services/access/providers/register-access-providers");
 
 let server;
+/** Set once the process is told to stop. */
+let shuttingDown = false;
 
 dbm.connect().then(() => {
   const port = process.env.PORT;
@@ -165,6 +168,12 @@ dbm.connect().then(() => {
     try {
       await seed(dbm.dbClient.connection);
       await migrationState.track(() => runMigrations(dbm.dbClient.connection));
+      // Delivers the domain events to the tenants' webhooks: new ones right
+      // away, due retries by its own sweep.
+      // Not where the process is told to stop while the migrations run.
+      if (!shuttingDown) {
+        WebhookDeliveryService.start();
+      }
       // Not migrating is not an error: the legacy resolver route keeps serving
       // the old tree until the media CLI has run (§4.10).
       await warnIfImportPending();
@@ -186,6 +195,7 @@ dbm.connect().then(() => {
 });
 
 async function gracefulShutdown(signal) {
+  shuttingDown = true;
   logger.info(`${signal} received, starting graceful shutdown...`);
 
   const forceShutdownTimeout = setTimeout(() => {
@@ -194,6 +204,10 @@ async function gracefulShutdown(signal) {
   }, 30000);
 
   try {
+    // No new webhook delivery from here on; those under way settle while the
+    // HTTP server drains.
+    const deliveriesSettled = WebhookDeliveryService.shutdown();
+
     if (server) {
       await new Promise((resolve) => {
         server.close(() => {
@@ -206,6 +220,9 @@ async function gracefulShutdown(signal) {
     logger.info("Closing browser instance...");
     await lazyBrowser.cleanup();
     logger.info("Browser closed successfully");
+
+    await deliveriesSettled;
+    logger.info("Webhook deliveries settled");
 
     if (dbm?.dbClient?.connection) {
       logger.info("Closing database connection...");

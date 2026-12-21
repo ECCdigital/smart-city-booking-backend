@@ -221,6 +221,11 @@ router.get(
   TenantController.getActivePaymentApps,
 );
 router.get(
+  "/tenants/:tenant/domain-event-types",
+  authorize("tenant", "domainEventTypes"),
+  TenantController.getDomainEventTypes,
+);
+router.get(
   "/tenants/:tenant/mail/templates/default",
   authorize("tenant", "mailTemplates"),
   MailTemplateController.getDefaultTemplates,

@@ -1,0 +1,58 @@
+# swagger/routes/domain-events.yaml
+#
+# The catalogue of domain events a webhook of a tenant may subscribe to
+# (docs/webhooks.md). Only this read route exists; the webhooks themselves
+# travel with the tenant (`applications` with `type: "webhook"` on
+# `PUT /api/tenants`).
+
+/api/tenants/{tenant}/domain-event-types:
+  get:
+    tags:
+      - Tenants
+    summary: The types of domain events and the patterns a webhook may subscribe to
+    description: |
+      Answers the catalogue of domain events: every declared type with the
+      keys of `related` its events carry, and the patterns beyond the types
+      (`*` and `<resource>.*` of every resource with a declared type). It is
+      the same for every tenant and the one list the admin UI reads for the
+      events of a webhook, so it offers exactly what `PUT /api/tenants`
+      accepts and keeps no copy of its own.
+    security:
+      - bearerAuth: []
+    parameters:
+      - in: path
+        name: tenant
+        required: true
+        schema:
+          type: string
+        example: tenant1
+    responses:
+      "200":
+        description: The catalogue.
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                types:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      type:
+                        type: string
+                        example: booking.committed
+                      related:
+                        type: array
+                        items:
+                          type: string
+                        example: [groupBookingId, bookableIds]
+                patterns:
+                  type: array
+                  items:
+                    type: string
+                  example: ["*", "booking.*"]
+      "401":
+        description: Not signed in
+      "403":
+        description: Not owner of the tenant nor instance owner

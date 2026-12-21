@@ -692,7 +692,7 @@ Applications are embedded in the **Instance** or **Tenant** `applications` array
 
 Common base fields: `type`, `id`, `active`, `title`.
 
-**Tenant application types:** `auth`, `payment`, `access`, `card-auth` (`locker` was retired by the locker fold's migration; iFBS and Pareva are `access` applications)
+**Tenant application types:** `auth`, `payment`, `access`, `card-auth`, `webhook` (`locker` was retired by the locker fold's migration; iFBS and Pareva are `access` applications)
 
 **Instance application types:** `auth` (e.g. Keycloak SSO with `id: "keycloak"`)
 
@@ -726,6 +726,48 @@ Example (tenant payment):
 ```
 
 Payment `id` values include `ePayBL`, `pmPayment`, `giroCockpit`, and `invoice` — each with provider-specific fields.
+
+Example (tenant webhook, see [webhooks.md](webhooks.md)):
+
+```json
+{
+  "type": "webhook",
+  "id": "portal",
+  "active": true,
+  "title": "Citizen portal",
+  "url": "https://portal.example.org/hooks/booking",
+  "secret": {},
+  "events": ["booking.*"]
+}
+```
+
+A tenant may have several webhooks, told apart by `id`. `events` holds patterns over the catalogue of domain events: `*`, `<resource>.*` or one type.
+
+### DomainEvent
+
+A domain event records that something happened to a resource of a tenant, in ids only. `publish` (`src/commons/services/domain-event/domain-event-publisher.js`) writes it; the webhook delivery keeps its state in `webhook`. A row is removed once `expiresAt` has passed (30 days). See [webhooks.md](webhooks.md).
+
+```json
+{
+  "id": "evt_3f2b7c1e-8a55-4d0c-9d57-0f4f6c1f2a90",
+  "type": "booking.committed",
+  "tenantId": "default",
+  "resource": { "type": "booking", "id": "…" },
+  "related": { "bookableIds": ["…"] },
+  "occurredAt": "2027-04-01T09:12:00.000Z",
+  "expiresAt": "2027-05-01T09:12:00.000Z",
+  "webhook": {
+    "status": "pending",
+    "attempts": 0,
+    "nextAttemptAt": "2027-04-01T09:12:00.000Z",
+    "claimedUntil": null,
+    "lastError": null,
+    "deliveries": []
+  }
+}
+```
+
+`webhook.status` is `pending`, `done` (every webhook it is for has it, or it is for none) or `abandoned` (given up after the last attempt); `webhook.recipients` lists the ids of the webhooks it is for, fixed at the first attempt and missing before; `webhook.deliveries` lists the webhooks that answered 2xx (`applicationId`, `deliveredAt`).
 
 ### Workflow
 
