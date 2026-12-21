@@ -164,19 +164,25 @@ class WebhookDeliveryService {
       const failures = [];
       await Promise.all(
         missing.map(async (application) => {
-          const answer = await WebhookClient.post({
-            url: application.url,
-            secret: application.secret,
-            eventId: id,
-            body,
-          });
-          if (answer.ok) {
-            await DomainEventManager.markDelivered(tenantId, id, {
-              applicationId: application.id,
-              deliveredAt: new Date(),
+          // Caught here, so the attempt ends only once every webhook is
+          // through: one whose answer cannot be kept leaves none behind.
+          try {
+            const answer = await WebhookClient.post({
+              url: application.url,
+              secret: application.secret,
+              eventId: id,
+              body,
             });
-          } else {
-            failures.push(`${application.id}: ${answer.reason}`);
+            if (answer.ok) {
+              await DomainEventManager.markDelivered(tenantId, id, {
+                applicationId: application.id,
+                deliveredAt: new Date(),
+              });
+            } else {
+              failures.push(`${application.id}: ${answer.reason}`);
+            }
+          } catch (err) {
+            failures.push(`${application.id}: ${err.message}`);
           }
         }),
       );
@@ -281,6 +287,11 @@ class WebhookDeliveryService {
       return 0;
     }
     sweeping = true;
+    return WebhookDeliveryService.underWay(WebhookDeliveryService.sweepDue());
+  }
+
+  /** The rows of one sweep; `sweep` guards it. */
+  static async sweepDue() {
     let attempted = 0;
     try {
       while (attempted < SWEEP_BATCH && !shuttingDown) {
@@ -309,9 +320,16 @@ class WebhookDeliveryService {
           { logEvent: "webhook.delivery", result: "failed", err },
           "Webhook delivery failed",
         );
-      })
-      .finally(() => inFlight.delete(running));
-    inFlight.add(running);
+      });
+    WebhookDeliveryService.underWay(running);
+  }
+
+  /** Keeps a run in `inFlight` until it has settled, and hands it back. */
+  static underWay(run) {
+    const settled = () => inFlight.delete(run);
+    inFlight.add(run);
+    run.then(settled, settled);
+    return run;
   }
 
   /** Resolves once every detached delivery under way has settled. */

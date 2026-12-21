@@ -676,6 +676,35 @@ describe("webhook delivery", function () {
       assert.strictEqual(statusOf(later), "done");
     });
 
+    it("wait for every webhook, also where the answer of one cannot be kept", async function () {
+      const slow = await startWebhookReceiver({ delayMs: 150 });
+      try {
+        webhooks[TENANT] = [
+          webhook("broken", ["*"]),
+          webhook("slow", ["*"], { url: `${slow.url}/slow` }),
+        ];
+        // A stub of the store already; only this webhook's write fails.
+        DomainEventManager.markDelivered
+          .withArgs(
+            sinon.match.any,
+            sinon.match.any,
+            sinon.match({ applicationId: "broken" }),
+          )
+          .rejects(new Error("write failed"));
+
+        const row = await publishAndDeliver();
+
+        assert.deepStrictEqual(
+          row.webhook.deliveries.map((entry) => entry.applicationId),
+          ["slow"],
+        );
+        assert.strictEqual(row.webhook.status, "pending");
+        assert.strictEqual(row.webhook.lastError, "broken: write failed");
+      } finally {
+        await slow.close();
+      }
+    });
+
     it("of a sweep end with the current event at a shutdown", async function () {
       await receiver.close();
       receiver = await startWebhookReceiver({ delayMs: 150 });
@@ -686,11 +715,12 @@ describe("webhook delivery", function () {
       const sweep = WebhookDeliveryService.sweep();
       await WebhookDeliveryService.shutdown();
 
-      assert.strictEqual(await sweep, 1);
+      // Read before the sweep itself is awaited: the shutdown waited for it.
       assert.deepStrictEqual(rows.map((row) => row.webhook.status).sort(), [
         "done",
         "pending",
       ]);
+      assert.strictEqual(await sweep, 1);
       WebhookDeliveryService.start();
     });
   });

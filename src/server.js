@@ -156,6 +156,8 @@ require("./commons/services/checkout/providers/register");
 require("./commons/services/access/providers/register-access-providers");
 
 let server;
+/** Set once the process is told to stop. */
+let shuttingDown = false;
 
 dbm.connect().then(() => {
   const port = process.env.PORT;
@@ -168,7 +170,10 @@ dbm.connect().then(() => {
       await migrationState.track(() => runMigrations(dbm.dbClient.connection));
       // Delivers the domain events to the tenants' webhooks: new ones right
       // away, due retries by its own sweep.
-      WebhookDeliveryService.start();
+      // Not where the process is told to stop while the migrations run.
+      if (!shuttingDown) {
+        WebhookDeliveryService.start();
+      }
       // Not migrating is not an error: the legacy resolver route keeps serving
       // the old tree until the media CLI has run (§4.10).
       await warnIfImportPending();
@@ -190,6 +195,7 @@ dbm.connect().then(() => {
 });
 
 async function gracefulShutdown(signal) {
+  shuttingDown = true;
   logger.info(`${signal} received, starting graceful shutdown...`);
 
   const forceShutdownTimeout = setTimeout(() => {
