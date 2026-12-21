@@ -97,7 +97,7 @@ Not announced yet: a payment (`pay`), a reinstatement, a change of a booking, a 
 
 Without it the address is checked when the application is saved and again when the connection is made: every address the host name resolves to has to be public. The delivery does not use a proxy from the environment (`HTTP_PROXY`).
 
-Every backend process delivers: new events right away, due retries by a sweep once a minute. Processes running side by side claim an attempt, which normally keeps them from making the same one. It does not rule out a repeated delivery: an attempt that stalls past its claim (two minutes) may still post after another process has taken over. Receivers recognise it by the `id`, see [Delivery](#delivery). The events live in the collection `domainevents`, which removes a row 30 days after the event.
+Every backend process delivers: new events right away, due retries by a sweep once a minute. Processes running side by side claim an attempt, which normally keeps them from making the same one. It does not rule out a repeated delivery: an attempt that stalls past its claim (two minutes) may still post after another process has taken over. Receivers recognise it by the `id`, see [Delivery](#delivery). A process that is shut down begins no new attempt and waits for those under way; what is left pending is picked up by the sweep of another process, or of its own once it is back. The events live in the collection `domainevents`, which removes a row 30 days after the event.
 
 ## For developers
 

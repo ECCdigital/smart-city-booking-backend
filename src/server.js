@@ -198,6 +198,10 @@ async function gracefulShutdown(signal) {
   }, 30000);
 
   try {
+    // No new webhook delivery from here on; those under way settle while the
+    // HTTP server drains.
+    const deliveriesSettled = WebhookDeliveryService.shutdown();
+
     if (server) {
       await new Promise((resolve) => {
         server.close(() => {
@@ -210,6 +214,9 @@ async function gracefulShutdown(signal) {
     logger.info("Closing browser instance...");
     await lazyBrowser.cleanup();
     logger.info("Browser closed successfully");
+
+    await deliveriesSettled;
+    logger.info("Webhook deliveries settled");
 
     if (dbm?.dbClient?.connection) {
       logger.info("Closing database connection...");

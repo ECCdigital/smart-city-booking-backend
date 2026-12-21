@@ -654,5 +654,44 @@ describe("webhook delivery", function () {
 
       assert.strictEqual(receiver.requests.length, 0);
     });
+
+    it("under way are settled before a shutdown goes on, and none starts after it", async function () {
+      await receiver.close();
+      receiver = await startWebhookReceiver({ delayMs: 150 });
+      webhooks[TENANT] = [webhook("slow", ["*"])];
+      WebhookDeliveryService.start();
+      const { id: underWay } = await domainEventPublisher.publish(committed());
+
+      const shutdown = WebhookDeliveryService.shutdown();
+      const { id: later } = await domainEventPublisher.publish(committed());
+      await shutdown;
+
+      const statusOf = (id) => rows.find((row) => row.id === id).webhook.status;
+      assert.strictEqual(statusOf(underWay), "done");
+      assert.strictEqual(statusOf(later), "pending");
+      assert.strictEqual(receiver.requests.length, 1);
+      // The next process makes up for it.
+      WebhookDeliveryService.start();
+      assert.strictEqual(await WebhookDeliveryService.sweep(), 1);
+      assert.strictEqual(statusOf(later), "done");
+    });
+
+    it("of a sweep end with the current event at a shutdown", async function () {
+      await receiver.close();
+      receiver = await startWebhookReceiver({ delayMs: 150 });
+      webhooks[TENANT] = [webhook("slow", ["*"])];
+      await domainEventPublisher.publish(committed());
+      await domainEventPublisher.publish(committed());
+
+      const sweep = WebhookDeliveryService.sweep();
+      await WebhookDeliveryService.shutdown();
+
+      assert.strictEqual(await sweep, 1);
+      assert.deepStrictEqual(rows.map((row) => row.webhook.status).sort(), [
+        "done",
+        "pending",
+      ]);
+      WebhookDeliveryService.start();
+    });
   });
 });

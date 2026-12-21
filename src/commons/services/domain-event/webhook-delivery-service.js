@@ -62,12 +62,14 @@ const SWEEP_BATCH = 100;
 
 const MAX_ERROR_LENGTH = 500;
 
-/** The deliveries under way; `whenIdle` lets a test wait for them. */
+/** The deliveries under way; `whenIdle` waits for them. */
 const inFlight = new Set();
 
 let sweeping = false;
 let sweepTimer = null;
 let stopListening = null;
+/** Set by `shutdown`: a sweep under way takes no further row. */
+let shuttingDown = false;
 
 /** The envelope every webhook receives, whatever the resource. */
 function envelopeOf(row) {
@@ -281,7 +283,7 @@ class WebhookDeliveryService {
     sweeping = true;
     let attempted = 0;
     try {
-      while (attempted < SWEEP_BATCH) {
+      while (attempted < SWEEP_BATCH && !shuttingDown) {
         const row = await DomainEventManager.claimDue({
           now: new Date(),
           leaseMs: CLAIM_LEASE_MS,
@@ -331,6 +333,7 @@ class WebhookDeliveryService {
    */
   static start({ publisher = domainEventPublisher } = {}) {
     WebhookDeliveryService.stop();
+    shuttingDown = false;
     stopListening = publisher.onPublished((event) =>
       WebhookDeliveryService.detached(() =>
         WebhookDeliveryService.deliver(event.id),
@@ -352,6 +355,21 @@ class WebhookDeliveryService {
       clearInterval(sweepTimer);
       sweepTimer = null;
     }
+  }
+
+  /**
+   * Ends the delivery of a process that is about to exit: no new attempt
+   * begins, and those under way settle their rows - to be awaited before
+   * the database is closed. An attempt is bounded by the client's timeout.
+   * What is announced from here on stays pending; the sweep of another
+   * process, or of this one once it is back, picks it up.
+   *
+   * @returns {Promise<void>}
+   */
+  static async shutdown() {
+    shuttingDown = true;
+    WebhookDeliveryService.stop();
+    await WebhookDeliveryService.whenIdle();
   }
 }
 
