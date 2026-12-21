@@ -905,6 +905,13 @@ async function installHarness({
     .callsFake(async (tenantId, id) => {
       groups.delete(id);
     });
+  sinon
+    .stub(GroupBookingManager, "deleteGroupBookingIfEmpty")
+    .callsFake(async (tenantId, id) => {
+      const doc = groups.get(id);
+      if (!ofTenant(doc, tenantId) || doc.bookingIds.length > 0) return false;
+      return groups.delete(id);
+    });
 
   // --- everything else the checkout reads --------------------------------
 

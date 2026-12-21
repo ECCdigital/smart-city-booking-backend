@@ -40,6 +40,7 @@ const EventManager = require("../src/commons/data-managers/event-manager");
 const MailerService = require("../src/commons/mail-service/mail-service");
 const storage = require("../src/commons/services/storage");
 const { Booking } = require("../src/commons/entities/booking/booking");
+const { captureLogLines } = require("./helpers/log-lines");
 const {
   setVirusScanner,
 } = require("../src/commons/services/customer-upload/virus-scanner");
@@ -293,6 +294,22 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
 
   const run = (now) => CustomerUploadJobs.run({ now });
   const mails = () => h.effects.filter((row) => row.startsWith("mail."));
+  /** The lines of the notices that reached nobody, of each run. */
+  async function nobodyToTellPerRun(...times) {
+    const perRun = [];
+    for (const now of times) {
+      const log = captureLogLines();
+      try {
+        await run(now);
+      } finally {
+        log.stop();
+      }
+      perRun.push(
+        log.lines.filter((line) => /nobody to tell/.test(line.msg)).length,
+      );
+    }
+    return perRun;
+  }
   const sentHtml = (type) =>
     MailerService.send
       .getCalls()
@@ -373,6 +390,23 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
         `mail.CUSTOMER_UPLOAD_REMINDER ${CUSTOMER}`,
       ]);
     });
+
+    it("notes a reminder that reached nobody, and tries it no more (ECCdigital/tickets#1768)", async function () {
+      await install();
+      const id = await booking();
+      h.store.get(id).mail = "";
+
+      const perRun = await nobodyToTellPerRun(
+        DEADLINE - HOUR,
+        DEADLINE - HOUR / 2,
+      );
+
+      expect(perRun).to.deep.equal([1, 0]);
+      expect(mails()).to.deep.equal([]);
+      expect(h.store.get(id).customerUploadNotices).to.deep.equal([
+        { kind: "reminder", fieldId: PROOF_FIELD.id, sentAt: DEADLINE - HOUR },
+      ]);
+    });
   });
 
   describe("overdue", function () {
@@ -431,8 +465,59 @@ describe("customer uploads: the job of reminders, overdue and deletion", functio
 
       const outcome = await run(DEADLINE + HOUR);
 
-      expect(outcome.overdue).to.have.length(1);
+      expect(outcome.overdue).to.deep.equal([]);
       expect(mails()).to.deep.equal([]);
+    });
+
+    it("notes no notice that reached nobody: once a role is named, the next run sends it (ECCdigital/tickets#1768)", async function () {
+      await install({ notifyRoleIds: [] });
+      const id = await booking();
+
+      await run(DEADLINE + HOUR);
+      expect(mails()).to.deep.equal([]);
+      expect(h.store.get(id).customerUploadNotices).to.deep.equal([]);
+
+      h.tenant.customerUploads.notifyRoleIds = [ROLE_ALL];
+      const next = await run(DEADLINE + 2 * HOUR);
+
+      expect(next.overdue).to.deep.equal([id]);
+      expect(mails()).to.deep.equal([
+        `mail.CUSTOMER_UPLOAD_OVERDUE ${ROLE_HOLDER}`,
+      ]);
+      expect(h.store.get(id).customerUploadNotices).to.deep.equal([
+        {
+          kind: "overdue",
+          fieldId: PROOF_FIELD.id,
+          sentAt: DEADLINE + 2 * HOUR,
+        },
+      ]);
+      // The mail names its booking, for the line mail.send.
+      const [sent] = MailerService.send
+        .getCalls()
+        .map((call) => call.args[0])
+        .filter((mail) => mail.type === "CUSTOMER_UPLOAD_OVERDUE");
+      expect(sent.bookingIds).to.deep.equal([id]);
+    });
+
+    it("notes a notice the tenant switched off during the run, and tries it no more (ECCdigital/tickets#1768)", async function () {
+      await install();
+      const id = await booking();
+      // The run reads the tenant with the notice on; when the mail is
+      // composed, the tenant has switched it off.
+      const switchedOn = clone(h.tenant);
+      TenantManager.getTenants.callsFake(async () => [switchedOn]);
+      h.tenant.customerUploads.notifyOnOverdue = false;
+
+      const perRun = await nobodyToTellPerRun(
+        DEADLINE + HOUR,
+        DEADLINE + 2 * HOUR,
+      );
+
+      expect(perRun).to.deep.equal([1, 0]);
+      expect(mails()).to.deep.equal([]);
+      expect(h.store.get(id).customerUploadNotices).to.deep.equal([
+        { kind: "overdue", fieldId: PROOF_FIELD.id, sentAt: DEADLINE + HOUR },
+      ]);
     });
 
     it("sends nothing while the tenant has customer uploads off", async function () {

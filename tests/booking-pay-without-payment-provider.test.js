@@ -162,6 +162,117 @@ describe("marking a booking paid without a payment provider", function () {
     ]);
   });
 
+  it("refuses an unknown payment method: 400 with the allowed ones, the booking stays unpaid", async function () {
+    const id = await oldBookingAwaitingPayment();
+
+    const res = await api()
+      .post(`/api/${TENANT}/bookings/${id}/pay`)
+      .set(h.as(ADMIN))
+      .send({ paymentMethod: "transfer" });
+
+    expect(res.status).to.equal(400);
+    expect(res.body).to.deep.include({
+      code: "payment_method_invalid",
+      statusCode: 400,
+    });
+    expect(res.body.params.value).to.equal("transfer");
+    expect(res.body.params.allowed).to.include.members(["TRANSFER", "CASH"]);
+    expect(stateOf(h.stored(id))).to.equal("payment_due");
+    expect(h.stored(id).isPayed).to.not.equal(true);
+  });
+
+  it("accepts every payment method the pay dialog of the Admin UI offers", async function () {
+    // `BookingPayDialog.vue` of smart-city-booking-vue-app 4.6.x
+    const offered = [
+      "CASH",
+      "TRANSFER",
+      "CREDIT_CARD",
+      "DEBIT_CARD",
+      "PAYPAL",
+      "OTHER",
+      "GIROPAY",
+      "APPLE_PAY",
+      "GOOGLE_PAY",
+      "EPS",
+      "IDEAL",
+      "MAESTRO",
+      "PAYDIRECT",
+      "SOFORT",
+      "BLUECODE",
+    ];
+    for (const paymentMethod of offered) {
+      const id = await oldBookingAwaitingPayment();
+
+      const res = await api()
+        .post(`/api/${TENANT}/bookings/${id}/pay`)
+        .set(h.as(ADMIN))
+        .send({ paymentMethod });
+
+      expect(res.status, paymentMethod).to.equal(200);
+      expect(h.stored(id).paymentMethod).to.equal(paymentMethod);
+    }
+  });
+
+  it("marks a single booking paid without a payment method, as before", async function () {
+    const id = await oldBookingAwaitingPayment();
+
+    const res = await api()
+      .post(`/api/${TENANT}/bookings/${id}/pay`)
+      .set(h.as(ADMIN))
+      .send({});
+
+    expect(res.status).to.equal(200);
+    expect(stateOf(h.stored(id))).to.equal("confirmed");
+    expect(h.stored(id).isPayed).to.equal(true);
+  });
+
+  it("marks a single booking paid with the cleared choice of the Admin UI (null)", async function () {
+    const id = await oldBookingAwaitingPayment();
+
+    const res = await api()
+      .post(`/api/${TENANT}/bookings/${id}/pay`)
+      .set(h.as(ADMIN))
+      .send({ paymentMethod: null });
+
+    expect(res.status).to.equal(200);
+    expect(stateOf(h.stored(id))).to.equal("confirmed");
+  });
+
+  it("refuses an unknown payment method for a series: 400, every member stays unpaid", async function () {
+    const id = await oldSeriesAwaitingPayment();
+
+    const res = await api()
+      .post(`/api/${TENANT}/group-bookings/${id}/pay`)
+      .set(h.as(ADMIN))
+      .send({ paymentMethod: "transfer" });
+
+    expect(res.status).to.equal(400);
+    expect(res.body).to.deep.include({
+      code: "payment_method_invalid",
+      statusCode: 400,
+    });
+    expect(res.body.params.allowed).to.include("TRANSFER");
+    expect(h.members(id).map(stateOf)).to.deep.equal([
+      "payment_due",
+      "payment_due",
+    ]);
+  });
+
+  it("marks a series paid without a payment method, as before", async function () {
+    const id = await oldSeriesAwaitingPayment();
+
+    const res = await api()
+      .post(`/api/${TENANT}/group-bookings/${id}/pay`)
+      .set(h.as(ADMIN))
+      .send({});
+
+    expect(res.status).to.equal(200);
+    expect(h.members(id).map(stateOf)).to.deep.equal([
+      "confirmed",
+      "confirmed",
+    ]);
+  });
+
   it("still requires the provider of an unpaid booking with a price", async function () {
     const id = await oldBookingAwaitingPayment();
 
@@ -193,5 +304,32 @@ describe("marking a booking paid without a payment provider", function () {
       isPayed: true,
       paymentProvider: "",
     });
+  });
+});
+
+describe("the payment methods of the API docs (ECCdigital/tickets#1760)", function () {
+  it("are the ones marking paid accepts, in one schema for both routes", function () {
+    const spec = require("../src/docs/swagger-config");
+    const {
+      PAYMENT_METHODS,
+    } = require("../src/commons/utilities/payment-methods");
+
+    // Without a method (`null`, empty) the booking is paid as well. In
+    // OpenAPI 3.0.3 `nullable` does not widen an enum: both stand in it.
+    const schema = spec.components.schemas.PaymentMethod;
+    expect(schema.enum).to.deep.equal([null, "", ...PAYMENT_METHODS]);
+    expect(schema.nullable).to.equal(true);
+    expect(schema.enum).to.not.include("UNKNOWN");
+    expect(schema.enum).to.not.include("cash");
+    const paths = Object.entries(spec.paths).filter(([path]) =>
+      /\/(bookings|group-bookings)\/\{\w+\}\/pay$/.test(path),
+    );
+    expect(paths).to.have.length(2);
+    for (const [, operations] of paths) {
+      expect(
+        operations.post.requestBody.content["application/json"].schema
+          .properties.paymentMethod.allOf,
+      ).to.deep.equal([{ $ref: "#/components/schemas/PaymentMethod" }]);
+    }
   });
 });

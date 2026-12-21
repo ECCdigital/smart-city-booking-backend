@@ -5,6 +5,7 @@
  */
 
 const Formatters = require("../utilities/formatters");
+const { payMethodLabel } = require("../utilities/payment-methods");
 
 function formatDateTime(value) {
   if (value == null) return "-";
@@ -66,24 +67,6 @@ function formatAmount(value) {
   }).format(value);
 }
 
-const PAY_METHOD_LABELS = {
-  CASH: "Bar",
-  TRANSFER: "Überweisung",
-  CREDIT_CARD: "Kreditkarte",
-  DEBIT_CARD: "EC-Karte",
-  PAYPAL: "PayPal",
-  OTHER: "Sonstiges",
-  GIROPAY: "Giropay",
-  APPLE_PAY: "Apple Pay",
-  GOOGLE_PAY: "Google Pay",
-  EPS: "EPS",
-  IDEAL: "iDEAL",
-  MAESTRO: "Maestro",
-  PAYDIRECT: "paydirekt",
-  SOFORT: "SOFORT-Überweisung",
-  BLUECODE: "Bluecode",
-};
-
 /**
  * The payment method in words. Without one, a booking paid by invoice names
  * the invoice (`Formatters.invoicePayMethod`): the administration marks it as
@@ -92,7 +75,7 @@ const PAY_METHOD_LABELS = {
 function translatePayMethod(value, paymentProvider) {
   return (
     Formatters.invoicePayMethod(value, paymentProvider) ||
-    PAY_METHOD_LABELS[value] ||
+    payMethodLabel(value) ||
     "Unbekannt"
   );
 }

@@ -1,0 +1,30 @@
+# swagger/schemas/payment.yaml
+
+components:
+  schemas:
+    PaymentMethod:
+      type: string
+      nullable: true
+      description: >-
+        A payment method a booking names, one of the listed codes, case
+        counts (`src/commons/utilities/payment-methods.js`). `null` and the
+        empty string name no method; `nullable` alone does not widen the
+        enum in OpenAPI 3.0.3, so both are listed
+      enum:
+        - null
+        - ""
+        - CASH
+        - TRANSFER
+        - CREDIT_CARD
+        - DEBIT_CARD
+        - PAYPAL
+        - OTHER
+        - GIROPAY
+        - APPLE_PAY
+        - GOOGLE_PAY
+        - EPS
+        - IDEAL
+        - MAESTRO
+        - PAYDIRECT
+        - SOFORT
+        - BLUECODE

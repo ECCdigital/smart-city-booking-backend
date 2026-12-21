@@ -174,19 +174,48 @@ async function compose(type, ctx) {
     : composeShellNotice(type, mailType, ctx);
 }
 
+/**
+ * The bookings a tenant or instance notice is about, for the log: those of
+ * its group, else the one it names - none for a notice outside a booking.
+ */
+function bookingsOfShellNotice({ bookingId, bookingIds, groupBookingId }) {
+  if (groupBookingId && Array.isArray(bookingIds) && bookingIds.length > 0) {
+    return { bookingIds, groupBookingId };
+  }
+  return { bookingIds: bookingId ? [bookingId] : [], groupBookingId: null };
+}
+
+/**
+ * The line of a notice that reaches nobody, one per booking it is about,
+ * as `mail.send` writes one per mail and booking.
+ */
+function logNobodyToTell(type, { tenantId, bookingIds, groupBookingId }) {
+  for (const bookingId of bookingIds.length > 0 ? bookingIds : [undefined]) {
+    logger.info(
+      {
+        tenantId: tenantId ?? undefined,
+        mailType: type,
+        bookingId,
+        groupId: groupBookingId ?? undefined,
+      },
+      `${tenantId ?? "instance"} -- ${type}: nobody to tell, no mail`,
+    );
+  }
+}
+
 async function composeShellNotice(type, mailType, ctx) {
   const loaded = await loadShell(mailType.family, ctx);
+  const bookings = bookingsOfShellNotice(ctx);
   const recipients = await resolveRecipients(mailType, { ...loaded, ctx });
   if (recipients.length === 0) {
-    logger.info(
-      `${loaded.tenantId ?? "instance"} -- ${type}: nobody to tell, no mail`,
-    );
+    logNobodyToTell(type, { tenantId: loaded.tenantId, ...bookings });
     return [];
   }
 
   const mails = await renderShellNotice(type, {
     mailType,
     ...loaded,
+    ...bookings,
     recipients,
     templateData: mailType.templateData
       ? mailType.templateData(ctx, loaded)
@@ -221,7 +250,7 @@ async function composeBookingNotice(type, mailType, ctx) {
     ctx: specific,
   });
   if (recipients.length === 0) {
-    logger.info(`${tenantId} -- ${type}: nobody to tell, no mail`);
+    logNobodyToTell(type, { tenantId, bookingIds, groupBookingId });
     return [];
   }
 

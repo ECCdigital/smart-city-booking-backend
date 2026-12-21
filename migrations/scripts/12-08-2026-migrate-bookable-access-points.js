@@ -8,6 +8,12 @@ const {
   toEmbeddedPoint,
 } = require("../lib/access-point-migration");
 
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger(
+  "12-08-2026-migrate-bookable-access-points",
+);
+
 const REFERENCE_INDEX = {
   name: "tenant_accessPointIds",
   keys: { tenantId: 1, "accessPointDetails.accessPointIds": 1 },
@@ -144,7 +150,8 @@ module.exports = {
     const plan = planAccessPointMigration(bookables);
 
     for (const merge of plan.merges) {
-      console.warn(
+      logger.warn(
+        { tenantId: merge.tenantId, bookableId: merge.bookableId },
         `${merge.tenantId} -- merging access point ${merge.loserId} of bookable ${merge.bookableId} into ${merge.winnerId} (${merge.provider}/${merge.externalId})`,
       );
     }

@@ -38,6 +38,9 @@ const {
 } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
 const {
+  assertPaymentMethod,
+} = require("../../../commons/utilities/payment-methods");
+const {
   findReinstatementConflicts,
 } = require("../../../commons/services/checkout/reinstatement-conflicts");
 
@@ -281,6 +284,7 @@ class GroupBookingController {
     try {
       const groupBookingId = req.params.id;
       const { paymentMethod, timePaid } = req.body;
+      assertPaymentMethod(paymentMethod);
 
       const groupBooking = await GroupBookingController._loadGroup(req, res);
       if (!groupBooking) {
