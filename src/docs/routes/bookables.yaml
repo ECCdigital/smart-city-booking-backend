@@ -199,6 +199,11 @@
       The public's list of the tenant's bookables (ADR 0003), or the
       tenant's whole for a holder of `manageBookables.readAny`. A tenant
       without a public projection answers `404 tenant_not_found`.
+
+      While customer uploads are off for the tenant (its switch or the
+      instance's), no bookable in the answer carries
+      `uploadFieldDefinitions`, the related bookables of `populate=true`
+      neither (ECCdigital/tickets#1764).
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: populate
@@ -216,7 +221,19 @@
             schema:
               type: array
               items:
-                $ref: "#/components/schemas/PublicBookable"
+                allOf:
+                  - $ref: "#/components/schemas/PublicBookable"
+                type: object
+                additionalProperties: true
+                properties:
+                  uploadFieldDefinitions:
+                    type: array
+                    description: |
+                      The upload fields of the bookable. Missing while
+                      customer uploads are off.
+                    items:
+                      type: object
+                      additionalProperties: true
       "404":
         description: The tenant has no public projection (`tenant_not_found`)
       "500":
@@ -233,9 +250,13 @@
       `manageBookables.readAny`; otherwise a 404 that names no reason. It
       carries the tenant's refund scale as `cancellationRefundTiers`.
 
-      `checkoutUploadFields` are the upload fields the checkout asks for,
-      empty while customer uploads are off for the tenant (its switch or
-      the instance's).
+      The upload fields come prepared for the storefront:
+      `checkoutUploadFields` are the fields the checkout asks for,
+      `releaseUploadFields` the fields the status page names before the
+      release (ECCdigital/tickets#1764). While customer uploads are off for
+      the tenant (its switch or the instance's), both are empty and
+      `uploadFieldDefinitions` is missing, in the related bookables of
+      `populate=true` too.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: id
@@ -267,6 +288,14 @@
               type: object
               additionalProperties: true
               properties:
+                uploadFieldDefinitions:
+                  type: array
+                  description: |
+                    The upload fields of the bookable as configured. Missing
+                    while customer uploads are off.
+                  items:
+                    type: object
+                    additionalProperties: true
                 checkoutUploadFields:
                   type: array
                   description: |
@@ -294,6 +323,22 @@
                           type: string
                       maxFileSizeMb:
                         type: number
+                releaseUploadFields:
+                  type: array
+                  description: |
+                    The fields "before the release"
+                    (`timing: beforeRelease`), as the status page names
+                    them: by label and whether required, nothing else of
+                    the definition. Empty while customer uploads are off.
+                  items:
+                    type: object
+                    properties:
+                      id:
+                        type: string
+                      label:
+                        type: string
+                      required:
+                        type: boolean
                 cancellationRefundTiers:
                   type: array
                   items:

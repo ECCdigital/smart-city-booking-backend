@@ -24,6 +24,12 @@ const { listLegacyTree } = require("./media-import");
 const { MediaUsageService } = require("./media-usage");
 const { DOMAIN } = require("../authorization/reach");
 const { decryptUpload } = require("../customer-upload/customer-upload-crypto");
+const {
+  withMigrationLock,
+} = require("../../../../migrations/lib/migration-lock");
+
+/** The lease lock a real relocation holds, beside the migration runner's. */
+const RELOCATE_LOCK_KEY = "media-relocate";
 
 /**
  * How a scope reads in a report — `null` is the instance, not a nameless tenant.
@@ -514,8 +520,10 @@ function fileEntries(media) {
 /**
  * Copies one file of a medium to the target provider and verifies the copy
  * before anyone relies on it: size always (`stat` at the target against what
- * the database claims), checksum where the database has one. The checksum is
- * computed from the very bytes that were copied — one download, no second.
+ * the database claims), checksum where the database has one, computed from
+ * the very bytes that were copied. Last, the copy is read back from the target
+ * and compared byte for byte, because the source copy goes once the medium
+ * has moved.
  *
  * An encrypted file travels as the blob it is; it is decrypted only to check
  * it against the size and checksum of its plain bytes, so a blob that does
@@ -578,6 +586,14 @@ async function copyAndVerify({ source, target, file }) {
   if (file.checksum && file.checksum !== checksum) {
     throw new Error(`checksum mismatch for ${file.key}`);
   }
+
+  // The source copy is removed once the medium has moved, so the target must
+  // hand back exactly the bytes that were put — not merely as many.
+  const copied = await target.getBuffer({ key: file.key });
+
+  if (!copied.equals(data)) {
+    throw new Error(`copy at ${target.name} does not read back: ${file.key}`);
+  }
 }
 
 /**
@@ -585,14 +601,20 @@ async function copyAndVerify({ source, target, file }) {
  * medium whose storage location is not the target yet travels as a whole —
  * original plus all variants, under unchanged keys — or not at all. Only after
  * every file is copied and verified does the medium's `storage.provider` flip;
- * from that moment every delivery path reads from the target. The bytes at the
- * old provider stay where they are — their disposal is the operator's, never
- * this command's.
+ * from that moment every delivery path reads from the target. Only then are
+ * the medium's files removed at the old provider, each one named in the
+ * report — otherwise a sensitive proof would outlive its deletion deadline
+ * there. A file that cannot be removed is an error of the run, with its key.
+ * Each file goes only while the medium, read afresh, still reads from the
+ * target: a run that overlaps in the opposite direction may have made the old
+ * copy the live one again.
  *
  * Safe to run during operation and safe to abort: before the flip nothing has
  * happened but harmless copies at the target, after the flip the medium has
  * fully moved. A second run skips everything that already lives at the target
- * and simply overwrites the half-finished copies of media that failed.
+ * and simply overwrites the half-finished copies of media that failed. An
+ * abort between the flip and the removal leaves that medium's old copy behind,
+ * unnamed — a second run no longer sees it.
  *
  * @param {Object} params
  * @param {string} params.to - Target provider, `nextcloud` or `s3`.
@@ -609,11 +631,6 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
   }
 
   const report = new MigrationReport("relocate", dryRun);
-
-  report.note(
-    "the bytes at the old provider stay in place — removing them is the " +
-      "operator's job",
-  );
 
   const filter = { "storage.provider": { $ne: to } };
   if (tenantId !== undefined) {
@@ -674,6 +691,16 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
           continue;
         }
 
+        const source = MediaService.providerFor(medium);
+
+        if (source.name !== target.name) {
+          for (const file of fileEntries(medium)) {
+            report.note(
+              `would remove ${source.name}:${file.key} (media:${medium.id})`,
+            );
+          }
+        }
+
         report.processedOne();
         continue;
       }
@@ -690,12 +717,83 @@ async function relocate({ dryRun = false, tenantId, to } = {}) {
       await MediaManager.setStorageProvider(medium.id, medium.tenantId, to);
 
       report.processedOne();
+
+      // Only now, with every file verified at the target and the medium
+      // reading from there, does the old copy go — file by file, each named
+      // in the report, so no proof outlives its deletion deadline at the old
+      // provider. A medium without a recorded provider resolves to the
+      // configured one, which may be the target itself: its only copy stays.
+      if (source.name === target.name) {
+        report.note(
+          `media:${medium.id} already lived at ${target.name}, nothing removed`,
+        );
+        continue;
+      }
+
+      for (const file of fileEntries(medium)) {
+        try {
+          // Another run may have moved the medium on since the flip, back to
+          // the source even: its files there are the live copy again. The old
+          // copy goes only while the medium reads from the target, or once it
+          // is gone altogether.
+          const current = await MediaManager.getMedia(
+            medium.id,
+            medium.tenantId,
+            DOMAIN,
+          );
+          const readsFrom = current && MediaService.providerFor(current).name;
+
+          if (current && readsFrom !== target.name) {
+            report.note(
+              `${source.name}:${file.key} left in place, ` +
+                `media:${medium.id} reads from ${readsFrom} again`,
+            );
+            continue;
+          }
+
+          await source.delete({ key: file.key });
+          report.note(
+            `removed ${source.name}:${file.key} (media:${medium.id})`,
+          );
+        } catch (error) {
+          report.failed(
+            `${source.name}:${file.key}`,
+            `old copy of media:${medium.id} left behind, remove it by hand: ` +
+              (error?.message || String(error)),
+          );
+        }
+      }
     } catch (error) {
       report.failed(`media:${medium.id}`, error);
     }
   }
 
   return report;
+}
+
+/**
+ * Runs {@link relocate} alone: a real run holds the lease lock
+ * `media-relocate` from the first copy through the last deletion, so two runs
+ * never move and delete the same medium in opposite directions. A second run
+ * waits for the first and gives up after the wait timeout of the lock,
+ * without touching anything. A dry run writes nothing and takes no lock.
+ *
+ * @param {Object} lockModel - The mongoose model of the lock collection.
+ * @param {Object} params - The parameters of {@link relocate}.
+ * @param {Object} [lockOptions] - Timing and owner of the lock, see
+ *   `withMigrationLock`.
+ * @returns {Promise<MigrationReport>}
+ */
+async function relocateExclusively(lockModel, params, lockOptions = {}) {
+  if (params?.dryRun) {
+    return relocate(params);
+  }
+
+  return withMigrationLock(
+    lockModel,
+    { ...lockOptions, key: RELOCATE_LOCK_KEY },
+    () => relocate(params),
+  );
 }
 
 /**
@@ -773,5 +871,6 @@ module.exports = {
   purgeLegacy,
   regenerate,
   relocate,
+  relocateExclusively,
   verify,
 };

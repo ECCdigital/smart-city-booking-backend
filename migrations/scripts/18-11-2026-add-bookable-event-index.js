@@ -4,6 +4,10 @@
  * the tenant. The model names the index; this migration builds it on
  * existing instances, skipping an index with the same keys under any name.
  */
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("18-11-2026-add-bookable-event-index");
+
 const BOOKABLE_INDEXES = [
   {
     keys: { tenantId: 1, eventId: 1, type: 1 },
@@ -43,14 +47,14 @@ module.exports = {
     for (const { keys, name } of BOOKABLE_INDEXES) {
       const existingByKeys = findByKeys(existing, keys);
       if (existingByKeys) {
-        console.log(
+        logger.info(
           `Index on ${serializeIndexKeys(keys)} already exists as "${existingByKeys.name}", skipping`,
         );
         continue;
       }
 
       await collection.createIndex(keys, { name });
-      console.log(`Created index "${name}"`);
+      logger.info(`Created index "${name}"`);
     }
   },
 

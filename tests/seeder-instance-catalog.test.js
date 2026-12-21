@@ -9,6 +9,7 @@
 const { expect } = require("chai");
 
 const seed = require("../seeder/seeder");
+const { captureLogLines } = require("./helpers/log-lines");
 
 /** A model over an array: `findOne` by equal fields, `create` appends. */
 function memoryModel(docs = []) {
@@ -85,5 +86,22 @@ describe("seeder: instance catalog", function () {
 
     expect(instanceCatalogs(mongoose)).to.have.length(1);
     expect(mongoose.models.Catalog.docs).to.have.length(2);
+  });
+  it("writes its lines through the central logger, in the field schema (ECCdigital/tickets#1768)", async function () {
+    const mongoose = fakeMongoose();
+
+    const log = captureLogLines();
+    try {
+      await seed(mongoose);
+    } finally {
+      log.stop();
+    }
+
+    expect(
+      log.lines.map(({ component, msg }) => ({ component, msg })),
+    ).to.deep.equal([
+      { component: "seeder", msg: "Seeding complete." },
+      { component: "seeder", msg: "Instance catalog created." },
+    ]);
   });
 });

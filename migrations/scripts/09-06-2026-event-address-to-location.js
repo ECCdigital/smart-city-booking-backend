@@ -1,3 +1,7 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("09-06-2026-event-address-to-location");
+
 module.exports = {
   name: "09-06-2026-event-address-to-location",
 
@@ -66,7 +70,7 @@ module.exports = {
       migrated++;
     }
 
-    console.log(`Migration complete: ${migrated} migrated, ${skipped} skipped`);
+    logger.info(`Migration complete: ${migrated} migrated, ${skipped} skipped`);
   },
 
   down: async function (mongoose) {
@@ -102,6 +106,6 @@ module.exports = {
       reverted++;
     }
 
-    console.log(`Rollback complete: ${reverted} reverted`);
+    logger.info(`Rollback complete: ${reverted} reverted`);
   },
 };

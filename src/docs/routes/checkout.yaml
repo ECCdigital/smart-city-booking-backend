@@ -218,9 +218,12 @@
       aggregated payment. Where the group is to be paid at once and its
       `paymentProvider` is missing, unknown or not active at the tenant, it
       is refused with `checkout.payment_provider_unavailable` before anything
-      is stored, without `error.params.bookingIds`. Where the payment cannot
-      start after the bookings were made, `error.params.bookingIds` names
-      them.
+      is stored, without `error.params.bookingIds`. A group found to be paid
+      at once only after its bookings were stored is refused the same once
+      they are taken back; a booking that could not be taken back stays
+      stored, and `error.params.bookingIds` names it. Where the payment
+      cannot start after the bookings were made, `error.params.bookingIds`
+      names them.
 
       Every booking has the same positions and contact data; the group has
       the reference `G-XXXX-XXXX`. The request is gated as
@@ -842,7 +845,8 @@
               $ref: "#/components/schemas/CheckoutBooking"
       "400":
         description: |
-          A bad request, a begin in the past among them (plain text). As
+          A bad request, a begin in the past and a body without a bookable
+          (`checkout.invalid_bookable_items`) among them (plain text). As
           JSON: a required customer upload that is missing
           (`checkout.customer_upload_required`), a file that is not accepted
           (`checkout.customer_upload_refused`, its code and field in
@@ -1413,7 +1417,10 @@ components:
                   type: array
                   items:
                     type: string
-                  description: The bookings made, the same for a group checkout.
+                  description: |
+                    The bookings made, the same for a group checkout. For
+                    `checkout.payment_provider_unavailable` only the
+                    bookings of the group that could not be taken back.
                 paymentProvider:
                   type: string
                   nullable: true

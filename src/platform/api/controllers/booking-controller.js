@@ -18,6 +18,9 @@ const {
   NotFoundError,
 } = require("../../../errors/BaseError");
 const ApiResponse = require("../../../commons/utilities/api-response");
+const {
+  assertPaymentMethod,
+} = require("../../../commons/utilities/payment-methods");
 const BookingService = require("../../../commons/services/checkout/booking-service");
 const BookingCheckout = require("../../../commons/services/checkout/booking-checkout");
 const {
@@ -567,6 +570,7 @@ class BookingController {
       if (!id) {
         return response.sendStatus(400);
       }
+      assertPaymentMethod(paymentMethod);
 
       const booking = await BookingManager.getBooking(
         id,

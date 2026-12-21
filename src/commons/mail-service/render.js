@@ -707,11 +707,23 @@ async function render(
  * @param {Object|null} loaded.instance
  * @param {string[]} loaded.recipients
  * @param {Object} [loaded.templateData] The type's own template variables
+ * @param {string[]} [loaded.bookingIds] The bookings the notice is about,
+ *   for the log
+ * @param {string|null} [loaded.groupBookingId] Their group, for the log
  * @returns {Promise<Object[]>} The mail values (spec 2.1), html without media embedded
  */
 async function renderShellNotice(
   type,
-  { mailType, tenantId, tenant, instance, recipients, templateData = {} },
+  {
+    mailType,
+    tenantId,
+    tenant,
+    instance,
+    recipients,
+    templateData = {},
+    bookingIds = [],
+    groupBookingId = null,
+  },
 ) {
   const subject = resolve(mailType.subject, { tenant, ...templateData });
   const content = renderSnippet(mailType.templateName, templateData);
@@ -727,6 +739,8 @@ async function renderShellNotice(
   return recipients.map((to) => ({
     type,
     tenantId,
+    bookingIds,
+    groupBookingId,
     to,
     subject,
     html,
