@@ -181,12 +181,24 @@ async function isPaymentProviderUsable({ tenantId, paymentProvider, policy }) {
  * The refusal of a checkout to be paid at once whose provider is not
  * available (ECCdigital/tickets#1731), raised before anything is stored:
  * stored, the booking would occupy the period unpaid, and the customer
- * could not book it with another provider.
+ * could not book it with another provider. A series found to be paid at
+ * once only after its members are stored takes them back first
+ * (ECCdigital/tickets#1779); `bookingIds` names those that stay stored,
+ * as a removal failed.
+ *
+ * @param {string} [paymentProvider]
+ * @param {string[]} [remainingBookingIds] - Members the rollback could not
+ *   remove.
  */
-function paymentProviderUnavailable(paymentProvider) {
+function paymentProviderUnavailable(paymentProvider, remainingBookingIds = []) {
   return new CheckoutError({
     reason: CHECKOUT_REASONS.PAYMENT_PROVIDER_UNAVAILABLE,
-    params: { paymentProvider: paymentProvider || null },
+    params: {
+      paymentProvider: paymentProvider || null,
+      ...(remainingBookingIds.length > 0 && {
+        bookingIds: remainingBookingIds,
+      }),
+    },
   });
 }
 
@@ -239,6 +251,27 @@ async function assertSignedInWhereRequired({
       checkType: "permissions",
     });
   }
+}
+
+/**
+ * A checkout names at least one bookable (ECCdigital/tickets#1767): a
+ * body without a list of them, or with none that names its `bookableId`,
+ * is refused before anything else is asked - as the group checkout does.
+ *
+ * @param {*} bookableItems The `bookableItems` of the request
+ * @throws {CheckoutError} `checkout.invalid_bookable_items` with status 400
+ */
+function assertBookableItemsNamed(bookableItems) {
+  if (
+    Array.isArray(bookableItems) &&
+    bookableItems.some((item) => item?.bookableId)
+  ) {
+    return;
+  }
+  throw new CheckoutError({
+    reason: CHECKOUT_REASONS.INVALID_BOOKABLE_ITEMS,
+    statusCode: 400,
+  });
 }
 
 /**
@@ -545,8 +578,12 @@ const isCustomerUploadCode = (code) =>
 /**
  * Takes a stored booking back after an admission that aborted: the
  * booking is removed, its coupon given back, the customer uploads of its
- * checkout deleted. A rollback that fails is logged; the admission's error
- * is the one the caller sees.
+ * checkout deleted. A step that fails writes the error line
+ * `booking.rollback` with the step; the admission's error is the one the
+ * caller sees.
+ *
+ * @returns {Promise<boolean>} Whether the booking itself is gone - false
+ *   where it stays stored and still occupies its period.
  */
 async function rollback(tenantId, booking) {
   // Each step on its own: a coupon that cannot be given back keeps no
@@ -567,11 +604,20 @@ async function rollback(tenantId, booking) {
         ),
     ],
   ];
+  let removed = true;
   for (const [what, step] of steps) {
     try {
       await step();
     } catch (rollbackErr) {
+      if (what === "booking") removed = false;
       logger.error(
+        {
+          err: rollbackErr,
+          logEvent: "booking.rollback",
+          tenantId,
+          bookingId: booking.id,
+          rollbackStep: what,
+        },
         `${tenantId} -- rollback of the ${what} failed for booking ${booking.id}: ${rollbackErr.message}`,
       );
     }
@@ -579,6 +625,7 @@ async function rollback(tenantId, booking) {
   logger.info(
     `${tenantId} -- booking ${booking.id} rolled back after its admission aborted`,
   );
+  return removed;
 }
 
 /**
@@ -618,6 +665,8 @@ async function createSingleBooking({
 
   let booking;
   try {
+    assertBookableItemsNamed(bookingAttempt?.bookableItems);
+
     await assertSignedInWhereRequired({
       tenantId,
       user,
@@ -872,10 +921,10 @@ async function bookGroup(
   // Whether the group is to be paid at once, only all its members say, and
   // below each is stored before the next is prepared. So where the provider
   // is not available, they are all prepared once ahead.
-  if (
-    !simulate &&
-    !(await isPaymentProviderUsable({ tenantId, paymentProvider, policy }))
-  ) {
+  const providerUsable =
+    simulate ||
+    (await isPaymentProviderUsable({ tenantId, paymentProvider, policy }));
+  if (!providerUsable) {
     const prepared = [];
     await forEachAttempt(async (bookingAttempt) => {
       prepared.push(
@@ -930,6 +979,28 @@ async function bookGroup(
     bookingOfAttempt.set(bookingAttempt, booking);
   });
 
+  /**
+   * Every member and its files back, where the group does not come about.
+   * Answers the ids of the members that stay stored.
+   */
+  const rollbackMembers = async () => {
+    if (simulate) return [];
+    const remaining = [];
+    for (const booking of allBookings) {
+      if (!(await rollback(tenantId, booking))) remaining.push(booking.id);
+    }
+    return remaining;
+  };
+
+  // The pre-check's decision again, on the members as stored: whether they
+  // are to be paid at once may have changed since, as a bookable switched
+  // to automatic confirmation (ECCdigital/tickets#1779). A member that
+  // could not be taken back still occupies its period: the refusal names
+  // it, so the customer is not left without its number.
+  if (!providerUsable && needsGroupPayment(allBookings)) {
+    throw paymentProviderUnavailable(paymentProvider, await rollbackMembers());
+  }
+
   if (uploads.length > 0) {
     try {
       const references = await CustomerUploadService.storeAtGroupCheckout({
@@ -951,14 +1022,6 @@ async function bookGroup(
       throw err;
     }
   }
-
-  /** Every member and its files back, where the group does not come about. */
-  const rollbackMembers = async () => {
-    if (simulate) return;
-    for (const booking of allBookings) {
-      await rollback(tenantId, booking);
-    }
-  };
 
   let uniqueId;
   try {

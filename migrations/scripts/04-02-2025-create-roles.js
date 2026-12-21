@@ -1,3 +1,7 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("04-02-2025-create-roles");
+
 const TenantClass = require("../../src/commons/entities/tenant/tenant");
 
 module.exports = {
@@ -93,7 +97,7 @@ module.exports = {
     for (const [tenantId, assignments] of Object.entries(userRoleAssignments)) {
       const tenantDoc = await Tenant.findOne({ id: tenantId });
       if (!tenantDoc) {
-        console.warn(`No Tenant with id=${tenantId} found. Skipping...`);
+        logger.warn({ tenantId }, "No tenant with this id found, skipping");
         continue;
       }
 

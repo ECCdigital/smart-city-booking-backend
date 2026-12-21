@@ -1,3 +1,10 @@
+const createComponentLogger = require("../../src/middleware/logger");
+const { personHash } = require("../../src/middleware/log-hash");
+
+const logger = createComponentLogger(
+  "02-07-2026-normalize-membership-invitation-user-ids",
+);
+
 function normalizeUserId(userId) {
   return String(userId || "")
     .trim()
@@ -87,7 +94,7 @@ module.exports = {
 
     let deletedDuplicates = 0;
 
-    for (const [key, group] of groups) {
+    for (const group of groups.values()) {
       if (group.length <= 1) {
         continue;
       }
@@ -98,15 +105,19 @@ module.exports = {
       );
 
       for (const membership of toDelete) {
-        console.log(
-          `  Removing duplicate membership ${membership._id} (status=${membership.status}) - keeping ${toKeep._id} (status=${toKeep.status}) for ${key}`,
+        logger.info(
+          {
+            tenantId: membership.tenantId,
+            userHash: personHash(membership.userId),
+          },
+          `Removing duplicate membership ${membership._id} (status=${membership.status}) - keeping ${toKeep._id} (status=${toKeep.status})`,
         );
         await Membership.deleteOne({ _id: membership._id });
         deletedDuplicates += 1;
       }
     }
 
-    console.log(`Removed ${deletedDuplicates} duplicate membership(s)`);
+    logger.info(`Removed ${deletedDuplicates} duplicate membership(s)`);
 
     const membershipsToNormalize = await Membership.find({
       userId: { $exists: true, $ne: "" },
@@ -125,7 +136,7 @@ module.exports = {
       }
     }
 
-    console.log(`Normalized ${normalizedMemberships} membership userId(s)`);
+    logger.info(`Normalized ${normalizedMemberships} membership userId(s)`);
 
     const singleInvitations = await Invitation.find({
       type: "single",
@@ -144,7 +155,7 @@ module.exports = {
 
     let deletedInvitationDuplicates = 0;
 
-    for (const [key, group] of invitationGroups) {
+    for (const group of invitationGroups.values()) {
       if (group.length <= 1) {
         continue;
       }
@@ -155,8 +166,12 @@ module.exports = {
       );
 
       for (const invitation of toDelete) {
-        console.log(
-          `  Removing duplicate invitation ${invitation._id} (status=${invitation.status}) - keeping ${toKeep._id} (status=${toKeep.status}) for ${key}`,
+        logger.info(
+          {
+            tenantId: invitation.tenantId,
+            userHash: personHash(invitation.intendedUserId),
+          },
+          `Removing duplicate invitation ${invitation._id} (status=${invitation.status}) - keeping ${toKeep._id} (status=${toKeep.status})`,
         );
         await Invitation.deleteOne({ _id: invitation._id });
         await Membership.updateMany(
@@ -167,7 +182,7 @@ module.exports = {
       }
     }
 
-    console.log(
+    logger.info(
       `Removed ${deletedInvitationDuplicates} duplicate invitation(s)`,
     );
 
@@ -188,7 +203,7 @@ module.exports = {
       }
     }
 
-    console.log(
+    logger.info(
       `Normalized ${normalizedInvitations} invitation intendedUserId(s)`,
     );
 

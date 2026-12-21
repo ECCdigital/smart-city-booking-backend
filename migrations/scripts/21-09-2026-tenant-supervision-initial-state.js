@@ -36,8 +36,8 @@
  * would drop decisions made since, and the history is never deleted.
  */
 
-const bunyan = require("bunyan");
 const { v4: uuidv4 } = require("uuid");
+const createComponentLogger = require("../../src/middleware/logger");
 const {
   SUPERVISION_LEVELS,
   REVIEW_STATUS,
@@ -47,10 +47,9 @@ const {
   HISTORY_ORIGINS,
 } = require("../../src/commons/services/supervision/supervision-constants");
 
-const logger = bunyan.createLogger({
-  name: "21-09-2026-tenant-supervision-initial-state.js",
-  level: process.env.LOG_LEVEL,
-});
+const logger = createComponentLogger(
+  "21-09-2026-tenant-supervision-initial-state",
+);
 
 const BATCH_SIZE = 500;
 const DUPLICATE_KEY = 11000;

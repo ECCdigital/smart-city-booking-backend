@@ -1,3 +1,7 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("09-01-2026-location-format-migration");
+
 module.exports = {
   name: "09-01-2026-location-format-migration",
 
@@ -71,7 +75,10 @@ module.exports = {
           },
         };
       } else if (typeof oldLocation === "object") {
-        console.log(oldLocation);
+        logger.debug(
+          { tenantId: doc.tenantId, bookableId: doc.id },
+          "Converting a location object",
+        );
         // Fall 2: location ist ein Objekt mit display_name/lat/lng
         const lat = oldLocation.lat ? parseFloat(oldLocation.lat) : null;
         const lon = oldLocation.lon || oldLocation.lng;
@@ -132,7 +139,7 @@ module.exports = {
       migrated++;
     }
 
-    console.log(`Migration complete: ${migrated} migrated, ${skipped} skipped`);
+    logger.info(`Migration complete: ${migrated} migrated, ${skipped} skipped`);
   },
 
   down: async function (mongoose) {
@@ -162,6 +169,6 @@ module.exports = {
       reverted++;
     }
 
-    console.log(`Rollback complete: ${reverted} reverted`);
+    logger.info(`Rollback complete: ${reverted} reverted`);
   },
 };

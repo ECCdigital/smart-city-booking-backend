@@ -57,8 +57,13 @@
             type: object
             properties:
               paymentMethod:
-                type: string
-                description: The payment method recorded at every member
+                allOf:
+                  - $ref: "#/components/schemas/PaymentMethod"
+                nullable: true
+                description: >-
+                  The payment method recorded at every member, one of the
+                  listed codes, case counts. Absent, `null` or empty pays
+                  without a method
               timePaid:
                 type: integer
                 description: The moment of the payment as a Unix timestamp in milliseconds; now if omitted
@@ -67,7 +72,9 @@
         description: "Group booking paid (`success: true`, `data` the group with its members)"
       "400":
         description: >-
-          `ValidationError` - a member does not pass the booking schema, so
+          `payment_method_invalid` - the payment method is not one of the
+          list (params carry `value` and the `allowed` codes), so nothing was
+          paid. `ValidationError` - a member does not pass the booking schema, so
           nothing was paid; `details` name field and code. A payment provider
           is not required of a paid booking
       "401":

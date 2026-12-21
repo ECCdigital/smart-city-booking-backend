@@ -1,3 +1,7 @@
+const createComponentLogger = require("../../src/middleware/logger");
+
+const logger = createComponentLogger("23-06-2026-add-booking-indexes");
+
 const BOOKING_INDEXES = [
   {
     keys: { tenantId: 1, timeBegin: -1 },
@@ -33,14 +37,14 @@ async function ensureIndexes(collection, indexes) {
     );
 
     if (existingByKeys) {
-      console.log(
+      logger.info(
         `Index on ${serializedKeys} already exists as "${existingByKeys.name}", skipping`,
       );
       continue;
     }
 
     await collection.createIndex(keys, { name });
-    console.log(`Created index "${name}"`);
+    logger.info(`Created index "${name}"`);
   }
 }
 
