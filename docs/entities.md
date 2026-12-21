@@ -281,6 +281,8 @@ Example:
   },
   "isBlockPeriodRelated": false,
   "blockPeriods": [],
+  "validFrom": "2027-04-12",
+  "validUntil": "2027-04-16",
 
   "priceCategories": [
     {
@@ -370,6 +372,8 @@ Key fields of a bookable:
 | longRangeOptions             | Configuration for long-range bookings (e.g. type = `week` or `month`).                                                                                                                                                                                             |
 | isBlockPeriodRelated         | If `true`, availability uses `blockPeriods` (recurring weekday/time windows).                                                                                                                                                                                      |
 | blockPeriods                 | Block periods with `id`, `label`, `startWeekday`, `startTime`, `endWeekday`, `endTime`.                                                                                                                                                                            |
+| validFrom                    | First day (`YYYY-MM-DD`, inclusive, server time zone) the bookable can be booked on; `null` is unbounded. Bounds `timePeriods`, `blockPeriods` and opening hours alike.                                                                                            |
+| validUntil                   | Last day (`YYYY-MM-DD`, inclusive) the bookable can be booked on, not before `validFrom`; `null` is unbounded. A booking outside is refused with the check type `validity-period`.                                                                                 |
 | priceCategories              | List of price categories including price, interval, affected weekdays and holidays.                                                                                                                                                                                |
 | priceType                    | Price type (e.g. `per-hour`, `per-day`, `per-item`, `per-square-meter`).                                                                                                                                                                                           |
 | priceCountStartedHours       | If `true`, an hour price counts every started hour from the booking's begin in full; otherwise it is reckoned by the minute. A day price counts started days with `fixedPrice` instead.                                                                            |

@@ -18,6 +18,7 @@ const {
   CAPACITY_MODES,
   isBlockPeriodBookingValid,
   isTimePeriodBookingValid,
+  isWithinValidityPeriod,
 } = require("./availability-rules");
 
 const logger = createComponentLogger("checkout-availability-checks");
@@ -494,6 +495,30 @@ function runTimePeriodCheck({ originBookable, timeBegin, timeEnd }) {
 }
 
 /**
+ * The validity period of the bookable (`validFrom`, `validUntil`, both
+ * days inclusive) bounds its time periods, block periods and opening hours
+ * alike; the refusal carries the two dates for the client to name.
+ *
+ * @param {Object} params
+ * @returns {Object}
+ */
+function runValidityPeriodCheck({ originBookable, timeBegin, timeEnd }) {
+  if (isWithinValidityPeriod(originBookable, timeBegin, timeEnd)) {
+    return { checkType: CHECK_TYPES.VALIDITY_PERIOD, available: true };
+  }
+
+  throw {
+    checkType: CHECK_TYPES.VALIDITY_PERIOD,
+    available: false,
+    message: `Das Objekt ${originBookable.title} ist im gewählten Zeitraum nicht buchbar.`,
+    bookableId: originBookable.id,
+    title: originBookable.title,
+    validFrom: originBookable.validFrom || null,
+    validUntil: originBookable.validUntil || null,
+  };
+}
+
+/**
  * @param {Object} params
  * @returns {Promise<Object>}
  */
@@ -613,6 +638,7 @@ module.exports = {
   runBookingDurationCheck,
   runBlockPeriodCheck,
   runTimePeriodCheck,
+  runValidityPeriodCheck,
   runEventDateCheck,
   runMaxBookingDateCheck,
   runMinBookingLeadTimeCheck,

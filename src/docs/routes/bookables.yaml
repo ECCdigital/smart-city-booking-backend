@@ -51,6 +51,21 @@
                 description: „Im Katalog anzeigen“; without it, as `isPublic`
               location:
                 type: object
+              validFrom:
+                type: string
+                format: date
+                nullable: true
+                description: >-
+                  First day the bookable can be booked on (`YYYY-MM-DD`,
+                  inclusive, server time zone); `null` is unbounded
+              validUntil:
+                type: string
+                format: date
+                nullable: true
+                description: >-
+                  Last day the bookable can be booked on (`YYYY-MM-DD`,
+                  inclusive), not before `validFrom`
+                  (`greater_equal_than`); `null` is unbounded
     responses:
       "201":
         description: Created - the bookable as stored, its new `id` included

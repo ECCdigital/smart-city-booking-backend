@@ -364,9 +364,11 @@ class BookableService {
     try {
       let checkResults = [];
       if (ignoreRelatedEntities) {
-        // Only check the availability of the bookable itself.
+        // Only check the bookable itself: its availability and its own
+        // validity period.
         checkResults = await Promise.allSettled([
           await checkoutService.checkAvailability(),
+          checkoutService.checkValidityPeriod(),
         ]);
       } else {
         checkResults = await checkoutService.checkAll(false);
@@ -513,6 +515,7 @@ class BookableService {
         };
 
       case CHECK_TYPES.BOOKING_DURATION:
+      case CHECK_TYPES.VALIDITY_PERIOD:
         return {
           bookableId: reasonObj.bookableId ?? null,
           title: reasonObj.title ?? null,

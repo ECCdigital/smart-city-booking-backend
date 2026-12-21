@@ -4,6 +4,10 @@ const {
   generateBlockPeriodInstances,
   isBlockPeriodBookable,
 } = require("../utilities/block-period-generator");
+const {
+  isWithinValidityPeriod,
+  restrictPeriodsToValidityPeriod,
+} = require("../availability/availability-rules");
 const TenantManager = require("../data-managers/tenant-manager");
 const { NotFoundError } = require("../../errors/BaseError");
 const { DOMAIN } = require("./authorization/reach");
@@ -129,11 +133,16 @@ class CalendarService {
           ...parentBookables,
         ]);
 
-    const availablePeriods = mergePeriods(
-      availableOpeningHoursPeriods,
-      availableSpecialOpeningHoursPeriods,
-      availableTimePeriods,
-      maxBookingAdvancePeriods,
+    const availablePeriods = restrictPeriodsToValidityPeriod(
+      limitToMaxBookingAdvance(
+        mergePeriods(
+          availableOpeningHoursPeriods,
+          availableSpecialOpeningHoursPeriods,
+          availableTimePeriods,
+        ),
+        maxBookingAdvancePeriods,
+      ),
+      bookable,
     );
 
     const items = [];
@@ -494,6 +503,26 @@ function mergePeriods(...periodSets) {
   return merged;
 }
 
+/**
+ * Applies the maximum booking advance to the periods of a calendar. The limit
+ * only ever withholds: a period that is already unavailable, such as a block
+ * the validity period refuses, stays so within the limit, and a range without
+ * any period, such as one no block falls in, offers nothing.
+ */
+function limitToMaxBookingAdvance(periods, maxBookingAdvancePeriods) {
+  if (maxBookingAdvancePeriods.length === 0) return periods;
+
+  const available = periods.filter((period) => period.available);
+  const unavailable = periods.filter((period) => !period.available);
+
+  return [
+    ...(available.length > 0
+      ? mergePeriods(available, maxBookingAdvancePeriods)
+      : []),
+    ...unavailable,
+  ].sort((a, b) => a.start - b.start);
+}
+
 function splitByOverlapThreshold(interval, subs, maxOverlap) {
   const { start: A, end: B } = interval;
 
@@ -645,13 +674,50 @@ function generateTimePeriodsFromBlockPeriods(startDate, endDate, bookable) {
     bookable.blockPeriods,
   );
 
-  return instances.map((instance) => ({
+  // A block is booked whole: one that reaches beyond the validity period
+  // of the bookable is not offered at all.
+  const slots = instances.map((instance) => ({
     start: instance.timeBegin,
     end: instance.timeEnd,
-    available: true,
+    available: isWithinValidityPeriod(
+      bookable,
+      instance.timeBegin,
+      instance.timeEnd,
+    ),
     blockPeriodId: instance.blockPeriodId,
     label: instance.label,
   }));
+
+  // It is no closure either: where it overlaps a block that fits, the time
+  // of that block stays free.
+  const offered = slots.filter((slot) => slot.available);
+  return slots.flatMap((slot) =>
+    slot.available ? [slot] : partsOutside(slot, offered),
+  );
+}
+
+/**
+ * The parts of a slot that none of the others covers.
+ *
+ * @template {{ start: number, end: number }} Slot
+ * @param {Slot} slot
+ * @param {Array<{ start: number, end: number }>} others
+ * @returns {Slot[]}
+ */
+function partsOutside(slot, others) {
+  return others.reduce(
+    (parts, other) =>
+      parts.flatMap((part) => {
+        if (other.end <= part.start || other.start >= part.end) {
+          return [part];
+        }
+        return [
+          { ...part, end: other.start },
+          { ...part, start: other.end },
+        ].filter(({ start, end }) => start < end);
+      }),
+    [slot],
+  );
 }
 
 function generateTimePeriodsFromOpeningHours(startDate, endDate, bookables) {
@@ -1151,6 +1217,7 @@ module.exports.periodHelpers = {
   generateTimePeriodsFromBlockPeriods,
   generateTimePeriodsFromSpecialOpeningHours,
   getUnavailablePeriods,
+  limitToMaxBookingAdvance,
   mergePeriods,
   combineSegments,
   splitByOverlapThreshold,

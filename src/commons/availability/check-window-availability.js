@@ -16,6 +16,7 @@ const {
   CAPACITY_MODES,
   isBlockPeriodBookingValid,
   isTimePeriodBookingValid,
+  isWithinValidityPeriod,
   shouldSkipOpeningHoursCheck,
 } = require("./availability-rules");
 
@@ -159,6 +160,10 @@ async function checkWindowAvailability(
 
   if (!isTimePeriodBookingValid(bookable, timeBegin, timeEnd)) {
     return { available: false, reason: "time-period-mismatch" };
+  }
+
+  if (!isWithinValidityPeriod(bookable, timeBegin, timeEnd)) {
+    return { available: false, reason: "validity-period" };
   }
 
   const useTimeOverlap = isTimeRelatedBookable(bookable);

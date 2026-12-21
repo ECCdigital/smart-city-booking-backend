@@ -98,6 +98,7 @@
                       - max-amount
                       - block-period
                       - time-period
+                      - validity-period
                       - error
                   price:
                     type: object
