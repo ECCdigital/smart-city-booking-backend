@@ -172,7 +172,9 @@ Returns a single bookable. **Requires JWT.**
 
 Creates a bookable resource; the id is assigned. **Requires JWT.**
 
-_Required permission:_ `manageBookables.create`
+The owner (`ownerUserId`) is the caller. A caller who may update any bookable of the tenant (`manageBookables.updateAny`, tenant owner, instance owner) can name another owner in the body: an active member of the tenant, stored as the membership spells the account. A copy (`?duplicateOf=<id>`) always belongs to the caller. A named owner that is not taken over is no error; the answer carries the owner stored.
+
+_Required permission:_ `manageBookables.create`; to name the owner also `manageBookables.updateAny`
 
 ### PUT /api/:tenant/bookables
 

@@ -125,7 +125,9 @@ router.get(
 );
 router.post(
   "/bookables",
-  authorize("bookable", "create", { also: ["media.read"] }),
+  // The second questions: the picker right of the media references, and
+  // whether the caller may name the owner (`update` with the reach `any`).
+  authorize("bookable", "create", { also: ["media.read", "update"] }),
   BookableController.createBookable,
 );
 router.put(

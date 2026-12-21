@@ -124,10 +124,11 @@ The token of the cancellation link names one booking and is also enough for the 
 A route with two questions names both on its marker and reads the second answer off `req.reaches`. The main action alone refuses; the others may be `null`.
 
 ```javascript
-// Saving a bookable also needs the right to pick media for it.
+// Saving a bookable also needs the right to pick media for it; creating
+// one may name its owner for whoever could hand it on by an update anyway.
 router.post(
   "/bookables",
-  authorize("bookable", "create", { also: ["media.read"] }),
+  authorize("bookable", "create", { also: ["media.read", "update"] }),
   BookableController.createBookable,
 );
 
@@ -139,7 +140,7 @@ router.post(
 );
 ```
 
-`"owner"` is an action of the same resource; `"media.read"` is `resource.action` of another. Both are checked when the router loads. In the handler, `req.reaches.owner` is `any` or `null`. The media routes bundle all their answers with `reachesOf(req)` and hand them to the media rights (`services/media/media-rights.js`), which picks the rule from the facts of the medium.
+`"owner"` is an action of the same resource; `"media.read"` is `resource.action` of another. Both are checked when the router loads. In the handler, `req.reaches.owner` is `any` or `null`, and `req.reaches.update` at the create of a bookable is `any`, `own` or `null`. The media routes bundle all their answers with `reachesOf(req)` and hand them to the media rights (`services/media/media-rights.js`), which picks the rule from the facts of the medium.
 
 ## 3. Adding an entry to the rights table
 

@@ -7,7 +7,12 @@
     summary: Create a bookable
     description: |
       Creates a bookable in the tenant of the path (a `tenantId` in the body
-      is overwritten), owned by the signed-in user. The review is the review
+      is overwritten), owned by the signed-in user. A caller who may update
+      any bookable of the tenant (`manageBookables.updateAny`, tenant owner,
+      instance owner) can name another owner with `ownerUserId`: an active
+      member of the tenant, stored as the membership spells the account. A
+      copy (`duplicateOf`) always belongs to the caller. A named owner that is not taken over is no error; the caller stays the
+      owner, and the answer carries the owner stored. The review is the review
       service's alone; a body with `isPublic: true` or
       `isListedInCatalog: true` is a publication wish and submits the
       bookable. A body without `isListedInCatalog` takes it from `isPublic`;
@@ -21,7 +26,8 @@
       one without a point (ECCdigital/tickets#1610).
 
       Needs `manageBookables.create` (`bookable.create`), and the right to
-      read the media the bookable references (`media.read`).
+      read the media the bookable references (`media.read`); naming the
+      owner asks `bookable.update` with the reach `any` as well.
     security:
       - bearerAuth: []
     parameters:
@@ -35,9 +41,15 @@
             type: object
             additionalProperties: true
             description: |
-              The fields of the bookable; `id`, `tenantId`, `ownerUserId` and
-              `review` are set by the server.
+              The fields of the bookable; `id`, `tenantId` and `review` are
+              set by the server, `ownerUserId` as described above.
             properties:
+              ownerUserId:
+                type: string
+                description: >-
+                  The owner to store, for a caller with
+                  `manageBookables.updateAny`; else, or for no active member
+                  of the tenant, the caller
               title:
                 type: string
               type:
