@@ -1,3 +1,16 @@
+# swagger/routes/checkout.yaml
+#
+# The checkout: the pre-checks, the single booking and the series (group
+# booking). The routes under `/api/v2` answer a refusal as
+# `{ success: false, error: { reason, checkType, params } }` with stable
+# reason codes (`checkout-reasons.js`); the older routes under `/api` answer
+# it as text with an HTTP status.
+#
+# Every route is public and reads the offers as the public, staff included:
+# an offer the public cannot reach is not there. Who may book is decided by
+# the bookable (`requiresLogin`, `permittedUsers`, `permittedRoles`,
+# `groupBooking`), not by a right of the caller.
+#
 # The answers of the v2 checkout (storefront). A refused or failed checkout
 # answers HTTP 200 with `success: false`; only the
 # completion answers `checkout.login_required` with 401. Every failed answer
@@ -28,6 +41,39 @@
       `checkout.payment_provider_unavailable` in the one case that the
       provider is switched off while the booking is being made. The
       provider's own message stands in the log only.
+
+      The booking is admitted to the lifecycle: a request where a bookable
+      needs the administration's approval, otherwise due for payment with
+      a price and confirmed without one. `payment` carries what the client
+      needs to go on, e.g. the address of the payment provider.
+
+      Mandatory add-ons of the positions, and those of an add-on, are
+      added by the server. The amount of one follows the position that
+      requires it, whatever the request names, unless its entry in
+      `checkoutBookableIds` sets `freeAmount`. They count against the
+      maximum per booking (`maxAmountPerBooking`) too; above it the
+      checkout is refused with `checkout.max_amount_per_booking_exceeded`.
+
+      Refused before anything is stored, besides: an offer behind a login
+      without a signed-in customer (`401`), an address of `mail` on the
+      blacklist, invalid custom field values, a payment by invoice the
+      customer is not permitted to, and every check of the positions.
+      Where the admission aborts - the compartments could not be held -
+      the booking is taken back. Taking back can fail in turn, e.g. with
+      the database gone: the checkout is refused all the same, the booking
+      or a file may then stay stored, and the log names the booking and
+      the step. A simulation answers the booking as it would be stored.
+
+      Customer uploads: where a position has upload fields "in the
+      checkout" (`checkoutUploadFields` of the public bookable), the
+      request is `multipart/form-data` instead, the body below as JSON in
+      the field `checkout` and each file in a field
+      `customerUpload:<fieldId>`. Every file is checked before anything is
+      stored, and where the booking cannot be stored its files are removed
+      again, with the same limit as above. A required field without a file refuses with
+      `checkout.customer_upload_required`, a file that is not accepted
+      with `checkout.customer_upload_refused`, its code and field in
+      `params`.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: simulate
@@ -35,6 +81,30 @@
         required: false
         schema:
           type: boolean
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/CheckoutBookingAttempt"
+          example:
+            timeBegin: 1798794000000
+            timeEnd: 1798801200000
+            bookableItems:
+              - bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                amount: 1
+            name: "[First name Last name]"
+            mail: customer@example.org
+            street: "[Street 1]"
+            zipCode: "12345"
+            location: "[City]"
+            paymentProvider: invoice
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
     responses:
       "200":
         description: The booking and its payment, or the refusal
@@ -52,16 +122,91 @@
                       properties:
                         booking:
                           type: object
+                          allOf:
+                            - $ref: "#/components/schemas/CheckoutBooking"
                         payment:
                           type: object
                           nullable: true
+                          allOf:
+                            - $ref: "#/components/schemas/CheckoutPayment"
                 - $ref: "#/components/schemas/CheckoutFailure"
+            examples:
+              booked:
+                summary: A request, no payment yet
+                value:
+                  success: true
+                  data:
+                    booking:
+                      id: ABCD-EFGH
+                      tenantId: default
+                      status: requested
+                      isCommitted: false
+                      isPayed: false
+                      isRejected: false
+                      bookedVia: guest
+                      timeBegin: 1798794000000
+                      timeEnd: 1798801200000
+                      priceEur: 29.75
+                      vatIncludedEur: 4.75
+                      mail: customer@example.org
+                    payment: null
+              refused:
+                summary: Booked out
+                value:
+                  success: false
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  error:
+                    reason: checkout.bookable_unavailable
+                    checkType: availability
+                    params:
+                      totalCapacity: 1
+                      booked: 1
+                      remaining: 0
+              paymentFailed:
+                summary: Booked, but the payment could not start
+                value:
+                  success: false
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  error:
+                    reason: checkout.payment_failed
+                    checkType: null
+                    params:
+                      paymentProvider: giroCockpit
+                      bookingId: ABCD-EFGH
+      "400":
+        description: |
+          Multipart only, before the checkout runs: `checkout_body_invalid` (the
+          field `checkout` is no JSON object) or `checkout_file_field_invalid`
+          (a file in a field not named `customerUpload:<fieldId>`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+            example:
+              error: BadRequestError
+              code: checkout_body_invalid
+              statusCode: 400
+              params: {}
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
       "401":
         description: An offer behind a login, without a signed-in customer (`checkout.login_required`)
         content:
           application/json:
             schema:
               $ref: "#/components/schemas/CheckoutFailure"
+            example:
+              success: false
+              checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+              error:
+                reason: checkout.login_required
+                checkType: permissions
+                params:
+                  checkType: permissions
 
 /api/v2/{tenant}/checkout/group:
   post:
@@ -79,6 +224,25 @@
       stored, and `error.params.bookingIds` names it. Where the payment
       cannot start after the bookings were made, `error.params.bookingIds`
       names them.
+
+      Every booking has the same positions and contact data; the group has
+      the reference `G-XXXX-XXXX`. The request is gated as
+      `POST /api/v2/{tenant}/checkout/validate-group`, each appointment
+      checked as a single booking. The aggregated payment starts where
+      every booking of the group is committed, none paid and one has a
+      price.
+
+      An appointment refused after earlier ones were stored leaves those
+      stored: validate the series first. With `simulate=true` the answer
+      carries the group with the bookings it would make as `bookings`.
+
+      Customer uploads: as multipart like the single checkout, each file
+      in a field `customerUpload:<key>` with a key of the client's choice,
+      and `customerUploadTargets` naming for each key the appointments and
+      upload fields the file is handed in for. Every file is checked before
+      the first booking is stored; a required field "in the checkout" of
+      any appointment without a file refuses the checkout
+      (`checkout.customer_upload_required`, `params.attempts`).
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: simulate
@@ -86,6 +250,58 @@
         required: false
         schema:
           type: boolean
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            allOf:
+              - $ref: "#/components/schemas/CheckoutContact"
+              - type: object
+                required:
+                  - bookableItems
+                  - bookingAttempts
+                properties:
+                  bookableItems:
+                    type: array
+                    minItems: 1
+                    items:
+                      $ref: "#/components/schemas/CheckoutItem"
+                  bookingAttempts:
+                    type: array
+                    minItems: 1
+                    items:
+                      $ref: "#/components/schemas/CheckoutPeriod"
+                  couponCode:
+                    type: string
+                  bookWithoutDiscount:
+                    type: boolean
+                  paymentProvider:
+                    type: string
+                  customFieldValues:
+                    type: array
+                    items:
+                      $ref: "#/components/schemas/CheckoutCustomFieldValue"
+                  customerUploadTargets:
+                    $ref: "#/components/schemas/CheckoutUploadTargets"
+          example:
+            bookableItems:
+              - bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                amount: 1
+            bookingAttempts:
+              - timeBegin: 1798794000000
+                timeEnd: 1798801200000
+              - timeBegin: 1799398800000
+                timeEnd: 1799406000000
+            name: "[First name Last name]"
+            mail: customer@example.org
+            paymentProvider: invoice
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
     responses:
       "200":
         description: The group booking and its payment, or the refusal
@@ -103,10 +319,61 @@
                       properties:
                         groupBooking:
                           type: object
+                          allOf:
+                            - $ref: "#/components/schemas/CheckoutGroupBooking"
                         payment:
                           type: object
                           nullable: true
+                          allOf:
+                            - $ref: "#/components/schemas/CheckoutPayment"
                 - $ref: "#/components/schemas/CheckoutFailure"
+            examples:
+              booked:
+                summary: Two requests in one group
+                value:
+                  success: true
+                  data:
+                    groupBooking:
+                      id: G-ABCD-EFGH
+                      tenantId: default
+                      bookingIds:
+                        - ABCD-EFGH
+                        - JKMN-PQRS
+                      mail: customer@example.org
+                    payment: null
+              refused:
+                summary: The caller lacks the role for series
+                value:
+                  success: false
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  error:
+                    reason: checkout.group_booking_role_required
+                    checkType: null
+                    params:
+                      requiredRoles:
+                        - 3f2b1c0d-9e8f-4a7b-8c6d-5e4f3a2b1c0d
+      "400":
+        description: |
+          Multipart only, before the checkout runs: `checkout_body_invalid` (the
+          field `checkout` is no JSON object), `checkout_file_field_invalid`
+          (a file in a field not named `customerUpload:<key>`) or
+          `customer_upload_group_limit` (more files than a group takes,
+          `params.maxFiles`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+            example:
+              error: BadRequestError
+              code: checkout_body_invalid
+              statusCode: 400
+              params: {}
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
       "401":
         description: An offer behind a login, without a signed-in customer (`checkout.login_required`)
         content:
@@ -123,6 +390,12 @@
       Always HTTP 200. A refusal stops at the first check that fails.
       `checkoutIdGenerated` says whether the answer made up the
       `checkoutId`, also where the request's own could not be resolved.
+
+      Runs the checks of the checkout for `amount` units of the bookable in
+      the period and, where they pass, answers the price. Nothing is
+      stored. `checkoutId` ties the requests of one checkout together:
+      without one the server answers the id of the signed-in user's
+      checkout, or a generated one to send along from then on.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: id
@@ -131,6 +404,40 @@
         description: Bookable identifier
         schema:
           type: string
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - amount
+            properties:
+              checkoutId:
+                type: string
+              start:
+                type: number
+                description: Begin of the period, epoch milliseconds; needed for a bookable bound to a schedule
+              end:
+                type: number
+                description: End of the period, epoch milliseconds
+              amount:
+                type: integer
+                minimum: 1
+              couponCode:
+                type: string
+              bookWithoutDiscount:
+                type: boolean
+                description: "`true`: price without the discount the bookable grants the caller"
+              excludeBookingIds:
+                type: array
+                description: Bookings the capacity check leaves out
+                items:
+                  type: string
+          example:
+            start: 1798794000000
+            end: 1798801200000
+            amount: 1
     responses:
       "200":
         description: The prices, or the refusal
@@ -149,12 +456,41 @@
                       type: boolean
                     data:
                       type: object
+                      allOf:
+                        - $ref: "#/components/schemas/CheckoutPrice"
                 - allOf:
                     - $ref: "#/components/schemas/CheckoutFailure"
                     - type: object
                       properties:
                         checkoutIdGenerated:
                           type: boolean
+            examples:
+              valid:
+                summary: The checks pass
+                value:
+                  success: true
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  checkoutIdGenerated: true
+                  data:
+                    regularPriceEur: 25
+                    userPriceEur: 25
+                    regularGrossPriceEur: 29.75
+                    userGrossPriceEur: 29.75
+                    freeBookingAllowed: false
+                    bookingDiscountPercent: 0
+              refused:
+                summary: Booked out
+                value:
+                  success: false
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  checkoutIdGenerated: false
+                  error:
+                    reason: checkout.bookable_unavailable
+                    checkType: availability
+                    params:
+                      totalCapacity: 1
+                      booked: 1
+                      remaining: 0
 
 /api/v2/{tenant}/checkout/validate-group:
   post:
@@ -165,8 +501,55 @@
       Always HTTP 200. A refusal of the request as a whole is a
       `CheckoutFailure`; otherwise `data.attempts` names each attempt's
       own refusal.
+
+      Checks every appointment of a series (group booking) for the same
+      positions and answers one result per appointment, in the order of
+      `bookingAttempts`. Nothing is stored. The request as a whole is
+      refused where it names no position or no appointment, the first
+      position's bookable is not there (`checkout.bookable_not_found`),
+      does not take series (`checkout.group_booking_disabled`), or limits
+      them to roles the caller does not hold (`checkout.unauthorized`
+      anonymous, `checkout.group_booking_role_required` signed in).
+      Mandatory add-ons are added and counted as at
+      `POST /api/v2/{tenant}/checkout`.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - bookableItems
+              - bookingAttempts
+            properties:
+              checkoutId:
+                type: string
+              bookableItems:
+                type: array
+                minItems: 1
+                description: The positions every appointment books; the first names the bookable the series is asked of
+                items:
+                  $ref: "#/components/schemas/CheckoutItem"
+              bookingAttempts:
+                type: array
+                minItems: 1
+                items:
+                  $ref: "#/components/schemas/CheckoutPeriod"
+              couponCode:
+                type: string
+              bookWithoutDiscount:
+                type: boolean
+          example:
+            bookableItems:
+              - bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                amount: 1
+            bookingAttempts:
+              - timeBegin: 1798794000000
+                timeEnd: 1798801200000
+              - timeBegin: 1799398800000
+                timeEnd: 1799406000000
     responses:
       "200":
         description: One result per attempt, or the refusal of the request
@@ -185,15 +568,764 @@
                       type: boolean
                     data:
                       type: object
+                      properties:
+                        attempts:
+                          type: array
+                          items:
+                            type: object
+                            properties:
+                              index:
+                                type: integer
+                                description: The position of the appointment in `bookingAttempts`
+                              timeBegin:
+                                type: number
+                              timeEnd:
+                                type: number
+                              success:
+                                type: boolean
+                              data:
+                                $ref: "#/components/schemas/CheckoutPrice"
+                              error:
+                                $ref: "#/components/schemas/CheckoutFailure/properties/error"
+                        allValid:
+                          type: boolean
+                        totals:
+                          type: object
+                          nullable: true
+                          description: The sum over the appointments; `null` unless all are valid
+                          properties:
+                            regularPriceEur:
+                              type: number
+                            userPriceEur:
+                              type: number
+                            regularGrossPriceEur:
+                              type: number
+                            userGrossPriceEur:
+                              type: number
                 - allOf:
                     - $ref: "#/components/schemas/CheckoutFailure"
                     - type: object
                       properties:
                         checkoutIdGenerated:
                           type: boolean
+            examples:
+              checked:
+                summary: One appointment is taken
+                value:
+                  success: true
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  checkoutIdGenerated: true
+                  data:
+                    attempts:
+                      - index: 0
+                        timeBegin: 1798794000000
+                        timeEnd: 1798801200000
+                        success: true
+                        data:
+                          regularPriceEur: 25
+                          userPriceEur: 25
+                          regularGrossPriceEur: 29.75
+                          userGrossPriceEur: 29.75
+                          freeBookingAllowed: false
+                          bookingDiscountPercent: 0
+                      - index: 1
+                        timeBegin: 1799398800000
+                        timeEnd: 1799406000000
+                        success: false
+                        error:
+                          reason: checkout.bookable_unavailable
+                          checkType: availability
+                          params:
+                            totalCapacity: 1
+                            booked: 1
+                            remaining: 0
+                    allValid: false
+                    totals: null
+              refused:
+                summary: The bookable takes no series
+                value:
+                  success: false
+                  checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+                  checkoutIdGenerated: true
+                  error:
+                    reason: checkout.group_booking_disabled
+                    checkType: null
+                    params:
+                      bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+
+/api/v2/{tenant}/checkout/permissions/{id}:
+  get:
+    tags:
+      - Checkout
+    summary: Whether the caller may book a bookable
+    description: |
+      The pre-check before a checkout is offered: the bookable has to be
+      one the public reaches; behind a login (`requiresLogin`) or with
+      permitted users or roles it needs a signed-in caller, and with
+      permitted users or roles one of them.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/CheckoutBookableIdParam"
+    responses:
+      "200":
+        description: |
+          `{ "success": true }`: the caller may book. Or the refusal:
+          `checkout.login_required` (behind a login, not signed in),
+          `checkout.unauthorized` (permitted users or roles, not signed
+          in), `checkout.permission_denied` (signed in, not among them),
+          each with `checkType: "permissions"`.
+        content:
+          application/json:
+            schema:
+              oneOf:
+                - type: object
+                  required:
+                    - success
+                  properties:
+                    success:
+                      type: boolean
+                      enum: [true]
+                - $ref: "#/components/schemas/CheckoutRefusal"
+            examples:
+              allowed:
+                value:
+                  success: true
+              loginRequired:
+                value:
+                  success: false
+                  error:
+                    reason: checkout.login_required
+                    checkType: permissions
+                    params:
+                      checkType: permissions
+      "404":
+        description: |
+          `checkout.bookable_not_found`: no bookable with this id the
+          public reaches, a tenant without a public projection included
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutRefusal"
+            example:
+              success: false
+              error:
+                reason: checkout.bookable_not_found
+                checkType: permissions
+                params:
+                  bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                  checkType: permissions
+
+/api/{tenant}/checkout/validateItem:
+  post:
+    tags:
+      - Checkout
+    summary: Validate one bookable and answer its price (v1)
+    description: |
+      The older form of `POST /api/v2/{tenant}/checkout/validate/{id}`:
+      the same checks and the same price fields, the bookable named in the
+      body and a refusal answered with an HTTP status and the message of
+      the failed check.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - bookableId
+              - amount
+            properties:
+              checkoutId:
+                type: string
+              bookableId:
+                type: string
+              timeBegin:
+                type: number
+                description: Begin of the period, epoch milliseconds
+              timeEnd:
+                type: number
+                description: End of the period, epoch milliseconds
+              amount:
+                type: integer
+                minimum: 1
+              couponCode:
+                type: string
+              bookWithoutDiscount:
+                type: boolean
+              excludeBookingIds:
+                type: array
+                items:
+                  type: string
+          example:
+            bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+            timeBegin: 1798794000000
+            timeEnd: 1798801200000
+            amount: 1
+    responses:
+      "200":
+        description: The checks pass - the price
+        content:
+          application/json:
+            schema:
+              allOf:
+                - $ref: "#/components/schemas/CheckoutPrice"
+                - type: object
+                  properties:
+                    checkoutId:
+                      type: string
+                    checkoutIdGenerated:
+                      type: boolean
+            example:
+              checkoutId: 01c2f6f1a0-5b0e-4d55-9d11-6a2d3c4e5f60
+              checkoutIdGenerated: true
+              regularPriceEur: 25
+              userPriceEur: 25
+              regularGrossPriceEur: 29.75
+              userGrossPriceEur: 29.75
+              freeBookingAllowed: false
+              bookingDiscountPercent: 0
+      "400":
+        description: |
+          `bookableId` or `amount` is missing (plain text
+          `Missing parameters`), or the period begins in the past
+          (`CheckoutLegacyRefusal`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyRefusal"
+          text/html:
+            schema:
+              type: string
+            example: Missing parameters
+      "404":
+        description: No bookable with this id the public reaches (`error` is `checkout.bookable_not_found`)
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyRefusal"
+      "409":
+        description: A check refused; `error` is its message
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyRefusal"
+
+/api/{tenant}/checkout:
+  post:
+    tags:
+      - Checkout
+    summary: Book (v1)
+    description: |
+      The older form of `POST /api/v2/{tenant}/checkout`: the same body
+      and the same checkout, but the answer is the booking itself, no
+      payment is started - the client asks for it afterwards - and a
+      refusal is an HTTP status with the reason as plain text. It takes
+      multipart with customer uploads as the v2 route does; a refused
+      customer upload and the refusals of the multipart form itself are
+      JSON.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/CheckoutSimulateQuery"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/CheckoutBookingAttempt"
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
+    responses:
+      "200":
+        description: The booking as stored, with `simulate=true` as it would be stored
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutBooking"
+      "400":
+        description: |
+          A bad request, a begin in the past and a body without a bookable
+          (`checkout.invalid_bookable_items`) among them (plain text). As
+          JSON: a required customer upload that is missing
+          (`checkout.customer_upload_required`), a file that is not accepted
+          (`checkout.customer_upload_refused`, its code and field in
+          `params`), and a multipart form that cannot be read
+          (`checkout_body_invalid`, `checkout_file_field_invalid`).
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+                - $ref: "#/components/schemas/CheckoutUploadRequestError"
+            examples:
+              uploadMissing:
+                summary: A required customer upload is missing
+                value:
+                  error: checkout.customer_upload_required
+                  params:
+                    code: customer_upload_required_missing
+                    fieldIds:
+                      - liability-insurance
+                    labels:
+                      - "[Liability insurance]"
+              multipartInvalid:
+                summary: The multipart form itself is refused
+                value:
+                  error: BadRequestError
+                  code: checkout_body_invalid
+                  statusCode: 400
+                  params: {}
+          text/html:
+            schema:
+              type: string
+            example: checkout.time_in_past
+      "401":
+        description: "`checkout.login_required` (plain text): an offer behind a login, no signed-in customer"
+      "404":
+        description: "`checkout.bookable_not_found` (plain text): a position the public cannot reach"
+      "409":
+        description: |
+          Every other refusal, as plain text: the code of a reason the
+          checkout names (`checkout.custom_fields_invalid`,
+          `checkout.payment_provider_unavailable`,
+          `invoice_payment_not_permitted`, `validation_failed`, ...) or
+          the message of the check that failed. An address of `mail` on
+          the blacklist answers JSON instead.
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutAddressBlacklisted"
+            example:
+              error: checkout.address_blacklisted
+              params:
+                mailAddress: service@example.org
+          text/html:
+            schema:
+              type: string
+            example: checkout.payment_provider_unavailable
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+      "503":
+        description: "Multipart only: `checkout.customer_upload_refused` with `customer_upload_scanner_unavailable`, the virus scanner does not answer"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+            example:
+              error: checkout.customer_upload_refused
+              params:
+                code: customer_upload_scanner_unavailable
+                fieldId: liability-insurance
+
+/api/{tenant}/checkout/group:
+  post:
+    tags:
+      - Checkout
+    summary: Book a series (v1)
+    description: |
+      The older form of `POST /api/v2/{tenant}/checkout/group`. Every
+      appointment is a booking attempt of its own, the contact data comes
+      apart from them, the answer is the group booking itself and no
+      payment is started. The bookable the series is asked of is read
+      from the first position of the first appointment, where it is named
+      as `bookable.id` beside `bookableId`. It takes multipart with
+      customer uploads as the v2 route does, `customerUploadTargets`
+      beside `bookingAttempts`.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/CheckoutSimulateQuery"
+    requestBody:
+      required: true
+      content:
+        application/json:
+          schema:
+            type: object
+            required:
+              - bookingAttempts
+              - contactData
+            properties:
+              customerUploadTargets:
+                $ref: "#/components/schemas/CheckoutUploadTargets"
+              bookingAttempts:
+                type: array
+                minItems: 1
+                items:
+                  type: object
+                  properties:
+                    timeBegin:
+                      type: number
+                    timeEnd:
+                      type: number
+                    bookableItems:
+                      type: array
+                      items:
+                        allOf:
+                          - $ref: "#/components/schemas/CheckoutItem"
+                          - type: object
+                            properties:
+                              bookable:
+                                type: object
+                                description: Read on the first position of the first appointment
+                                properties:
+                                  id:
+                                    type: string
+                    couponCode:
+                      type: string
+                    bookWithoutDiscount:
+                      type: boolean
+                    customFieldValues:
+                      type: array
+                      items:
+                        $ref: "#/components/schemas/CheckoutCustomFieldValue"
+              contactData:
+                $ref: "#/components/schemas/CheckoutContact"
+              paymentProvider:
+                type: string
+          example:
+            bookingAttempts:
+              - timeBegin: 1798794000000
+                timeEnd: 1798801200000
+                bookableItems:
+                  - bookableId: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+                    amount: 1
+                    bookable:
+                      id: 6f1c0f6e-6f0f-4d0e-9f0a-2b1c9d4e5f60
+            contactData:
+              name: "[First name Last name]"
+              mail: customer@example.org
+            paymentProvider: invoice
+        multipart/form-data:
+          schema:
+            $ref: "#/components/schemas/CheckoutMultipartBody"
+          encoding:
+            checkout:
+              contentType: application/json
+    responses:
+      "200":
+        description: The group booking
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutGroupBooking"
+      "400":
+        description: |
+          No appointment, a first position without `bookable.id`, or a bad
+          request of the checkout (plain text). As JSON: a required customer
+          upload that is missing (`checkout.customer_upload_required`, the
+          appointments in `params.attempts`), a file that is not accepted
+          (`checkout.customer_upload_refused`, its code and field in
+          `params`), and a multipart form that cannot be read
+          (`checkout_body_invalid`, `checkout_file_field_invalid`,
+          `customer_upload_group_limit`).
+        content:
+          application/json:
+            schema:
+              anyOf:
+                - $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+                - $ref: "#/components/schemas/CheckoutUploadRequestError"
+            examples:
+              uploadMissing:
+                summary: A required customer upload is missing
+                value:
+                  error: checkout.customer_upload_required
+                  params:
+                    code: customer_upload_required_missing
+                    fieldIds:
+                      - liability-insurance
+                    labels:
+                      - "[Liability insurance]"
+                    attempts:
+                      - 1
+              multipartInvalid:
+                summary: The multipart form itself is refused
+                value:
+                  error: BadRequestError
+                  code: checkout_body_invalid
+                  statusCode: 400
+                  params: {}
+          text/html:
+            schema:
+              type: string
+            example: bookingAttempts missing or empty
+      "401":
+        description: The series is limited to roles and the caller is not signed in, or `checkout.login_required` (plain text)
+      "403":
+        description: The bookable takes no series, or the caller holds none of the roles it is limited to (plain text)
+      "404":
+        description: The tenant has no public projection, or a position the public cannot reach (plain text)
+      "409":
+        description: Every other refusal, as `POST /api/{tenant}/checkout`
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutAddressBlacklisted"
+          text/html:
+            schema:
+              type: string
+            example: checkout.payment_provider_unavailable
+      "429":
+        description: "Multipart only: `customer_upload_rate_limited`, the rate limit of customer uploads per person and IP"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutUploadRequestError"
+      "503":
+        description: "Multipart only: `checkout.customer_upload_refused` with `customer_upload_scanner_unavailable`, the virus scanner does not answer"
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/CheckoutLegacyUploadRefusal"
+            example:
+              error: checkout.customer_upload_refused
+              params:
+                code: customer_upload_scanner_unavailable
+                fieldId: liability-insurance
+      "500":
+        description: The roles of the caller could not be read (plain text)
+
+/api/{tenant}/checkout/permissions/{id}:
+  get:
+    tags:
+      - Checkout
+    summary: Whether the caller may book a bookable (v1)
+    description: |
+      The older form of `GET /api/v2/{tenant}/checkout/permissions/{id}`,
+      answered in HTTP statuses and plain text.
+    parameters:
+      - $ref: "#/components/parameters/TenantParam"
+      - $ref: "#/components/parameters/CheckoutBookableIdParam"
+    responses:
+      "200":
+        description: The caller may book (plain text `OK`)
+      "401":
+        description: The bookable is behind a login or names permitted users or roles, and the caller is not signed in
+      "403":
+        description: The caller is not among the permitted users or roles
+      "404":
+        description: No bookable with this id the public reaches (`Bookable not found`), or `tenant_not_found`
+      "500":
+        description: The bookable could not be read
 
 components:
+  parameters:
+    CheckoutBookableIdParam:
+      name: id
+      in: path
+      required: true
+      description: Bookable identifier
+      schema:
+        type: string
+    CheckoutSimulateQuery:
+      name: simulate
+      in: query
+      required: false
+      description: "`true`: run the checkout without storing anything"
+      schema:
+        type: boolean
+
   schemas:
+    CheckoutItem:
+      type: object
+      description: One position of a booking.
+      required:
+        - bookableId
+        - amount
+      properties:
+        bookableId:
+          type: string
+        amount:
+          type: integer
+          minimum: 1
+      additionalProperties: true
+
+    CheckoutPeriod:
+      type: object
+      description: One appointment of a series.
+      properties:
+        timeBegin:
+          type: number
+          description: Epoch milliseconds
+        timeEnd:
+          type: number
+          description: Epoch milliseconds
+
+    CheckoutCustomFieldValue:
+      type: object
+      required:
+        - fieldId
+      properties:
+        fieldId:
+          type: string
+        value:
+          nullable: true
+
+    CheckoutContact:
+      type: object
+      description: The contact data of a booking.
+      properties:
+        name:
+          type: string
+        mail:
+          type: string
+          description: The address of the customer, or several separated by comma; required
+        phone:
+          type: string
+        company:
+          type: string
+        isBusiness:
+          type: boolean
+          description: Private or business booking; left out, a named `company` makes it a business booking
+        street:
+          type: string
+        zipCode:
+          type: string
+        location:
+          type: string
+          description: The city
+        comment:
+          type: string
+
+    CheckoutBookingAttempt:
+      description: |
+        What a customer books. The state of the booking, its price and
+        `bookedVia` are the server's: a `status`, the flags, a manual price
+        or internal comments sent along are not read.
+      allOf:
+        - $ref: "#/components/schemas/CheckoutContact"
+        - type: object
+          required:
+            - bookableItems
+            - mail
+          properties:
+            checkoutId:
+              type: string
+              description: The id the pre-checks of this checkout answered
+            timeBegin:
+              type: number
+              description: Epoch milliseconds
+            timeEnd:
+              type: number
+              description: Epoch milliseconds
+            bookableItems:
+              type: array
+              minItems: 1
+              items:
+                $ref: "#/components/schemas/CheckoutItem"
+            couponCode:
+              type: string
+            bookWithoutDiscount:
+              type: boolean
+            paymentProvider:
+              type: string
+              description: How the customer pays; required of a booking with a price
+            attachmentStatus:
+              type: array
+              description: Which attachments of the bookables the customer accepted
+              items:
+                type: object
+                properties:
+                  id:
+                    type: string
+                    description: The id of the attachment
+                  accepted:
+                    type: boolean
+            customFieldValues:
+              type: array
+              description: The values of the custom fields the checkout asks for
+              items:
+                $ref: "#/components/schemas/CheckoutCustomFieldValue"
+
+    CheckoutMultipartBody:
+      description: |
+        The checkout with customer uploads: the JSON body of the route as
+        text in `checkout`, and one file per form field
+        `customerUpload:<fieldId>` - at a group checkout
+        `customerUpload:<key>`, see `customerUploadTargets`. An upload
+        field takes one file.
+      type: object
+      required:
+        - checkout
+      properties:
+        checkout:
+          type: string
+          description: The body the route takes as `application/json`, as JSON text
+      additionalProperties:
+        type: string
+        format: binary
+
+    CheckoutUploadTargets:
+      description: |
+        Multipart only. For each file, by the key of its form field
+        `customerUpload:<key>`, the appointments and upload fields it is
+        handed in for. One file can stand for several appointments.
+      type: object
+      additionalProperties:
+        type: array
+        items:
+          type: object
+          required:
+            - attempt
+            - fieldId
+          properties:
+            attempt:
+              type: integer
+              minimum: 0
+              description: The index of the appointment among `bookingAttempts` as sent
+            fieldId:
+              type: string
+              description: The upload field of the bookable
+      example:
+        proof:
+          - attempt: 0
+            fieldId: liability-insurance
+          - attempt: 1
+            fieldId: liability-insurance
+
+    CheckoutUploadRequestError:
+      type: object
+      properties:
+        error:
+          type: string
+        code:
+          type: string
+        statusCode:
+          type: integer
+        params:
+          type: object
+          additionalProperties: true
+
+    CheckoutPrice:
+      type: object
+      description: |
+        The price of the amount asked for (of one unit where the price
+        category ignores the amount). `regular…` is the price before the
+        caller's discount and a coupon, `user…` after them; `…Gross…`
+        includes the value added tax.
+      properties:
+        regularPriceEur:
+          type: number
+        userPriceEur:
+          type: number
+        regularGrossPriceEur:
+          type: number
+        userGrossPriceEur:
+          type: number
+        freeBookingAllowed:
+          type: boolean
+          description: The caller's discount is 100 percent
+        bookingDiscountPercent:
+          type: number
+          description: The discount the bookable grants the caller
+
     CheckoutFailure:
       type: object
       description: |
@@ -220,9 +1352,58 @@ components:
             reason:
               type: string
               example: checkout.payment_failed
+              enum:
+                - checkout.missing_parameters
+                - checkout.unauthorized
+                - checkout.login_required
+                - checkout.permission_denied
+                - checkout.bad_request
+                - checkout.custom_fields_invalid
+                - checkout.customer_upload_required
+                - checkout.customer_upload_refused
+                - checkout.address_blacklisted
+                - checkout.unknown
+                - checkout.bookable_not_found
+                - checkout.bookable_not_bookable
+                - checkout.bookable_unavailable
+                - checkout.parent_unavailable
+                - checkout.child_unavailable
+                - checkout.outside_opening_hours
+                - checkout.duration_too_short
+                - checkout.duration_too_long
+                - checkout.duration_invalid
+                - checkout.block_period_mismatch
+                - checkout.time_period_mismatch
+                - checkout.time_required
+                - checkout.max_booking_date_exceeded
+                - checkout.time_in_past
+                - checkout.insufficient_lead_time
+                - checkout.event_in_past
+                - checkout.event_full
+                - checkout.event_not_found
+                - checkout.invalid_manual_price
+                - checkout.no_price_category
+                - checkout.max_amount_exceeded
+                - checkout.max_amount_per_booking_exceeded
+                - checkout.booking_attempts_missing
+                - checkout.invalid_bookable_items
+                - checkout.group_booking_disabled
+                - checkout.group_booking_role_required
+                - checkout.invoice_payment_not_permitted
+                - checkout.invalid_status
+                - checkout.missing_payment_details
+                - checkout.locker_unavailable
+                - checkout.compartments_unavailable
+                - checkout.payment_provider_unavailable
+                - checkout.payment_failed
             checkType:
               type: string
               nullable: true
+              description: |
+                The check that refused, where one did: a check of the
+                positions (`availability`, `opening-hours`, ...) or
+                `permissions` for a refusal over the sign-in. `null`
+                otherwise.
             params:
               type: object
               description: |
@@ -242,8 +1423,10 @@ components:
                     type: string
                   description: |
                     The bookings made, the same for a group checkout. For
-                    `checkout.payment_provider_unavailable` only the
-                    bookings of the group that could not be taken back.
+                    `checkout.payment_provider_unavailable` of a group: the
+                    bookings that could not be taken back where the
+                    checkout was refused, or all of them where the provider
+                    became unavailable after the group was stored.
                 paymentProvider:
                   type: string
                   nullable: true
@@ -263,3 +1446,195 @@ components:
                       code:
                         type: string
               additionalProperties: true
+
+    CheckoutRefusal:
+      type: object
+      description: |
+        The refusal of `GET /api/v2/{tenant}/checkout/permissions/{id}`:
+        the `error` of a `CheckoutFailure`, without a `checkoutId`.
+      required:
+        - success
+        - error
+      properties:
+        success:
+          type: boolean
+          enum: [false]
+        error:
+          $ref: "#/components/schemas/CheckoutFailure/properties/error"
+
+    CheckoutLegacyRefusal:
+      type: object
+      description: The refusal of `POST /api/{tenant}/checkout/validateItem`.
+      properties:
+        error:
+          type: string
+          description: The message of the failed check, or the reason code of a refusal the checkout names
+        checkoutId:
+          type: string
+        checkoutIdGenerated:
+          type: boolean
+
+    CheckoutAddressBlacklisted:
+      type: object
+      description: |
+        The JSON body of the two older checkout routes for an address of
+        `mail` on the blacklist.
+      properties:
+        error:
+          type: string
+          enum:
+            - checkout.address_blacklisted
+        params:
+          type: object
+          properties:
+            mailAddress:
+              type: string
+              description: The instance's address to write to with questions; empty where it has none
+
+    CheckoutLegacyUploadRefusal:
+      type: object
+      description: |
+        A refused customer upload as the older checkout answers it, single
+        and series, with the status of its reason.
+      required:
+        - error
+        - params
+      properties:
+        error:
+          type: string
+          enum:
+            - checkout.customer_upload_required
+            - checkout.customer_upload_refused
+        params:
+          type: object
+          description: The code of the refusal, the field or fields it is about, and the limit a file passed
+          required:
+            - code
+          properties:
+            code:
+              type: string
+              description: The reason of the customer uploads (`customer_upload_*`)
+            fieldId:
+              type: string
+            fieldIds:
+              type: array
+              items:
+                type: string
+            labels:
+              type: array
+              items:
+                type: string
+            attempts:
+              type: array
+              description: A series, the appointments a required file is missing for
+              items:
+                type: integer
+          additionalProperties: true
+
+    CheckoutPayment:
+      type: object
+      nullable: true
+      description: |
+        `null` where no payment starts: a request, a booking without a
+        price, a paid one, a simulation.
+      properties:
+        provider:
+          type: string
+          description: The payment provider of the booking
+        data:
+          description: What the provider answers to go on with - the address to send the customer to, or for an invoice the bookings and the invoice issued
+
+    CheckoutBooking:
+      type: object
+      description: The booking as stored. The fields listed are the ones a client goes on with; the answer carries the whole booking.
+      properties:
+        id:
+          type: string
+          description: The booking reference, `XXXX-XXXX`
+        tenantId:
+          type: string
+        assignedUserId:
+          type: string
+          description: The signed-in customer; empty for a guest
+        bookedVia:
+          type: string
+          enum:
+            - user
+            - guest
+            - admin
+        status:
+          type: string
+          enum:
+            - requested
+            - payment_due
+            - confirmed
+            - rejected
+            - cancelled
+            - withdrawn
+        isCommitted:
+          type: boolean
+        isPayed:
+          type: boolean
+        isRejected:
+          type: boolean
+        timeBegin:
+          type: number
+        timeEnd:
+          type: number
+        timeCreated:
+          type: number
+        bookableItems:
+          type: array
+          description: The positions with the prices the checkout computed and the bookable as it was booked (`_bookableUsed`)
+          items:
+            type: object
+            additionalProperties: true
+        priceEur:
+          type: number
+          description: What the customer pays
+        vatIncludedEur:
+          type: number
+        paymentProvider:
+          type: string
+          nullable: true
+          description: As the client sent it, `null` too; the same for `couponCode` and `name`
+        couponCode:
+          type: string
+          nullable: true
+        name:
+          type: string
+          nullable: true
+        mail:
+          type: string
+        attachments:
+          type: array
+          items:
+            type: object
+            additionalProperties: true
+      additionalProperties: true
+
+    CheckoutGroupBooking:
+      type: object
+      description: The group booking of a series.
+      properties:
+        id:
+          type: string
+          description: The reference of the group, `G-XXXX-XXXX`
+        tenantId:
+          type: string
+        bookingIds:
+          type: array
+          items:
+            type: string
+        assignedUserId:
+          type: string
+        mail:
+          type: string
+        timeCreated:
+          type: number
+        bookings:
+          type: array
+          description: The bookings of the group
+          items:
+            $ref: "#/components/schemas/CheckoutBooking"
+      additionalProperties: true
