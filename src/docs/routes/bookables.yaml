@@ -201,9 +201,10 @@
       without a public projection answers `404 tenant_not_found`.
 
       While customer uploads are off for the tenant (its switch or the
-      instance's), no bookable in the answer carries
-      `uploadFieldDefinitions`, the related bookables of `populate=true`
-      neither (ECCdigital/tickets#1764).
+      instance's), no bookable in the answer carries an upload field:
+      `uploadFieldDefinitions` is missing, or empty where the bookable has
+      none; the same in the related bookables of `populate=true`
+      (ECCdigital/tickets#1764).
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: populate
@@ -229,8 +230,8 @@
                   uploadFieldDefinitions:
                     type: array
                     description: |
-                      The upload fields of the bookable. Missing while
-                      customer uploads are off.
+                      The upload fields of the bookable. Missing or empty
+                      while customer uploads are off.
                     items:
                       type: object
                       additionalProperties: true
@@ -255,8 +256,8 @@
       `releaseUploadFields` the fields the status page names before the
       release (ECCdigital/tickets#1764). While customer uploads are off for
       the tenant (its switch or the instance's), both are empty and
-      `uploadFieldDefinitions` is missing, in the related bookables of
-      `populate=true` too.
+      `uploadFieldDefinitions` is missing, or empty where the bookable has
+      none, in the related bookables of `populate=true` too.
     parameters:
       - $ref: "#/components/parameters/TenantParam"
       - name: id
@@ -292,7 +293,7 @@
                   type: array
                   description: |
                     The upload fields of the bookable as configured. Missing
-                    while customer uploads are off.
+                    or empty while customer uploads are off.
                   items:
                     type: object
                     additionalProperties: true
@@ -945,8 +946,9 @@
     summary: An empty bookable to start a new one from
     description: |
       A bookable with the default of every field, nothing stored
-      (`manageBookables.create`). `customFields` carries the custom fields
-      of the instance and the tenant, each without a value.
+      (`manageBookables.create`). `type` is empty: the caller picks one
+      before the create. `customFields` carries the custom fields of the
+      instance and the tenant, each without a value.
     security:
       - bearerAuth: []
     parameters:
@@ -957,7 +959,7 @@
         content:
           application/json:
             schema:
-              $ref: "#/components/schemas/Bookable"
+              $ref: "#/components/schemas/BookableTemplate"
       "401":
         description: Not authenticated
       "403":
@@ -1429,9 +1431,9 @@ components:
               amount:
                 type: number
 
-    BookableFields:
+    BookableType:
       type: object
-      description: The fields a bookable is written with and read back as.
+      description: The kind of a stored bookable.
       properties:
         type:
           type: string
@@ -1440,6 +1442,13 @@ components:
             - room
             - resource
             - ticket
+
+    BookableFields:
+      type: object
+      description: |
+        The fields a bookable is written with and read back as, beside its
+        `type` (`BookableType`).
+      properties:
         title:
           type: string
         description:
@@ -1617,6 +1626,14 @@ components:
             - per-item
             - per-square-meter
           default: per-item
+        priceCountStartedHours:
+          type: boolean
+          default: false
+          description: |
+            Only with `priceType` `per-hour`: every started hour counts in
+            full, from the begin of the booking; otherwise the price is
+            reckoned by the minute. A price category with `fixedPrice`
+            stays once per booking
         priceValueAddedTax:
           type: number
           description: The value added tax in percent
@@ -1744,6 +1761,7 @@ components:
 
     BookableWrite:
       allOf:
+        - $ref: "#/components/schemas/BookableType"
         - $ref: "#/components/schemas/BookableFields"
         - type: object
           required:
@@ -1820,6 +1838,7 @@ components:
     Bookable:
       description: A bookable as the administration reads it.
       allOf:
+        - $ref: "#/components/schemas/BookableType"
         - $ref: "#/components/schemas/BookableFields"
         - $ref: "#/components/schemas/BookableRead"
         - type: object
@@ -1849,12 +1868,29 @@ components:
                     type: object
                     additionalProperties: true
 
+    BookableTemplate:
+      description: |
+        The empty bookable of `_template`: the default of every field, not
+        stored and without a type yet.
+      allOf:
+        - $ref: "#/components/schemas/BookableFields"
+        - $ref: "#/components/schemas/BookableRead"
+        - type: object
+          required:
+            - type
+          properties:
+            type:
+              type: string
+              enum: [""]
+              description: Always empty; a create needs one of `BookableType`
+
     PublicBookable:
       description: |
         A bookable as the public routes answer it: without `review`,
         `ownerUserId`, `permittedUsers` and `bookingDiscounts`, the
         addresses of `images`, `imgUrl` and `attachments` absolute.
       allOf:
+        - $ref: "#/components/schemas/BookableType"
         - $ref: "#/components/schemas/BookableFields"
         - $ref: "#/components/schemas/BookableRead"
         - type: object

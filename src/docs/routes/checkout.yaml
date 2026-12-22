@@ -795,6 +795,10 @@
           application/json:
             schema:
               $ref: "#/components/schemas/CheckoutLegacyRefusal"
+          text/html:
+            schema:
+              type: string
+            example: Missing parameters
       "404":
         description: No bookable with this id the public reaches (`error` is `checkout.bookable_not_found`)
         content:
@@ -1419,8 +1423,10 @@ components:
                     type: string
                   description: |
                     The bookings made, the same for a group checkout. For
-                    `checkout.payment_provider_unavailable` only the
-                    bookings of the group that could not be taken back.
+                    `checkout.payment_provider_unavailable` of a group: the
+                    bookings that could not be taken back where the
+                    checkout was refused, or all of them where the provider
+                    became unavailable after the group was stored.
                 paymentProvider:
                   type: string
                   nullable: true
@@ -1590,10 +1596,14 @@ components:
           type: number
         paymentProvider:
           type: string
+          nullable: true
+          description: As the client sent it, `null` too; the same for `couponCode` and `name`
         couponCode:
           type: string
+          nullable: true
         name:
           type: string
+          nullable: true
         mail:
           type: string
         attachments:

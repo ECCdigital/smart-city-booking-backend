@@ -446,6 +446,60 @@ describe("OpenAPI: bookables and checkout", function () {
     }
   });
 
+  it("describes both forms of a refused item check of the older checkout", function () {
+    const { content } =
+      swaggerSpec.paths["/api/{tenant}/checkout/validateItem"].post.responses[
+        "400"
+      ];
+
+    expect(content).to.have.all.keys("application/json", "text/html");
+    expect(
+      faultsOf("Missing parameters", content["text/html"].schema),
+    ).to.deep.equal([]);
+  });
+
+  it("takes the template of a bookable, whose type is empty", function () {
+    const { Bookable } = require("../src/commons/entities/bookable/bookable");
+    const template = JSON.parse(
+      JSON.stringify(new Bookable({ tenantId: "default" })),
+    );
+    const { schema } =
+      swaggerSpec.paths["/api/{tenant}/bookables/_template"].get.responses[
+        "200"
+      ].content["application/json"];
+    const { BookableWrite, Bookable: stored } = swaggerSpec.components.schemas;
+
+    expect(faultsOf(template, schema)).to.deep.equal([]);
+    // A stored bookable and a write keep the four types.
+    for (const typed of [BookableWrite, stored]) {
+      expect(faultsOf({ title: "Raum", type: "" }, typed)).to.not.be.empty;
+      expect(faultsOf({ title: "Raum", type: "room" }, typed)).to.deep.equal(
+        [],
+      );
+    }
+  });
+
+  it("takes a booking whose optional texts the client sent as null", function () {
+    const { CheckoutBooking } = swaggerSpec.components.schemas;
+    const texts = { couponCode: null, paymentProvider: null, name: null };
+
+    expect(faultsOf(texts, CheckoutBooking)).to.deep.equal([]);
+    expect(faultsOf({ mail: null }, CheckoutBooking)).to.not.be.empty;
+  });
+
+  it("describes the switch for started hours in every form of a bookable", function () {
+    const { BookableWrite, Bookable, PublicBookable } =
+      swaggerSpec.components.schemas;
+    for (const schema of [BookableWrite, Bookable, PublicBookable]) {
+      const body = { title: "Raum", type: "room" };
+      expect(
+        faultsOf({ ...body, priceCountStartedHours: true }, schema),
+      ).to.deep.equal([]);
+      expect(faultsOf({ ...body, priceCountStartedHours: "yes" }, schema)).to
+        .not.be.empty;
+    }
+  });
+
   it("lists every reason code of the checkout", function () {
     const {
       CHECKOUT_REASONS,
